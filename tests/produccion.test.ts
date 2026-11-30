@@ -199,7 +199,7 @@ describe('sector de cada usuario (A03)', () => {
     expect((await p.pedir(chipitas, 'GET', '/producciones?sector=chipitas')).status).toBe(200)
   })
 
-  it('el administrador ve todos los sectores o uno y carga indicando el sector', async () => {
+  it('el administrador ve todos los sectores o uno, pero no registra producción (la carga cada sector)', async () => {
     const p = await nuevaPrueba()
     const admin = await p.entrar('admin')
     await registrarAnexo(p, await p.entrar('cocina'))
@@ -212,12 +212,15 @@ describe('sector de cada usuario (A03)', () => {
     expect((await p.pedir(admin, 'GET', '/producciones?sector=otro')).status).toBe(400)
 
     const sinSector = await p.pedir(admin, 'POST', '/producciones', { turno: 'dia', items: [{ productoId: EMPANADA, cocinado: 1, guardado: 0 }] })
-    expect(sinSector.status).toBe(400)
-    const conSector = await p.pedir<Produccion>(admin, 'POST', '/producciones', {
+    expect(sinSector.status).toBe(403)
+    const conSector = await p.pedir(admin, 'POST', '/producciones', {
       sector: 'cocina', turno: 'dia', items: [{ productoId: EMPANADA, cocinado: 1, guardado: 2 }],
     })
-    expect(conSector.status).toBe(200)
-    expect(conSector.body).toMatchObject({ sector: 'cocina', usuarioId: 'usr-admin', usuarioNombre: 'Administración' })
+    expect(conSector.status).toBe(403)
+    expect(conSector.body.error.mensaje).toMatch(/cada sector/)
+    // No quedó nada cargado ni movido.
+    expect((await p.pedir<Produccion[]>(admin, 'GET', '/producciones')).body).toHaveLength(2)
+    expect(await p.sql("SELECT COUNT(*) AS n FROM movimientos WHERE usuario_id = 'usr-admin'")).toEqual([{ n: 0 }])
   })
 
   it('filtra por días en hora de Paraguay, el más nuevo primero', async () => {
@@ -325,12 +328,11 @@ describe('Chipería: lotes de materia prima y de chipa (E02–E04)', () => {
     expect((await p.pedir(t, 'POST', '/producciones', { turno: 'dia', items, lotesMP: [{ id: venceHoy, cantidad: 1 }] })).status).toBe(200)
   })
 
-  it('el administrador también carga Chipería con lote; los otros sectores no crean lotes', async () => {
+  it('Chipería carga con lote; los otros sectores no crean lotes', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
     const mp = await loteMP(p)
-    const r = await p.pedir<Produccion>(admin, 'POST', '/producciones', {
-      sector: 'chiperia', turno: 'dia', lotesMP: [{ id: mp, cantidad: 1 }], items: [{ productoId: CHIPA, cocinado: 5, guardado: 0 }],
+    const r = await p.pedir<Produccion>(await p.entrar('chiperia'), 'POST', '/producciones', {
+      turno: 'dia', lotesMP: [{ id: mp, cantidad: 1 }], items: [{ productoId: CHIPA, cocinado: 5, guardado: 0 }],
     })
     expect(r.status).toBe(200)
     expect(r.body.lote?.amasada).toBe(1)
@@ -338,8 +340,8 @@ describe('Chipería: lotes de materia prima y de chipa (E02–E04)', () => {
     // Sin guardado solo entra lo del horno, en Directo a Venta.
     expect(await p.sql('SELECT deposito_id, cantidad FROM movimientos')).toEqual([{ deposito_id: 'venta', cantidad: 5 }])
 
-    const cocina = await p.pedir<Produccion>(admin, 'POST', '/producciones', {
-      sector: 'cocina', turno: 'dia', lotesMP: [{ id: mp, cantidad: 1 }], items: [{ productoId: EMPANADA, cocinado: 5, guardado: 2 }],
+    const cocina = await p.pedir<Produccion>(await p.entrar('cocina'), 'POST', '/producciones', {
+      turno: 'dia', lotesMP: [{ id: mp, cantidad: 1 }], items: [{ productoId: EMPANADA, cocinado: 5, guardado: 2 }],
     })
     expect(cocina.status).toBe(200)
     expect(cocina.body.lote).toBeNull()

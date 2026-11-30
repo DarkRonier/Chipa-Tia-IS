@@ -6,7 +6,7 @@ import { ROLES, type Rol } from '../src/shared/tipos'
 
 /** Permisos que pide cada ruta en App.tsx. */
 const RUTAS: Record<string, Permiso[][]> = {
-  '/sector': [['produccion.cargar']],
+  '/sector': [['stock.mover']],
   '/sector/produccion': [['produccion.cargar']],
   '/depositos': [['stock.ver']],
   '/sector/salida': [['stock.mover']],
@@ -63,6 +63,9 @@ describe('menú lateral', () => {
     for (const x of ['Resumen', 'Producción', 'Depósitos', 'Caja', 'Compras', 'Proveedores', 'Finanzas', 'Reportes', 'Productos', 'Catálogos', 'Mantenimiento', 'Usuarios', 'Datos']) {
       expect(t).toContain(x)
     }
+    // La producción la registra cada sector (Mati, 2026-11-30): el administrador la ve, pero no la carga.
+    expect(t).not.toContain('Registrar producción')
+    expect(rutas('admin')).not.toContain('/sector/produccion')
   })
 
   it('Administración va primero, con el Resumen adentro como primera opción', () => {

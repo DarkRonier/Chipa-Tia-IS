@@ -206,7 +206,8 @@ rutasProduccion.get('/producciones', requiere('produccion.ver'), async (c) => {
 
 // ---------- Registrar (C01–C03, E02–E04) ----------
 
-rutasProduccion.post('/producciones', requiere('produccion.cargar'), async (c) => {
+// Solo los sectores, cada uno la suya: el administrador ya no carga en nombre de otro (Mati, 2026-11-30).
+rutasProduccion.post('/producciones', requiere('produccion.cargar', 'La producción la registra cada sector con su usuario.'), async (c) => {
   const db = c.env.DB
   const u = c.get('usuario')
   const b = await cuerpo(c)
