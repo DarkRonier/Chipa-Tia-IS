@@ -19,6 +19,7 @@ import { Icono } from '../../components/Iconos'
 import { EncabezadoImpresion } from '../../components/Impresion'
 import Modal from '../../components/Modal'
 import { useSector } from '../../components/Layout'
+import { usePuede } from '../../cliente/sesion'
 import { gs, miles } from '../../shared/dinero'
 import { diaPY } from '../../shared/hora'
 import {
@@ -366,6 +367,8 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
   alGuardar: (mensaje: string) => void
 }) {
   const sectorArriba = useSector()
+  // El supervisor crea y edita productos, pero el precio de venta y el IVA los define solo el administrador.
+  const ponePrecio = usePuede()('catalogos.editar')
   const original = modo.tipo === 'editar' ? modo.producto : null
   const [d, setD] = useState<Datos>(() => original ? datosDe(original) : {
     sector: sectorArriba, conLote: false, nombre: '', codigo: '', tipo: 'elaborado', categoriaId: categorias.find((k) => k.sistema)?.id ?? '',
@@ -491,11 +494,11 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
           <div className="prod-form-grilla">
             <label className="campo">
               <span>Precio de venta en Gs.</span>
-              <input value={d.precioVenta} inputMode="numeric" onChange={(e) => set({ precioVenta: e.target.value })} maxLength={15} placeholder="Vacío = no se vende" />
+              <input value={d.precioVenta} inputMode="numeric" disabled={!ponePrecio} onChange={(e) => set({ precioVenta: e.target.value })} maxLength={15} placeholder="Vacío = no se vende" />
             </label>
             <label className="campo">
               <span>IVA</span>
-              <select value={d.iva} disabled={!seVende} onChange={(e) => set({ iva: Number(e.target.value) as Iva })}>
+              <select value={d.iva} disabled={!seVende || !ponePrecio} onChange={(e) => set({ iva: Number(e.target.value) as Iva })}>
                 {IVAS.map((i) => <option key={i} value={i}>{NOMBRE_IVA[i]}</option>)}
               </select>
             </label>
@@ -503,6 +506,7 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
               <input type="checkbox" checked={d.sinStock} onChange={(e) => set({ sinStock: e.target.checked })} />
               Sin stock: solo se registra lo que se vende (por ejemplo, el buffet por kilo)
             </label>
+            {!ponePrecio && <p className="pista-campo ancho">El precio de venta y el IVA los define el administrador.</p>}
             <p className="pista-campo ancho">
               {d.sinStock
                 ? 'No se lleva cuánto hay: en Depósitos aparece solo lo vendido.'

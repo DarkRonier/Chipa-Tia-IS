@@ -72,7 +72,7 @@ export default function App() {
         <Route path="configuracion" element={<Configuracion />} />
         {ruta('admin', 'reportes.ver', <Resumen />)}
         {ruta('admin/usuarios', 'usuarios.gestionar', <Usuarios />)}
-        {ruta('admin/productos', 'catalogos.editar', <PaginaProductos />)}
+        {ruta('admin/productos', 'productos.editar', <PaginaProductos />)}
         {ruta('admin/catalogos', 'catalogos.editar', <Catalogos />)}
         {ruta('admin/mantenimiento', 'catalogos.editar', <Mantenimiento />)}
         {ruta('admin/registros', 'produccion.ver', <Registros />)}

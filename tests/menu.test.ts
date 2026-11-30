@@ -18,7 +18,7 @@ const RUTAS: Record<string, Permiso[][]> = {
   '/trazabilidad': [['trazabilidad.ver']],
   '/admin': [['reportes.ver']],
   '/admin/usuarios': [['usuarios.gestionar']],
-  '/admin/productos': [['catalogos.editar']],
+  '/admin/productos': [['productos.editar']],
   '/admin/catalogos': [['catalogos.editar']],
   '/admin/mantenimiento': [['catalogos.editar']],
   '/admin/registros': [['produccion.ver']],
@@ -95,7 +95,9 @@ describe('menú lateral', () => {
     const t = textos('supervisor')
     expect(t).toContain('Egresos')
     expect(t).toContain('Compras')
-    for (const x of ['Finanzas', 'Caja', 'Usuarios', 'Catálogos', 'Mantenimiento', 'Productos', 'Datos', 'Chipería']) expect(t).not.toContain(x)
+    // Productos sí (Mati, 2026-11-30): en Administración, como el administrador.
+    expect(menuDe('supervisor', false).find((g) => g.titulo === 'Administración')?.opciones.map((o) => o.texto)).toContain('Productos')
+    for (const x of ['Finanzas', 'Caja', 'Usuarios', 'Catálogos', 'Mantenimiento', 'Datos', 'Chipería']) expect(t).not.toContain(x)
   })
 
   it('el cajero ve la caja y los depósitos (cuánto hay y cuánto se vendió)', () => {

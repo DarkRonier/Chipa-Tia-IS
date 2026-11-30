@@ -109,7 +109,8 @@ La planilla de comprobación del anexo está escrita como prueba en [`tests/anex
 ## Catálogos (B01–B04)
 
 Lectura para cualquier usuario con sesión: el operador ve solo lo activo de su sector (las sucursales y los
-sectores son de todos). Escritura solo admin. `todos=1` incluye inactivos (solo para el administrador).
+sectores son de todos). Escritura solo admin, salvo productos: `POST`/`PATCH /productos` también el supervisor
+(permiso `productos.editar`), pero el precio de venta y el IVA solo el admin (`403`). `todos=1` incluye inactivos (para el administrador y el supervisor).
 Los `PATCH` sin ningún campo editable dan `400`.
 
 | Método | Ruta | Cuerpo / consulta | Respuesta |
