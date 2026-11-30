@@ -161,7 +161,6 @@ function Formulario() {
               {factura.ultima?.id === listo.envioId ? 'Imprimir la factura de nuevo' : 'Imprimir factura del envío'}
             </button>
           </div>
-          {factura.ultima?.id === listo.envioId && factura.ultima.factura && <p className="chico">Factura {factura.ultima.factura.numeroCompleto}</p>}
           <Aviso>{factura.error}</Aviso>
         </div>
       )}

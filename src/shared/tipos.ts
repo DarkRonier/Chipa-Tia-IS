@@ -947,13 +947,17 @@ export const NOMBRE_TALONARIO: Record<TalonarioId, string> = {
   comedor: 'Chipa Tía Comedor',
   chipasticks: 'ChipaSticks',
 }
-/** Dónde se factura: la caja del frente, la del comedor y los envíos a sucursal. */
-export const USOS_FACTURA = ['frente', 'comedor', 'envios'] as const
+/**
+ * Dónde se factura (Mati, 2026-11-30): frente → Chipa Tía, comedor → Chipa Tía Comedor, Chipitas → ChipaSticks. Los
+ * envíos a sucursal de Chipitas van con su talonario; los de los demás sectores, con el de `envios`.
+ */
+export const USOS_FACTURA = ['frente', 'comedor', 'chipitas', 'envios'] as const
 export type UsoFactura = (typeof USOS_FACTURA)[number]
 export const NOMBRE_USO_FACTURA: Record<UsoFactura, string> = {
   frente: 'Caja del frente',
   comedor: 'Caja del comedor',
-  envios: 'Envíos a sucursal',
+  chipitas: 'Chipitas (sus envíos a sucursal)',
+  envios: 'Envíos a sucursal de los demás sectores',
 }
 export type UsosFactura = Record<UsoFactura, TalonarioId>
 

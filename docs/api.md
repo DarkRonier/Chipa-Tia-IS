@@ -374,13 +374,13 @@ caja, ve las ventas, las anula (`ventas.anular`) y factura, pero no vende. El su
 | GET | `/ventas/:id` | — | `Venta` |
 | POST | `/ventas` | `PedidoVenta`: `{ items: [{ productoId, cantidad }], descuento?, medio \| pagos: [{ medio, importe, banco?, chequeNumero? }], recibido?, clienteNombre?, clienteRuc? }` (`pagos`: cobro híbrido, las partes suman justo el total; `recibido` se compara con la parte en efectivo) | `Venta` · solo cajero |
 | POST | `/ventas/:id/anular` | `{ motivo }` (solo con la caja abierta; devuelve el stock al mismo depósito y lote y anula la factura) · cajero y admin | `Venta` |
-| GET | `/factura/config?talonario=` | — (`frente`, `comedor` o `chipasticks`; sin decir, `comedor`) | `ConfigFactura` del talonario (timbrado, vigencia, prefijo, primer y último número y posiciones en mm de la hoja oficio (216 × 330 mm) con original y duplicado) |
+| GET | `/factura/config?talonario=` | — (`frente`, `comedor` o `chipasticks`; sin decir, `comedor`) | `ConfigFactura` del talonario (timbrado, vigencia, prefijo, primer y último número y posiciones en mm; la hoja es siempre oficio 216 × 330 mm con original y duplicado) |
 | GET | `/factura/proxima?talonario=` | — · admin | `{ numero, numeroCompleto }`: la próxima factura que va a salir de ese talonario |
 | PUT | `/factura/config?talonario=` | `ConfigFactura` · admin | `ConfigFactura` |
-| GET | `/factura/usos` | — | `UsosFactura`: qué talonario usa la caja del frente, la del comedor y los envíos a sucursal |
-| PUT | `/factura/usos` | `{ frente?, comedor?, envios? }` · admin | `UsosFactura` |
-| POST | `/ventas/:id/factura` | — | `{ venta, config }`: la primera vez asigna el número correlativo del talonario de su caja; después cuenta reimpresiones (mismo talonario). 409 `talonario_agotado` (pasó el último número) o `timbrado_vencido` |
-| POST | `/envios/:id/factura` | — · quien mueve stock o factura | `{ venta, config }`: factura del envío a sucursal (a nombre de la sucursal, precio de venta de cada producto), del talonario de envíos. Mismos 409 |
+| GET | `/factura/usos` | — | `UsosFactura`: qué talonario usa la caja del frente, la del comedor, Chipitas (sus envíos) y los envíos de los demás sectores |
+| PUT | `/factura/usos` | `{ frente?, comedor?, chipitas?, envios? }` · admin | `UsosFactura` |
+| POST | `/ventas/:id/factura` | — | `{ venta, config }`: la primera vez la registra con el talonario de su caja (número solo interno: no se controla la numeración de las hojas); después cuenta reimpresiones (mismo talonario) |
+| POST | `/envios/:id/factura` | — · quien mueve stock o factura | `{ venta, config }`: factura del envío a sucursal (a nombre de la sucursal, precio de venta de cada producto), de Chipitas con su talonario (ChipaSticks), de los demás con el de envíos (Chipa Tía) |
 
 ## Ingresos y egresos, gastos fijos y sueldos (M14) · admin (el supervisor ve solo pagos a proveedores)
 

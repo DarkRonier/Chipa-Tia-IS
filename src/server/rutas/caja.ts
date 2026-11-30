@@ -15,7 +15,7 @@ import type { Alerta } from '../../shared/alertas'
 import { diaLegible } from '../../shared/hora'
 import { puede } from '../../shared/permisos'
 import {
-  DEPOSITO, MEDIO_CON_BANCO, MEDIOS_PAGO, NOMBRE_PUNTO_CAJA, NOMBRE_TALONARIO, PUNTOS_CAJA, TALONARIOS, USOS_FACTURA,
+  DEPOSITO, MEDIO_CON_BANCO, MEDIOS_PAGO, NOMBRE_PUNTO_CAJA, PUNTOS_CAJA, TALONARIOS, USOS_FACTURA,
   type Arqueo, type Caja, type ConfigFactura, type Factura, type Iva, type MedioPago, type MovimientoCaja, type PartePago, type ProductoVenta,
   type PuntoCaja, type Rol, type SectorId, type TalonarioId, type TotalesMedio, type UsoFactura, type UsosFactura, type Venta, type VentaItem,
 } from '../../shared/tipos'
@@ -718,7 +718,10 @@ export const FACTURA_POR_DEFECTO: Record<TalonarioId, ConfigFactura> = {
 }
 
 /** Qué talonario usa cada lugar (se cambia en Caja → Factura). */
-export const USOS_POR_DEFECTO: UsosFactura = { frente: 'frente', comedor: 'comedor', envios: 'chipasticks' }
+export const USOS_POR_DEFECTO: UsosFactura = { frente: 'frente', comedor: 'comedor', chipitas: 'chipasticks', envios: 'frente' }
+
+/** La hoja es siempre oficio 216 × 330 partida a la mitad (Mati, 2026-11-30): no se elige el tamaño. */
+const HOJA = { anchoHoja: 216, altoHoja: 330 } as const
 
 /** El talonario Comedor quedó en la clave de siempre ('factura'), así no se pierde lo que ya estaba guardado. */
 const claveFactura = (t: TalonarioId) => (t === 'comedor' ? 'factura' : `factura:${t}`)
@@ -731,6 +734,10 @@ export function leerTalonario(v: unknown): TalonarioId {
 }
 
 export async function leerConfigFactura(db: BaseD1, talonario: TalonarioId = 'comedor'): Promise<ConfigFactura> {
+  return { ...(await configGuardada(db, talonario)), ...HOJA }
+}
+
+async function configGuardada(db: BaseD1, talonario: TalonarioId): Promise<ConfigFactura> {
   const base = FACTURA_POR_DEFECTO[talonario]
   const f = await una<{ valor: string }>(db, 'SELECT valor FROM configuracion WHERE clave = ?', claveFactura(talonario))
   if (!f) return { ...base }
@@ -794,7 +801,7 @@ function leerConfig(b: Record<string, unknown>, actual: ConfigFactura): ConfigFa
     if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw invalido('El vencimiento del timbrado va como fecha (AAAA-MM-DD).')
     r.venceTimbrado = v
   }
-  for (const k of ['anchoHoja', 'altoHoja', 'margenIzquierdo', 'margenSuperior', 'altoRenglon', 'columnaCodigo', 'columnaCantidad', 'columnaDescripcion',
+  for (const k of ['margenIzquierdo', 'margenSuperior', 'altoRenglon', 'columnaCodigo', 'columnaCantidad', 'columnaDescripcion',
     'columnaPrecio', 'columnaExentas', 'columna5', 'columna10'] as const) {
     if (b[k] !== undefined) r[k] = mm(b[k], k)
   }
@@ -853,19 +860,13 @@ rutasCaja.put('/factura/usos', requiere('facturas.configurar', 'Qué talonario u
 })
 
 /**
- * Le da número a una factura nueva del talonario (venta o envío). Controla el vencimiento del timbrado (solo si se
- * cargó una fecha) y que queden hojas; sin timbrado cargado igual imprime (Mati, 2026-11-24: lo que importa es dónde
- * cae cada dato). Dos facturas a la vez: la segunda toma el número siguiente.
+ * Deja registrada la factura de una venta o de un envío (de qué talonario y cuántas veces se imprimió). El número es
+ * solo interno: Mati (2026-11-30) no quiere que el sistema controle la numeración de las hojas (no todas las facturas se
+ * imprimen y se usan distintos talonarios), así que no frena por vencimiento ni por hojas. Dos a la vez: la segunda
+ * toma el número siguiente.
  */
 async function emitirFactura(db: BaseD1, config: ConfigFactura, de: { ventaId: string } | { envioId: string }, usuarioId: string) {
-  const { fecha, dia } = ahora()
-  const nombre = NOMBRE_TALONARIO[config.talonario]
-  if (config.venceTimbrado && dia > config.venceTimbrado) {
-    throw conflicto('timbrado_vencido', `El timbrado ${config.timbrado} (${nombre}) venció el ${diaLegible(config.venceTimbrado)}. Cargá el timbrado nuevo en Caja → Factura.`)
-  }
-  if (config.numeroFinal && (await proximoNumero(db, config)) > config.numeroFinal) {
-    throw conflicto('talonario_agotado', `Se terminaron las facturas de ${nombre} (hasta la ${numeroFactura(config.prefijo, config.numeroFinal)}). Cargá el talonario nuevo en Caja → Factura.`)
-  }
+  const { fecha } = ahora()
   const ventaId = 'ventaId' in de ? de.ventaId : null
   const envioId = 'envioId' in de ? de.envioId : null
   for (let intento = 0; ; intento++) {
@@ -906,7 +907,7 @@ rutasCaja.post('/ventas/:id/factura', requiere('facturas.generar'), async (c) =>
 
 /**
  * Factura de un envío a sucursal (Mati, 2026-11-24): sale a nombre de la sucursal, con el precio de venta de cada
- * producto, del talonario que se eligió para los envíos (ChipaSticks si no se cambió). Se arma como una venta para
+ * producto: si es de Chipitas, con su talonario (ChipaSticks); si no, con el de los envíos (Chipa Tía). Se arma como una venta para
  * imprimirla con la misma hoja.
  */
 rutasCaja.post('/envios/:id/factura', async (c) => {
@@ -920,7 +921,9 @@ rutasCaja.post('/envios/:id/factura', async (c) => {
     await db.batch([sentencia(db, 'UPDATE facturas SET impresiones = impresiones + 1 WHERE id = ?', doc.factura.id)])
     config = await leerConfigFactura(db, doc.factura.talonario)
   } else {
-    config = await leerConfigFactura(db, (await leerUsosFactura(db)).envios)
+    const usos = await leerUsosFactura(db)
+    const sectores = await todas<{ sector: SectorId }>(db, "SELECT DISTINCT sector FROM movimientos WHERE envio_id = ? AND tipo = 'envio'", envioId)
+    config = await leerConfigFactura(db, sectores.length && sectores.every((x) => x.sector === 'chipitas') ? usos.chipitas : usos.envios)
     await emitirFactura(db, config, { envioId }, u.id)
   }
   doc = await documentoEnvio(db, envioId)
