@@ -4,9 +4,10 @@ Web app para que cada sector de Chipa Tía (Chipería, Chipitas, Panadería y Co
 producción, el stock en frío, los envíos a sucursales, las máquinas y la limpieza, y para que el
 administrador vea reportes, los exporte a Excel y los reciba por correo. Reemplaza las planillas en papel.
 
-- **Sistema**: Cloudflare Workers + D1 (plan gratuito), publicado desde GitHub Actions en cada push a `main`:
+- **Desarrollo**: https://darkronier.github.io/Chipa-Tia-IS/ (GitHub Pages), publicado solo en cada push a `main`,
+  con datos de prueba que quedan solo en el navegador.
+- **Producción del cliente**: Cloudflare Workers + D1, publicado solo a mano cuando hay una versión estable:
   [docs/despliegue.md](docs/despliegue.md).
-- **Vista previa**: https://darkronier.github.io/Chipa-Tia-IS/ (con datos de prueba que quedan solo en el navegador).
 - **API**: [docs/api.md](docs/api.md).
 
 ## Qué hace

@@ -1,6 +1,8 @@
 name: Publicar en Cloudflare
 
-# Publica el sistema real (Worker + D1 + R2) en cada push a main.
+# Publica el sistema real (Worker + D1 + R2) del cliente. Es producción: SOLO a mano
+# (Actions → Publicar en Cloudflare → Run workflow) y solo cuando Mati diga que hay una versión estable.
+# Los cambios de desarrollo se publican en GitHub Pages (pages.yml), no acá.
 # Necesita, en Settings → Secrets and variables → Actions:
 #   - variable CLOUDFLARE_ACCOUNT_ID y secreto CLOUDFLARE_API_TOKEN (sin ellos este workflow no hace nada);
 #   - opcionales: secreto RESEND_API_KEY y variable CORREO_REMITENTE (correos de reportes);
@@ -8,8 +10,6 @@ name: Publicar en Cloudflare
 # Ver docs/despliegue.md.
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       crear_admin:
