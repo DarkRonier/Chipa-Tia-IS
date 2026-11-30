@@ -161,7 +161,7 @@ Los `PATCH` sin ningún campo editable dan `400`.
 | Método | Ruta | Cuerpo / consulta | Respuesta |
 |---|---|---|---|
 | GET | `/producciones` | `?sector&desde&hasta` | `Produccion[]` |
-| POST | `/producciones` | `PedidoProduccion` | `Produccion` |
+| POST | `/producciones` | `PedidoProduccion` · solo sectores (el admin no) | `Produccion` |
 | PATCH | `/producciones/:id` | `{ items: [{ productoId, cocinado, guardado }] }` · admin | `Produccion` |
 
 - `POST`: `turno` (`dia` o `noche`) obligatorio. Cada producto una sola vez (hasta 300), enteros ≥ 0; las líneas

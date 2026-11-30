@@ -53,8 +53,9 @@ export default function App() {
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<Navigate to={inicioDe(usuario.rol)} replace />} />
-        {/* Inicio del sector: los sectores y el administrador (que carga en cualquier sector). */}
-        {ruta('sector', 'produccion.cargar', <InicioSector />)}
+        {/* Inicio del sector: los sectores y el administrador (que trabaja en cualquier sector, ver `entraASector`).
+            Registrar producción, solo los sectores (Mati, 2026-11-30). */}
+        {ruta('sector', 'stock.mover', <InicioSector />)}
         {ruta('sector/produccion', 'produccion.cargar', <Produccion />)}
         {ruta('depositos', 'stock.ver', <Depositos />)}
         {/* Las pantallas de stock de antes ahora son Depósitos. */}

@@ -1,7 +1,7 @@
 // Etapa 1 de la ampliación: los 7 roles (supervisor y cajero nuevos), incidencias de máquinas y stock (hoy, por depósitos).
 import { describe, expect, it } from 'vitest'
 import type { Alerta } from '../src/shared/alertas'
-import { PERMISOS, permisosDe, puede } from '../src/shared/permisos'
+import { entraASector, PERMISOS, permisosDe, puede } from '../src/shared/permisos'
 import type { AreaLimpieza, Incidencia, Producto, StockFila, Usuario } from '../src/shared/tipos'
 import { ROLES } from '../src/shared/tipos'
 import { nuevaPrueba, type Prueba } from './ayuda'
@@ -18,8 +18,8 @@ async function limpiezaDePanaderia(p: Prueba, token: string) {
 }
 
 describe('tabla de permisos', () => {
-  it('el administrador tiene todos los permisos menos vender: opera la caja, anula y factura, pero no registra ventas', () => {
-    expect(permisosDe('admin')).toEqual(PERMISOS.filter((p) => p !== 'ventas.registrar'))
+  it('el administrador tiene todos los permisos menos vender y registrar producción: opera la caja, anula y factura, pero no registra ventas', () => {
+    expect(permisosDe('admin')).toEqual(PERMISOS.filter((p) => p !== 'ventas.registrar' && p !== 'produccion.cargar'))
     for (const p of permisosDe('cajero')) expect(puede('admin', p)).toBe(p !== 'ventas.registrar')
     expect(puede('supervisor', 'ventas.registrar')).toBe(false)
     expect(puede('cajero', 'ventas.registrar')).toBe(true)
@@ -48,6 +48,14 @@ describe('tabla de permisos', () => {
     expect(puede('admin', 'productos.editar')).toBe(true)
     expect(puede('supervisor', 'productos.editar')).toBe(true)
     for (const r of ['chiperia', 'chipitas', 'panaderia', 'cocina', 'cajero', 'caja_comedor'] as const) expect(puede(r, 'productos.editar')).toBe(false)
+  })
+
+  it('el administrador ve y corrige la producción y entra a los sectores, pero no la registra (Mati, 2026-11-30)', () => {
+    expect(puede('admin', 'produccion.cargar')).toBe(false)
+    for (const p of ['produccion.ver', 'produccion.corregir', 'stock.mover', 'limpieza.cargar', 'trazabilidad.ver'] as const) expect(puede('admin', p)).toBe(true)
+    expect(entraASector('admin')).toBe(true)
+    for (const s of ['chiperia', 'chipitas', 'panaderia', 'cocina'] as const) expect(entraASector(s)).toBe(true)
+    for (const r of ['supervisor', 'cajero', 'caja_comedor'] as const) expect(entraASector(r)).toBe(false)
   })
 
   it('todos los roles tienen su fila', () => {
