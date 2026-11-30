@@ -2,9 +2,15 @@
 
 Hay dos formas de publicar el sistema. Las dos usan exactamente el mismo código de pantallas y de API.
 
+> **Regla (Mati, 2026-11-30):** los cambios de desarrollo se publican **solo en GitHub Pages**
+> (https://darkronier.github.io/Chipa-Tia-IS/), que se actualiza solo al unir un PR a `main`.
+> Cloudflare es la **producción del cliente**: no se publica ni se toca su base D1 hasta que Mati diga que hay
+> una versión estable. Entonces se publica a mano con **Actions → Publicar en Cloudflare → Run workflow**.
+
 | | Demo (GitHub Pages) | Sistema real (Cloudflare) |
 |---|---|---|
-| Para qué | Mostrar y probar | Usar en la planta |
+| Para qué | Desarrollo: mostrar y probar | Producción: usar en la planta |
+| Cuándo se publica | Solo, al unir un PR a `main` | A mano, solo con versión estable |
 | Dónde viven los datos | En el navegador de cada persona (IndexedDB) | Base central Cloudflare D1 (I01) |
 | Fotos y copias | En la misma base del navegador | Cloudflare R2 |
 | Correos | Solo vista previa | Resend |
@@ -13,24 +19,28 @@ Hay dos formas de publicar el sistema. Las dos usan exactamente el mismo código
 ## 1. Demo en GitHub Pages
 
 La demo corre la API completa dentro del navegador (SQLite en WebAssembly), con datos de ejemplo y
-usuarios `chiperia`, `chipitas`, `panaderia`, `cocina` y `admin` (contraseña `1234`). Lo que se carga queda solo
+usuarios `chiperia`, `chipitas`, `panaderia`, `cocina`, `supervisor`, `cajero`, `comedor` y `admin`
+(contraseña `1234`). Lo que se carga queda solo
 en ese navegador; para volver al estado inicial, borrar los datos del sitio en el navegador. La interfaz es la misma
 que la del sistema real y no muestra avisos de demo.
 
 1. El repositorio tiene que ser público (o la cuenta tener GitHub Pro).
-2. El workflow `.github/workflows/pages.yml` construye la demo (`npm run build:pages`) y la sube a la rama
-   `gh-pages` en cada push a `main` (y a `first-complete` mientras dure la revisión).
+2. El workflow `.github/workflows/pages.yml` corre las pruebas, construye la demo (`npm run build:pages`) y la sube
+   a la rama `gh-pages` en cada push a `main` (y a `first-complete` mientras dure la revisión). Si las pruebas
+   fallan, no se publica.
 3. Una sola vez: **Settings → Pages → Build and deployment → Source: Deploy from a branch → `gh-pages` / (root)**.
-4. Queda en `https://<usuario>.github.io/Chipa-Tia-IS/`.
+4. Queda en https://darkronier.github.io/Chipa-Tia-IS/ (un minuto o dos después de unir el PR).
 
 ## 2. Sistema real en Cloudflare
 
 Las cuentas se crean a nombre de Chipa Tía EAS (sección 7 del presupuesto).
 
-### Publicación automática desde GitHub (recomendada)
+### Publicación desde GitHub (a mano, solo con versión estable)
 
-El workflow `.github/workflows/cloudflare.yml` publica el sistema en cada push a `main`: corre las pruebas,
-crea la base D1 y el bucket R2 si no existen, aplica las migraciones y publica el Worker. Una sola vez:
+El workflow `.github/workflows/cloudflare.yml` ya **no** corre al unir a `main`: se corre a mano desde
+**Actions → Publicar en Cloudflare → Run workflow**, y solo cuando Mati confirma que hay una versión estable.
+Corre las pruebas, crea la base D1 y el bucket R2 si no existen, aplica las migraciones y publica el Worker.
+Una sola vez (ya hecho para Chipa Tía):
 
 1. Crear la cuenta de Cloudflare y activar R2 (**R2 Object Storage → Activar**; el plan gratuito alcanza).
 2. Crear un token en **My Profile → API Tokens → Create Token → plantilla "Edit Cloudflare Workers"**, agregándole

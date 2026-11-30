@@ -940,8 +940,34 @@ export interface VentaItem {
   codigo: string
 }
 
+/**
+ * Talonarios de factura preimpresa (Mati, 2026-11-24): cada uno es otra hoja de la imprenta, con su timbrado y su
+ * numeración. Qué talonario usa cada caja y los envíos a sucursal se elige en Caja → Factura (`UsosFactura`).
+ */
+export const TALONARIOS = ['frente', 'comedor', 'chipasticks'] as const
+export type TalonarioId = (typeof TALONARIOS)[number]
+export const NOMBRE_TALONARIO: Record<TalonarioId, string> = {
+  frente: 'Chipa Tía (frente)',
+  comedor: 'Chipa Tía Comedor',
+  chipasticks: 'ChipaSticks',
+}
+/**
+ * Dónde se factura (Mati, 2026-11-30): frente → Chipa Tía, comedor → Chipa Tía Comedor, Chipitas → ChipaSticks. Los
+ * envíos a sucursal de Chipitas van con su talonario; los de los demás sectores, con el de `envios`.
+ */
+export const USOS_FACTURA = ['frente', 'comedor', 'chipitas', 'envios'] as const
+export type UsoFactura = (typeof USOS_FACTURA)[number]
+export const NOMBRE_USO_FACTURA: Record<UsoFactura, string> = {
+  frente: 'Caja del frente',
+  comedor: 'Caja del comedor',
+  chipitas: 'Chipitas (sus envíos a sucursal)',
+  envios: 'Envíos a sucursal de los demás sectores',
+}
+export type UsosFactura = Record<UsoFactura, TalonarioId>
+
 export interface Factura {
   id: string
+  talonario: TalonarioId
   /** "001-001-0000123" */
   numeroCompleto: string
   prefijo: string
@@ -1002,7 +1028,9 @@ export interface PosicionFactura { x: number; y: number }
  * `duplicado` mm (normalmente solo hacia abajo).
  */
 export interface ConfigFactura {
-  /** Versión del formato: 3 = hoja de Chipa Tía (A4, original y duplicado, medida de la foto enderezada). */
+  /** De qué talonario es este formato (cada uno guarda el suyo). */
+  talonario: TalonarioId
+  /** Versión del formato: 4 = hoja de Chipa Tía (oficio 216 × 330 mm, original y duplicado, medida de la foto enderezada). */
   version: number
   timbrado: string
   /** "001-002": establecimiento y punto de expedición. */

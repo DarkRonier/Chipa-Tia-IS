@@ -1,4 +1,5 @@
-# Publica la demo (la app completa corriendo en el navegador, sin servidor) en la rama gh-pages.
+# Publica la versión de desarrollo (la app completa corriendo en el navegador, sin servidor) en la rama gh-pages
+# en cada push a main: https://darkronier.github.io/Chipa-Tia-IS/. Cloudflare (producción) no se toca.
 # En GitHub: Settings → Pages → Source: "Deploy from a branch" → gh-pages / (root).
 name: Demo en GitHub Pages
 
@@ -23,8 +24,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      # Las pruebas de main las corre «Publicar en Cloudflare»; acá solo se arma la demo.
       - run: npm ci
+      # Si las pruebas fallan, no se publica.
+      - run: npm test
       - run: npm run build:pages
       - name: Subir dist/ a la rama gh-pages
         run: |

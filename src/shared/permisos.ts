@@ -7,7 +7,7 @@
 // - Supervisor: «admin liviano». Ve producción, stock, máquinas, limpieza, lotes, trazabilidad y reportes de
 //   producción de todos los sectores. Reporta fallas o incidencias de máquinas (no carga estado ni temperatura) y
 //   da el visto bueno de la limpieza. No carga producción ni mueve stock. Gestiona proveedores, registra compras de
-//   cualquier categoría, marca pagos y ve los reportes simples de compras y pagos.
+//   cualquier categoría, marca pagos y ve los reportes simples de compras y pagos. Ve, crea y edita productos.
 // - Cajero: abre, arquea y cierra la caja del frente, registra y anula ventas e imprime facturas. Ve los depósitos (el stock del frente).
 // - Caja Comedor (Mati, 2026-11-21): lo mismo que el cajero, pero en la caja del comedor; lo que vende sale de Venta
 //   comedor. Cajero y Caja Comedor son los únicos que venden. Sin mesas ni pesaje por ahora.
@@ -51,6 +51,8 @@ export type Permiso =
   | 'reportes.correo'
   // Administración
   | 'catalogos.editar'
+  /** Ver la lista de productos y crear o editar productos (precio, categoría, tipo…). */
+  | 'productos.editar'
   | 'usuarios.gestionar'
   | 'datos.gestionar'
   // Compras y proveedores (M10)
@@ -87,7 +89,7 @@ export const PERMISOS: readonly Permiso[] = [
   'limpieza.ver', 'limpieza.cargar', 'limpieza.controlar',
   'lotes.ver', 'lotes.cargar', 'lotes.bloquear', 'trazabilidad.ver',
   'reportes.ver', 'reportes.correo',
-  'catalogos.editar', 'usuarios.gestionar', 'datos.gestionar',
+  'catalogos.editar', 'productos.editar', 'usuarios.gestionar', 'datos.gestionar',
   'compras.registrar', 'compras.pagar', 'proveedores.gestionar', 'reportes.compras',
   'caja.operar', 'ventas.registrar', 'ventas.anular', 'facturas.generar', 'facturas.configurar',
   'ie.egresos_proveedores', 'ie.completo', 'reportes.detallados',
@@ -106,8 +108,9 @@ const DE_SECTOR: Permiso[] = [
 const DE_CAJA: Permiso[] = ['caja.operar', 'ventas.registrar', 'ventas.anular', 'facturas.generar', 'stock.ver']
 
 const TABLA: Record<Rol, readonly Permiso[]> = {
-  // Todo menos vender: las ventas las registra solo el cajero.
-  admin: PERMISOS.filter((p) => p !== 'ventas.registrar'),
+  // Todo menos vender (las ventas las registra solo el cajero) y registrar producción (cada sector carga la suya;
+  // Mati, 2026-11-30). El administrador sigue viendo y corrigiendo la producción de todos.
+  admin: PERMISOS.filter((p) => p !== 'ventas.registrar' && p !== 'produccion.cargar'),
   supervisor: [
     'produccion.ver',
     'stock.ver',
@@ -116,6 +119,10 @@ const TABLA: Record<Rol, readonly Permiso[]> = {
     'lotes.ver', 'trazabilidad.ver',
     'reportes.ver',
     'compras.registrar', 'compras.pagar', 'proveedores.gestionar', 'reportes.compras', 'ie.egresos_proveedores',
+    // Mati, 2026-11-30: el supervisor también entra a Productos; como registra compras de cualquier categoría,
+    // puede dar de alta la materia prima nueva y corregir productos. El precio de venta y el IVA, y las categorías, siguen
+    // siendo solo del administrador (catalogos.editar).
+    'productos.editar',
   ],
   cajero: DE_CAJA,
   caja_comedor: DE_CAJA,
@@ -137,6 +144,12 @@ export function permisosDe(rol: Rol): readonly Permiso[] {
 export function sectorDeRol(rol: Rol): SectorId | null {
   return (SECTOR_IDS as string[]).includes(rol) ? (rol as SectorId) : null
 }
+
+/**
+ * Entra al inicio de un sector (/sector) para trabajar en él: los sectores en el suyo y el administrador en cualquiera
+ * (sacar para la venta, envíos, limpieza). Registrar producción es aparte: `produccion.cargar`, solo los sectores.
+ */
+export const entraASector = (rol: Rol) => puede(rol, 'stock.mover')
 
 /** Roles que miran todos los sectores y eligen cuál ver arriba. */
 export const veTodosLosSectores = (rol: Rol) => rol === 'admin' || rol === 'supervisor'

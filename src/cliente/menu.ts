@@ -1,7 +1,7 @@
 // Qué opciones muestra la barra lateral para cada rol, agrupadas. Sale de la misma tabla de permisos que las rutas
 // (src/shared/permisos.ts), así el menú nunca ofrece una pantalla que el rol no puede abrir.
 import type { NombreIcono } from '../components/Iconos'
-import { puede as puedeRol, sectorDeRol, veTodosLosSectores } from '../shared/permisos'
+import { entraASector, puede as puedeRol, sectorDeRol, veTodosLosSectores } from '../shared/permisos'
 import type { Rol, SectorId } from '../shared/tipos'
 
 export type OpcionMenu = {
@@ -45,13 +45,13 @@ export function menuDe(rol: Rol, conLotes: boolean, sectores: { id: SectorId; no
       p('reportes.ver') && { a: '/admin', texto: 'Resumen', icono: 'resumen', exacta: true },
       p('reportes.ver') && { a: '/admin/reportes', texto: 'Reportes', icono: 'reportes' },
       // Productos, Catálogos (categorías) y Mantenimiento (máquinas y limpieza) son pantallas separadas (Mati, 2026-11-21).
-      p('catalogos.editar') && { a: '/admin/productos', texto: 'Productos', icono: 'productos' },
+      p('productos.editar') && { a: '/admin/productos', texto: 'Productos', icono: 'productos' },
       p('catalogos.editar') && { a: '/admin/catalogos', texto: 'Catálogos', icono: 'catalogos' },
       p('catalogos.editar') && { a: '/admin/mantenimiento', texto: 'Mantenimiento', icono: 'mantenimiento' },
       p('usuarios.gestionar') && { a: '/admin/usuarios', texto: 'Usuarios', icono: 'usuarios' },
       p('datos.gestionar') && { a: '/admin/datos', texto: 'Datos', icono: 'datos' },
     ])
-    agregar('Sectores', p('produccion.cargar') ? sectores.map((s) => ({ a: '/sector', texto: s.nombre, icono: 'inicio' as const, sector: s.id })) : [])
+    agregar('Sectores', entraASector(rol) ? sectores.map((s) => ({ a: '/sector', texto: s.nombre, icono: 'inicio' as const, sector: s.id })) : [])
     agregar('Producción', [
       p('produccion.ver') && { a: '/admin/registros', texto: 'Producción', icono: 'produccion' },
       p('stock.ver') && { a: '/depositos', texto: 'Depósitos', icono: 'stock' },

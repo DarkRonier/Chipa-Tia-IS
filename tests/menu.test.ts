@@ -6,7 +6,7 @@ import { ROLES, type Rol } from '../src/shared/tipos'
 
 /** Permisos que pide cada ruta en App.tsx. */
 const RUTAS: Record<string, Permiso[][]> = {
-  '/sector': [['produccion.cargar']],
+  '/sector': [['stock.mover']],
   '/sector/produccion': [['produccion.cargar']],
   '/depositos': [['stock.ver']],
   '/sector/salida': [['stock.mover']],
@@ -18,7 +18,7 @@ const RUTAS: Record<string, Permiso[][]> = {
   '/trazabilidad': [['trazabilidad.ver']],
   '/admin': [['reportes.ver']],
   '/admin/usuarios': [['usuarios.gestionar']],
-  '/admin/productos': [['catalogos.editar']],
+  '/admin/productos': [['productos.editar']],
   '/admin/catalogos': [['catalogos.editar']],
   '/admin/mantenimiento': [['catalogos.editar']],
   '/admin/registros': [['produccion.ver']],
@@ -63,6 +63,9 @@ describe('menú lateral', () => {
     for (const x of ['Resumen', 'Producción', 'Depósitos', 'Caja', 'Compras', 'Proveedores', 'Finanzas', 'Reportes', 'Productos', 'Catálogos', 'Mantenimiento', 'Usuarios', 'Datos']) {
       expect(t).toContain(x)
     }
+    // La producción la registra cada sector (Mati, 2026-11-30): el administrador la ve, pero no la carga.
+    expect(t).not.toContain('Registrar producción')
+    expect(rutas('admin')).not.toContain('/sector/produccion')
   })
 
   it('Administración va primero, con el Resumen adentro como primera opción', () => {
@@ -92,7 +95,9 @@ describe('menú lateral', () => {
     const t = textos('supervisor')
     expect(t).toContain('Egresos')
     expect(t).toContain('Compras')
-    for (const x of ['Finanzas', 'Caja', 'Usuarios', 'Catálogos', 'Mantenimiento', 'Productos', 'Datos', 'Chipería']) expect(t).not.toContain(x)
+    // Productos sí (Mati, 2026-11-30): en Administración, como el administrador.
+    expect(menuDe('supervisor', false).find((g) => g.titulo === 'Administración')?.opciones.map((o) => o.texto)).toContain('Productos')
+    for (const x of ['Finanzas', 'Caja', 'Usuarios', 'Catálogos', 'Mantenimiento', 'Datos', 'Chipería']) expect(t).not.toContain(x)
   })
 
   it('el cajero ve la caja y los depósitos (cuánto hay y cuánto se vendió)', () => {

@@ -109,7 +109,8 @@ La planilla de comprobación del anexo está escrita como prueba en [`tests/anex
 ## Catálogos (B01–B04)
 
 Lectura para cualquier usuario con sesión: el operador ve solo lo activo de su sector (las sucursales y los
-sectores son de todos). Escritura solo admin. `todos=1` incluye inactivos (solo para el administrador).
+sectores son de todos). Escritura solo admin, salvo productos: `POST`/`PATCH /productos` también el supervisor
+(permiso `productos.editar`), pero el precio de venta y el IVA solo el admin (`403`). `todos=1` incluye inactivos (para el administrador y el supervisor).
 Los `PATCH` sin ningún campo editable dan `400`.
 
 | Método | Ruta | Cuerpo / consulta | Respuesta |
@@ -160,7 +161,7 @@ Los `PATCH` sin ningún campo editable dan `400`.
 | Método | Ruta | Cuerpo / consulta | Respuesta |
 |---|---|---|---|
 | GET | `/producciones` | `?sector&desde&hasta` | `Produccion[]` |
-| POST | `/producciones` | `PedidoProduccion` | `Produccion` |
+| POST | `/producciones` | `PedidoProduccion` · solo sectores (el admin no) | `Produccion` |
 | PATCH | `/producciones/:id` | `{ items: [{ productoId, cocinado, guardado }] }` · admin | `Produccion` |
 
 - `POST`: `turno` (`dia` o `noche`) obligatorio. Cada producto una sola vez (hasta 300), enteros ≥ 0; las líneas
@@ -374,10 +375,13 @@ caja, ve las ventas, las anula (`ventas.anular`) y factura, pero no vende. El su
 | GET | `/ventas/:id` | — | `Venta` |
 | POST | `/ventas` | `PedidoVenta`: `{ items: [{ productoId, cantidad }], descuento?, medio \| pagos: [{ medio, importe, banco?, chequeNumero? }], recibido?, clienteNombre?, clienteRuc? }` (`pagos`: cobro híbrido, las partes suman justo el total; `recibido` se compara con la parte en efectivo) | `Venta` · solo cajero |
 | POST | `/ventas/:id/anular` | `{ motivo }` (solo con la caja abierta; devuelve el stock al mismo depósito y lote y anula la factura) · cajero y admin | `Venta` |
-| GET | `/factura/config` | — | `ConfigFactura` (timbrado, vigencia, prefijo, primer y último número del talonario y posiciones en mm de la hoja A4 con original y duplicado) |
-| GET | `/factura/proxima` | — · admin | `{ numero, numeroCompleto }`: la próxima factura que va a salir |
-| PUT | `/factura/config` | `ConfigFactura` · admin | `ConfigFactura` |
-| POST | `/ventas/:id/factura` | — | `{ venta, config }`: la primera vez asigna el número correlativo; después cuenta reimpresiones. 409 `talonario_agotado` (pasó el último número) o `timbrado_vencido` |
+| GET | `/factura/config?talonario=` | — (`frente`, `comedor` o `chipasticks`; sin decir, `comedor`) | `ConfigFactura` del talonario (timbrado, vigencia, prefijo, primer y último número y posiciones en mm; la hoja es siempre oficio 216 × 330 mm con original y duplicado) |
+| GET | `/factura/proxima?talonario=` | — · admin | `{ numero, numeroCompleto }`: la próxima factura que va a salir de ese talonario |
+| PUT | `/factura/config?talonario=` | `ConfigFactura` · admin | `ConfigFactura` |
+| GET | `/factura/usos` | — | `UsosFactura`: qué talonario usa la caja del frente, la del comedor, Chipitas (sus envíos) y los envíos de los demás sectores |
+| PUT | `/factura/usos` | `{ frente?, comedor?, chipitas?, envios? }` · admin | `UsosFactura` |
+| POST | `/ventas/:id/factura` | — | `{ venta, config }`: la primera vez la registra con el talonario de su caja (número solo interno: no se controla la numeración de las hojas); después cuenta reimpresiones (mismo talonario) |
+| POST | `/envios/:id/factura` | — · quien mueve stock o factura | `{ venta, config }`: factura del envío a sucursal (a nombre de la sucursal, precio de venta de cada producto), de Chipitas con su talonario (ChipaSticks), de los demás con el de envíos (Chipa Tía) |
 
 ## Ingresos y egresos, gastos fijos y sueldos (M14) · admin (el supervisor ve solo pagos a proveedores)
 
