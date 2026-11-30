@@ -45,7 +45,7 @@ export function menuDe(rol: Rol, conLotes: boolean, sectores: { id: SectorId; no
       p('reportes.ver') && { a: '/admin', texto: 'Resumen', icono: 'resumen', exacta: true },
       p('reportes.ver') && { a: '/admin/reportes', texto: 'Reportes', icono: 'reportes' },
       // Productos, Catálogos (categorías) y Mantenimiento (máquinas y limpieza) son pantallas separadas (Mati, 2026-11-21).
-      p('catalogos.editar') && { a: '/admin/productos', texto: 'Productos', icono: 'productos' },
+      p('productos.editar') && { a: '/admin/productos', texto: 'Productos', icono: 'productos' },
       p('catalogos.editar') && { a: '/admin/catalogos', texto: 'Catálogos', icono: 'catalogos' },
       p('catalogos.editar') && { a: '/admin/mantenimiento', texto: 'Mantenimiento', icono: 'mantenimiento' },
       p('usuarios.gestionar') && { a: '/admin/usuarios', texto: 'Usuarios', icono: 'usuarios' },

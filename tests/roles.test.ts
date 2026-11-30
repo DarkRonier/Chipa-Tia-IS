@@ -44,6 +44,12 @@ describe('tabla de permisos', () => {
     }
   })
 
+  it('Productos: lo ven y editan el administrador y el supervisor (el precio, solo el administrador); los sectores y las cajas no', () => {
+    expect(puede('admin', 'productos.editar')).toBe(true)
+    expect(puede('supervisor', 'productos.editar')).toBe(true)
+    for (const r of ['chiperia', 'chipitas', 'panaderia', 'cocina', 'cajero', 'caja_comedor'] as const) expect(puede(r, 'productos.editar')).toBe(false)
+  })
+
   it('todos los roles tienen su fila', () => {
     for (const r of ROLES) expect(Array.isArray(permisosDe(r))).toBe(true)
   })
@@ -93,12 +99,11 @@ describe('supervisor', () => {
       ['POST', '/transferencias', { sector: 'cocina', productoId: EMPANADA, cantidad: 1, desde: 'frio', hacia: 'sucursales' }],
       ['POST', '/ventas', { items: [{ productoId: EMPANADA, cantidad: 1 }], pagos: [{ medio: 'efectivo', importe: 1 }] }],
       ['POST', '/depositos', { nombre: 'Cámara 2' }],
+      ['POST', '/categorias', { nombre: 'Nueva' }],
       ['POST', '/ajustes', { sector: 'cocina', productoId: EMPANADA, tipo: 'merma', cantidad: 1, motivo: 'x' }],
       ['POST', '/lecturas', { maquinaId: 'maq-cocina-1', momento: 'inicio', estado: 'funciona', temperatura: 3 }],
       ['POST', '/limpiezas', { areaId: 'panaderia', sector: 'panaderia', marcas: [] }],
       ['POST', '/lotes-mp', { insumo: 'Queso', proveedor: 'X', fechaIngreso: '2026-11-01', cantidad: 1, vencimiento: '2026-12-01' }],
-      ['POST', '/productos', { sector: 'cocina', nombre: 'Nuevo' }],
-      ['PATCH', `/productos/${COCIDO}`, { nombre: 'Cocido' }],
       ['GET', '/usuarios', undefined],
       ['GET', '/config', undefined],
       ['GET', '/exportar', undefined],
@@ -192,6 +197,34 @@ describe('cajero', () => {
     // Sin avisos que no le corresponden; el catálogo sí (lo va a necesitar para vender).
     expect((await p.pedir(caja, 'GET', '/alertas')).body).toEqual([])
     expect((await p.pedir<Producto[]>(caja, 'GET', '/productos')).body.length).toBeGreaterThan(0)
+  })
+})
+
+describe('productos para el supervisor', () => {
+  it('el supervisor ve todos los productos (también los desactivados), crea uno y lo edita; un sector no puede', async () => {
+    const p = await nuevaPrueba()
+    const admin = await p.entrar('admin')
+    const sup = await p.entrar('supervisor')
+    const todosAdmin = await p.pedir<Producto[]>(admin, 'GET', '/productos?todos=1')
+    const todosSup = await p.pedir<Producto[]>(sup, 'GET', '/productos?todos=1')
+    expect(todosSup.status).toBe(200)
+    expect(todosSup.body.length).toBe(todosAdmin.body.length)
+    const nuevo = await p.pedir<Producto>(sup, 'POST', '/productos', { sector: 'cocina', nombre: 'Queso Paraguay nuevo', unidad: 'kg', tipo: 'materia_prima' })
+    expect(nuevo.status).toBe(200)
+    const editado = await p.pedir<Producto>(sup, 'PATCH', `/productos/${nuevo.body.id}`, { nombre: 'Queso Paraguay', subcategoria: 'Quesos' })
+    expect(editado.status).toBe(200)
+    expect(editado.body).toMatchObject({ nombre: 'Queso Paraguay', subcategoria: 'Quesos' })
+    // El precio de venta y el IVA los pone solo el administrador (mandar el mismo valor no molesta).
+    expect((await p.pedir(sup, 'PATCH', `/productos/${nuevo.body.id}`, { precioVenta: 45000 })).status).toBe(403)
+    expect((await p.pedir(sup, 'PATCH', `/productos/${nuevo.body.id}`, { iva: 5 })).status).toBe(403)
+    expect((await p.pedir(sup, 'PATCH', `/productos/${nuevo.body.id}`, { precioVenta: null, iva: 10, unidad: 'kg' })).status).toBe(200)
+    expect((await p.pedir(sup, 'POST', '/productos', { sector: 'cocina', nombre: 'Con precio', tipo: 'reventa', precioVenta: 5000 })).status).toBe(403)
+    expect((await p.pedir(admin, 'PATCH', `/productos/${nuevo.body.id}`, { precioVenta: 45000 })).status).toBe(200)
+    // Las categorías siguen siendo solo del administrador.
+    expect((await p.pedir(sup, 'POST', '/categorias', { nombre: 'Nueva' })).status).toBe(403)
+    const cocina = await p.entrar('cocina')
+    expect((await p.pedir(cocina, 'POST', '/productos', { sector: 'cocina', nombre: 'Otro', unidad: 'kg' })).status).toBe(403)
+    expect((await p.pedir(cocina, 'PATCH', `/productos/${nuevo.body.id}`, { precioVenta: 1 })).status).toBe(403)
   })
 })
 

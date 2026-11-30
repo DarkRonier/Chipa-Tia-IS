@@ -11,10 +11,12 @@ import { leerDepositos } from '../consultas'
 import { nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1, ValorSQL } from '../entorno'
 import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
-import { esSector, requiere, sectorPara, soloSuper } from '../sesion'
+import { esSector, requiere, sectorPara, soloSuper, tienePermiso } from '../sesion'
 import { sqlDelSector } from '../productosDelSector'
 
 const soloAdmin = requiere('catalogos.editar', 'Solo el administrador puede hacer esto.')
+const editaProductos = requiere('productos.editar', 'Solo el administrador o el supervisor pueden cambiar productos.')
+const SOLO_ADMIN_PRECIO = 'El precio de venta y el IVA los define solo el administrador.'
 import { booleano, cuerpo, entero, texto, textoOpcional } from '../validar'
 
 export const rutasCatalogos = new Hono<Entorno>()
@@ -179,7 +181,7 @@ rutasCatalogos.get('/productos', async (c) => {
   return c.json<Producto[]>(filas.map(aProducto))
 })
 
-rutasCatalogos.post('/productos', soloAdmin, async (c) => {
+rutasCatalogos.post('/productos', editaProductos, async (c) => {
   const b = await cuerpo(c)
   const db = c.env.DB
   const sector = sectorPara(c.get('usuario'), b.sector, true)
@@ -190,6 +192,8 @@ rutasCatalogos.post('/productos', soloAdmin, async (c) => {
   const categoriaId = await categoriaOpcional(db, b.categoriaId, tipo)
   const precioVenta = precioOpcional(b.precioVenta)
   const iva = b.iva === undefined ? 10 : ivaDe(b.iva)
+  // El supervisor da de alta productos, pero sin precio: lo pone el administrador.
+  if (precioVenta !== null && !tienePermiso(c.get('usuario'), 'catalogos.editar')) throw prohibido(SOLO_ADMIN_PRECIO)
   const codigo = textoOpcional(b.codigo, 'El código', 30) ?? ''
   const subcategoria = textoOpcional(b.subcategoria, 'La subcategoría', 60) ?? ''
   const sinStock = b.sinStock === undefined ? false : booleano(b.sinStock, 'sin stock')
@@ -208,7 +212,7 @@ rutasCatalogos.post('/productos', soloAdmin, async (c) => {
   return c.json<Producto>(nuevo)
 })
 
-rutasCatalogos.patch('/productos/:id', soloAdmin, async (c) => {
+rutasCatalogos.patch('/productos/:id', editaProductos, async (c) => {
   const b = await cuerpo(c)
   const db = c.env.DB
   algoParaCambiar(b, ['nombre', 'unidad', 'activo', 'categoriaId', 'subcategoria', 'sinStock', 'precioVenta', 'iva', 'codigo', 'tipo'])
@@ -224,6 +228,9 @@ rutasCatalogos.patch('/productos/:id', soloAdmin, async (c) => {
   if (b.tipo !== undefined) despues.tipo = tipoProducto(b.tipo)
   if (b.subcategoria !== undefined) despues.subcategoria = textoOpcional(b.subcategoria, 'La subcategoría', 60) ?? ''
   if (b.sinStock !== undefined) despues.sinStock = booleano(b.sinStock, 'sin stock')
+  if ((despues.precioVenta !== antes.precioVenta || despues.iva !== antes.iva) && !tienePermiso(c.get('usuario'), 'catalogos.editar')) {
+    throw prohibido(SOLO_ADMIN_PRECIO)
+  }
   if (despues.sinStock && !antes.sinStock) {
     const f = await una<{ n: number }>(
       db, 'SELECT COUNT(*) AS n FROM (SELECT deposito_id FROM movimientos WHERE producto_id = ? GROUP BY deposito_id HAVING SUM(cantidad) <> 0)', antes.id,
