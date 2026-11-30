@@ -1,6 +1,6 @@
 name: Pruebas
 
-# Corre en cada PR. En main no hace falta: «Publicar en Cloudflare» ya corre las pruebas antes de publicar.
+# Corre en cada PR. En main no hace falta: «Demo en GitHub Pages» ya corre las pruebas antes de publicar.
 on:
   pull_request:
 
