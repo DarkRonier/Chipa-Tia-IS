@@ -106,8 +106,9 @@ const DE_SECTOR: Permiso[] = [
 const DE_CAJA: Permiso[] = ['caja.operar', 'ventas.registrar', 'ventas.anular', 'facturas.generar', 'stock.ver']
 
 const TABLA: Record<Rol, readonly Permiso[]> = {
-  // Todo menos vender: las ventas las registra solo el cajero.
-  admin: PERMISOS.filter((p) => p !== 'ventas.registrar'),
+  // Todo menos vender (las ventas las registra solo el cajero) y registrar producción (cada sector carga la suya;
+  // Mati, 2026-11-30). El administrador sigue viendo y corrigiendo la producción de todos.
+  admin: PERMISOS.filter((p) => p !== 'ventas.registrar' && p !== 'produccion.cargar'),
   supervisor: [
     'produccion.ver',
     'stock.ver',
@@ -137,6 +138,12 @@ export function permisosDe(rol: Rol): readonly Permiso[] {
 export function sectorDeRol(rol: Rol): SectorId | null {
   return (SECTOR_IDS as string[]).includes(rol) ? (rol as SectorId) : null
 }
+
+/**
+ * Entra al inicio de un sector (/sector) para trabajar en él: los sectores en el suyo y el administrador en cualquiera
+ * (sacar para la venta, envíos, limpieza). Registrar producción es aparte: `produccion.cargar`, solo los sectores.
+ */
+export const entraASector = (rol: Rol) => puede(rol, 'stock.mover')
 
 /** Roles que miran todos los sectores y eligen cuál ver arriba. */
 export const veTodosLosSectores = (rol: Rol) => rol === 'admin' || rol === 'supervisor'

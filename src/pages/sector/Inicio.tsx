@@ -1,6 +1,7 @@
 // Inicio del sector: botones grandes a cada tarea, con lo cargado hoy.
 import { Link } from 'react-router-dom'
 import { useConsulta } from '../../cliente/consultas'
+import { usePuede } from '../../cliente/sesion'
 import Avisos from '../../components/Avisos'
 import { Icono, type NombreIcono } from '../../components/Iconos'
 import { useSectorActivo } from '../../components/Layout'
@@ -18,6 +19,8 @@ type Boton = { a: string; i: NombreIcono; t: string; d?: string }
 
 export default function Inicio() {
   const sector = useSectorActivo()
+  // El administrador entra a cualquier sector, pero la producción la registra solo cada sector (Mati, 2026-11-30).
+  const cargaProduccion = usePuede()('produccion.cargar')
   const hoy = diaPY()
   const filtro = { sector: sector.id, desde: hoy, hasta: hoy }
   const cargas = useConsulta<Produccion[]>('/producciones', filtro)
@@ -25,7 +28,9 @@ export default function Inicio() {
   const limpiezas = useConsulta<Limpieza[]>('/limpiezas', filtro)
 
   const botones: Boton[] = [
-    { a: '/sector/produccion', i: 'produccion', t: 'Registrar producción', d: cuenta(cargas.datos, 'carga', 'cargas') },
+    ...(cargaProduccion
+      ? ([{ a: '/sector/produccion', i: 'produccion', t: 'Registrar producción', d: cuenta(cargas.datos, 'carga', 'cargas') }] as Boton[])
+      : []),
     { a: '/depositos', i: 'stock', t: 'Depósitos' },
     { a: '/sector/salida', i: 'venta', t: 'Sacar para la venta' },
     { a: '/sector/envio', i: 'envio', t: 'Envío a sucursal' },
