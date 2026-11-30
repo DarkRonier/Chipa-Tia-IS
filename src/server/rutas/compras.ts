@@ -451,14 +451,19 @@ rutasCompras.get('/compras/:id', requiere('compras.registrar'), async (c) => {
 
 // ---------- Cargar una compra ----------
 
-/** Cantidad de un renglón con producto: entera (el stock se cuenta en enteros). Texto libre: hasta 3 decimales. */
-function cantidadRenglon(v: unknown, conProducto: boolean, nombre: string): number {
+/**
+ * Cantidad de un renglón. La materia prima y el texto libre aceptan hasta 3 decimales (10,5 kg de queso, 2,25 l de
+ * leche); lo de venta directa se vende por unidad, así que va entero (`entera`).
+ */
+function cantidadRenglon(v: unknown, entera: boolean, nombre: string): number {
   if (vacio(v) || v === 0) throw invalido(`Cargá la cantidad de ${nombre}.`)
   if (typeof v !== 'number' || !Number.isFinite(v)) throw invalido(`La cantidad de ${nombre} tiene que ser un número.`)
   if (v <= 0) throw invalido(`La cantidad de ${nombre} tiene que ser mayor que cero.`)
   if (v > MAX_CANTIDAD) throw invalido(`La cantidad de ${nombre} es demasiado grande.`)
-  if (conProducto && !Number.isInteger(v)) throw invalido(`La cantidad de ${nombre} tiene que ser un número entero (el stock se cuenta en enteros).`)
-  return Math.round(v * 1000) / 1000
+  if (entera && !Number.isInteger(v)) throw invalido(`${nombre} se vende por unidad: la cantidad tiene que ser un número entero.`)
+  const redondeada = Math.round(v * 1000) / 1000
+  if (redondeada <= 0) throw invalido(`La cantidad de ${nombre} tiene que ser mayor que cero.`)
+  return redondeada
 }
 
 function precioRenglon(v: unknown, nombre: string): number {
@@ -515,7 +520,7 @@ async function leerRenglones(base: BaseD1, u: UsuarioSesion, v: unknown, diaComp
     const clave = `${p.id}|${lote ?? ''}`
     if (vistos.has(clave)) throw invalido(`${p.nombre} está repetido en la compra: juntá las cantidades en un solo renglón.`)
     vistos.add(clave)
-    const cantidad = cantidadRenglon(x.cantidad, true, p.nombre)
+    const cantidad = cantidadRenglon(x.cantidad, p.tipo !== 'materia_prima', p.nombre)
     const precio = precioRenglon(x.precioUnitario, p.nombre)
     const detalle = textoOpcional(x.detalle, 'El detalle', 200) ?? ''
     let loteMP: Renglon['loteMP'] = null
@@ -527,7 +532,7 @@ async function leerRenglones(base: BaseD1, u: UsuarioSesion, v: unknown, diaComp
       if (vencimiento < hoy) throw invalido(`${p.nombre} ya está vencido: revisá la fecha de vencimiento.`)
       loteMP = { vencimiento, unidad: p.unidad }
     }
-    return { id: nuevoId(), productoId: p.id, sector: p.sector, nombre: p.nombre, detalle, cantidad, precio, subtotal: cantidad * precio, lote, loteMP }
+    return { id: nuevoId(), productoId: p.id, sector: p.sector, nombre: p.nombre, detalle, cantidad, precio, subtotal: Math.round(cantidad * precio), lote, loteMP }
   })
 }
 

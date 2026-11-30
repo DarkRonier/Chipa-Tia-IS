@@ -6,6 +6,7 @@
 import { Hono } from 'hono'
 import { diaPY } from '../../shared/hora'
 import type { Alerta } from '../../shared/alertas'
+import { DEPOSITO } from '../../shared/tipos'
 import type {
   LoteChipa, LoteMP, Movimiento, Sucursal, TrazabilidadLote, TrazabilidadMP, TrazabilidadSucursal,
 } from '../../shared/tipos'
@@ -77,13 +78,33 @@ rutasLotes.post('/lotes-mp', soloChiperia, cargaLotes, async (c) => {
   if (vencimiento < fechaIngreso) throw invalido('El vencimiento no puede ser anterior a la fecha de ingreso.')
   if (vencimiento < hoy) throw invalido('Ese lote ya está vencido: revisá la fecha de vencimiento.')
 
+  // Si el insumo es un producto de materia prima (ej. «Queso Paraguay»), el lote queda atado a él y su cantidad suma al
+  // stock de materia prima, igual que una compra: así Lotes, Depósitos y Reportes dan el mismo número. Lo que consume
+  // la amasada sale de ese mismo stock (produccion.ts). Un insumo que no está en Productos solo sirve para trazabilidad.
+  const producto = await una<{ id: string; nombre: string; sector: string; unidad: string }>(db,
+    `SELECT id, nombre, sector, unidad FROM productos
+      WHERE tipo = 'materia_prima' AND activo = 1 AND lower(trim(nombre)) = lower(?)
+      ORDER BY orden, nombre LIMIT 1`, insumo)
   const id = nuevoId()
-  await sentencia(
-    db,
-    `INSERT INTO lotes_mp (id, insumo, proveedor, numero_lote, fecha_ingreso, cantidad, unidad, vencimiento, bloqueado, usuario_id, creado_en)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-    id, insumo, proveedor, numeroLote, fechaIngreso, cantidad, unidad, vencimiento, u.id, ahora().fecha,
-  ).run()
+  const { fecha, dia: diaHoy } = ahora()
+  const sentencias = [
+    sentencia(
+      db,
+      `INSERT INTO lotes_mp (id, insumo, proveedor, numero_lote, fecha_ingreso, cantidad, unidad, vencimiento, bloqueado, usuario_id, creado_en, producto_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+      id, producto?.nombre ?? insumo, proveedor, numeroLote, fechaIngreso, cantidad, producto && vacio(b.unidad) ? producto.unidad : unidad,
+      vencimiento, u.id, fecha, producto?.id ?? null,
+    ),
+  ]
+  if (producto) {
+    sentencias.push(sentencia(
+      db,
+      `INSERT INTO movimientos (id, sector, producto_id, lote, tipo, cantidad, deposito_id, motivo, usuario_id, fecha, dia)
+       VALUES (?, ?, ?, ?, 'stock_inicial', ?, '${DEPOSITO.materiaPrima}', ?, ?, ?, ?)`,
+      nuevoId(), producto.sector, producto.id, numeroLote || null, cantidad, `Lote de materia prima de ${proveedor}`, u.id, fecha, diaHoy,
+    ))
+  }
+  await db.batch(sentencias)
   return c.json<LoteMP>(await unLoteMP(db, id))
 })
 

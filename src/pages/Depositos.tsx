@@ -9,7 +9,7 @@
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, patch, post } from '../cliente/api'
-import { useCategorias, useDepositos, useSectores } from '../cliente/catalogo'
+import { NOMBRE_STOCK_MP, useCategorias, useDepositos, useSectores } from '../cliente/catalogo'
 import { useAccion, useConsulta } from '../cliente/consultas'
 import { useEsSuper, usePuede, useUsuario } from '../cliente/sesion'
 import { normalizar } from '../components/Buscador'
@@ -24,7 +24,7 @@ import { Flecha } from '../components/Volver'
 import { diaLegible, diaPY, fechaHoraPY, sumarDias } from '../shared/hora'
 import { sectorDeRol, veTodosLosSectores } from '../shared/permisos'
 import {
-  NOMBRE_ESTADO, NOMBRE_TIPO_DEPOSITO, NOMBRE_TIPO_MOVIMIENTO, type Categoria, type Deposito, type EnvioResumen, type Maquina,
+  DEPOSITO, NOMBRE_ESTADO, NOMBRE_TIPO_DEPOSITO, NOMBRE_TIPO_MOVIMIENTO, type Categoria, type Deposito, type EnvioResumen, type Maquina,
   type Movimiento, type PedidoAjuste, type PedidoTransferencia, type StockFila, type Sucursal, type TipoAjuste, type TipoDeposito,
   type VendidoFila,
 } from '../shared/tipos'
@@ -102,7 +102,7 @@ export default function Depositos() {
   const ir = (t: Pestana, id?: string) => setParams(t === 'todo' ? {} : id ? { tipo: t, ver: id } : { tipo: t })
 
   const cuantos = (t: Pestana) => t === 'todo'
-    ? (stock.datos ?? []).filter((f) => depositos.lista.some((d) => (f.porDeposito[d.id] ?? 0) !== 0)).length
+    ? (stock.datos ?? []).filter((f) => [...depositos.lista.map((d) => d.id), DEPOSITO.materiaPrima].some((id) => (f.porDeposito[id] ?? 0) !== 0)).length
     : t === 'sucursal' ? (sucursales.datos?.length ?? 0) : depositos.lista.filter((d) => d.tipo === t).length
   const alertas = depositos.lista.filter((d) => d.tipo === 'almacen' && estadoFrio(d) === 'mal').length
 
@@ -188,14 +188,19 @@ function TodoElStock({ depositos, filas, alElegir }: { depositos: Deposito[]; fi
   const [ocultarCeros, setOcultarCeros] = useState(true)
   const ordenados = [...depositos.filter((d) => d.tipo === 'venta'), ...depositos.filter((d) => d.tipo === 'almacen')]
   const columnas = ordenados.filter((d) => !cuales || d.id === cuales || d.tipo === cuales)
-  const ids = columnas.map((d) => d.id)
+  // La materia prima comprada no es un depósito, pero su stock se ve acá en una columna propia (el mismo número que
+  // Lotes y Reportes): entra con las compras y los lotes, y sale con la producción.
+  const hayMP = filas.some((f) => (f.porDeposito[DEPOSITO.materiaPrima] ?? 0) !== 0)
+  const conMP = hayMP && (!cuales || cuales === DEPOSITO.materiaPrima)
+  const ids = [...columnas.map((d) => d.id), ...(conMP ? [DEPOSITO.materiaPrima] : [])]
+  const nColumnas = ids.length
   const grupos = useMemo(
     () => filasGenerales(filas, ids, { categoria, buscar, ocultarCeros }, categorias.lista.map((c) => c.id)),
     [filas, ids.join(), categoria, buscar, ocultarCeros, categorias.lista],
   )
   const usadas = categorias.lista.filter((c) => filas.some((f) => f.categoriaId === c.id))
-  const conTotal = columnas.length > 1
-  const ancho = columnas.length + (conTotal ? 2 : 1)
+  const conTotal = nColumnas > 1
+  const ancho = nColumnas + (conTotal ? 2 : 1)
   const filtrando = !!(categoria || buscar.trim() || cuales)
 
   return (
@@ -219,6 +224,7 @@ function TodoElStock({ depositos, filas, alElegir }: { depositos: Deposito[]; fi
             <option value="venta">Solo venta directa</option>
             <option value="almacen">Solo depósitos fríos</option>
             {ordenados.map((d) => <option key={d.id} value={d.id}>Solo {d.nombre}</option>)}
+            {hayMP && <option value={DEPOSITO.materiaPrima}>Solo {NOMBRE_STOCK_MP.toLowerCase()}</option>}
           </select>
         </label>
       </div>
@@ -249,6 +255,11 @@ function TodoElStock({ depositos, filas, alElegir }: { depositos: Deposito[]; fi
                     </button>
                   </th>
                 ))}
+                {conMP && (
+                  <th scope="col" className="num" title="Lo que queda de cada insumo comprado. No es un depósito: entra con las compras y los lotes, y sale con la producción.">
+                    {NOMBRE_STOCK_MP}
+                  </th>
+                )}
                 {conTotal && <th scope="col" className="num">Total</th>}
               </tr>
             </thead>

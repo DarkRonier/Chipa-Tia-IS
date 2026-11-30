@@ -12,10 +12,10 @@ export function useSectores() {
 
 /**
  * Depósitos que existen, en su orden: los de venta (Venta frente, Venta comedor) y los fríos. La materia prima no es un
- * depósito (no viene en la lista), pero `nombre()` la muestra como «Stock de materia prima» en el historial.
+ * depósito (no viene en la lista), pero `nombre()` la muestra como «Materia prima» en el historial y en Depósitos.
  * `nombre(id)` para mostrarlos; `venta` y `almacenes` para elegir.
  */
-export const NOMBRE_STOCK_MP = 'Stock de materia prima'
+export const NOMBRE_STOCK_MP = 'Materia prima'
 
 export function useDepositos() {
   const c = useConsulta<Deposito[]>('/depositos')

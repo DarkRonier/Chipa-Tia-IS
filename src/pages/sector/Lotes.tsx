@@ -11,11 +11,11 @@ import { IconoLotes } from '../../components/Iconos'
 import Volver from '../../components/Volver'
 import type { Alerta } from '../../shared/alertas'
 import { diaLegible, diaPY, sumarDias } from '../../shared/hora'
-import { cantidadConUnidad, DIAS_AVISO_VENCIMIENTO, textoUsoMP, type LoteChipa, type LoteMP } from '../../shared/tipos'
+import { cantidadConUnidad, DIAS_AVISO_VENCIMIENTO, textoUsoMP, type LoteChipa, type LoteMP, type Producto } from '../../shared/tipos'
 import '../../styles/lotes.css'
 import BotonIcono from '../../components/BotonIcono'
 
-/** Insumos de la planilla de chipas; el campo es libre. */
+/** Insumos de la planilla de chipas, si todavía no hay productos de materia prima cargados; el campo es libre. */
 const INSUMOS = ['Queso', 'Almidón', 'Harina', 'Leche', 'Huevo', 'Grasa']
 const UNIDADES = ['kg', 'g', 'l', 'unidades', 'bolsas']
 const POR_PAGINA = 20
@@ -137,8 +137,15 @@ function FormLoteMP({ existentes }: { existentes: LoteMP[] }) {
     guardar.limpiarError()
   }
 
-  // Sugerencias: los insumos de la planilla más los ya usados; proveedores del insumo elegido primero.
-  const insumos = [...new Set([...INSUMOS, ...existentes.map((l) => l.insumo)])].slice(0, 8)
+  // Sugerencias: los productos de materia prima (su lote suma al stock de materia prima, el mismo número que Depósitos
+  // y Reportes); si no hay, los insumos de la planilla. Proveedores del insumo elegido primero.
+  const productos = useConsulta<Producto[]>('/productos', { sector: 'chiperia' })
+  const materiasPrimas = (productos.datos ?? []).filter((p) => p.activo && p.tipo === 'materia_prima')
+  const deProducto = (nombre: string) => materiasPrimas.find((p) => p.nombre.trim().toLowerCase() === nombre.trim().toLowerCase())
+  const elegido = deProducto(f.insumo)
+  const insumos = materiasPrimas.length
+    ? materiasPrimas.map((p) => p.nombre)
+    : [...new Set([...INSUMOS, ...existentes.map((l) => l.insumo)])].slice(0, 8)
   const proveedores = [...new Set([
     ...existentes.filter((l) => l.insumo.toLowerCase() === f.insumo.trim().toLowerCase()).map((l) => l.proveedor),
     ...existentes.map((l) => l.proveedor),
@@ -171,12 +178,20 @@ function FormLoteMP({ existentes }: { existentes: LoteMP[] }) {
         <div className="chips" role="group" aria-label="Insumos frecuentes">
           {insumos.map((i) => (
             <button type="button" key={i} className={`chip${f.insumo.trim().toLowerCase() === i.toLowerCase() ? ' activo' : ''}`}
-              aria-pressed={f.insumo.trim().toLowerCase() === i.toLowerCase()} onClick={() => cambiar({ insumo: i })}>
+              aria-pressed={f.insumo.trim().toLowerCase() === i.toLowerCase()}
+              onClick={() => { const p = deProducto(i); cambiar(p ? { insumo: i, unidad: p.unidad } : { insumo: i }) }}>
               {i}
             </button>
           ))}
         </div>
         <input id="lot-insumo" value={f.insumo} onChange={(e) => cambiar({ insumo: e.target.value })} placeholder="Elegí arriba o escribí otro" maxLength={60} />
+        {materiasPrimas.length > 0 && f.insumo.trim() !== '' && (
+          <span className="suave chico">
+            {elegido
+              ? 'Suma al stock de materia prima (se ve en Depósitos y Reportes).'
+              : 'Este insumo no está en Productos: el lote sirve para la trazabilidad, pero no suma al stock de materia prima.'}
+          </span>
+        )}
       </div>
       <label className="campo">
         <span>Proveedor</span>

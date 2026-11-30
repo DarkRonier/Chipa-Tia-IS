@@ -183,6 +183,11 @@ export function NuevaCompra() {
     for (const r of usados) {
       const nombre = r.productoId ? porId.get(r.productoId)?.nombre ?? 'el producto' : r.detalle
       if (r.productoId && aCantidad(r.cantidad) <= 0) { enfocar(`cant-${r.clave}`); return setAviso(`Cargá la cantidad de ${nombre}.`) }
+      // La materia prima acepta decimales (10,5 kg); lo de venta directa se cuenta por unidad.
+      if (r.productoId && porId.get(r.productoId)?.tipo !== 'materia_prima' && !Number.isInteger(aCantidad(r.cantidad))) {
+        enfocar(`cant-${r.clave}`)
+        return setAviso(`${nombre} se vende por unidad: cargá un número entero.`)
+      }
       if (r.precio <= 0) { enfocar(`precio-${r.clave}`); return setAviso(`Cargá el precio de ${nombre}.`) }
       if (r.productoId && porId.get(r.productoId)?.loteMP && !r.vence) {
         enfocar(`vence-${r.clave}`)
