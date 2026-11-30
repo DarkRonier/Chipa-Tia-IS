@@ -312,22 +312,17 @@ describe('hoja de factura de Chipa Tía', () => {
     expect(f.body.venta.factura).toMatchObject({ numeroCompleto: '001-002-0001775', timbrado: '18980642' })
   })
 
-  it('no factura con el talonario agotado ni con el timbrado vencido', async () => {
+  it('no frena por la numeración: ni talonario agotado ni timbrado vencido; la hoja es siempre oficio', async () => {
     const { p, admin, cajero } = await escenario()
     await p.pedir(admin, 'PUT', '/factura/usos', { frente: 'comedor' }) // estas pruebas son del talonario Comedor
-    await p.pedir(admin, 'PUT', '/factura/config', { numeroInicial: 2000 })
+    // El tamaño de la hoja no se cambia: siempre oficio 216 × 330.
+    expect((await p.pedir<ConfigFactura>(admin, 'PUT', '/factura/config', { numeroInicial: 2000, anchoHoja: 210, altoHoja: 297 })).body).toMatchObject({ anchoHoja: 216, altoHoja: 330 })
     await p.pedir(cajero, 'POST', '/caja/abrir', { fondoInicial: 0 })
     const vender = async () => (await p.pedir<Venta>(cajero, 'POST', '/ventas', { items: [{ productoId: CHIPA, cantidad: 1 }], medio: 'efectivo' })).body
-    const v1 = await vender()
-    expect((await p.pedir<{ venta: Venta }>(cajero, 'POST', `/ventas/${v1.id}/factura`)).body.venta.factura?.numeroCompleto).toBe('001-002-0002000')
-    const v2 = await vender()
-    const agotado = await p.pedir<{ error: { codigo: string } }>(cajero, 'POST', `/ventas/${v2.id}/factura`)
-    expect(agotado.status).toBe(409)
-    expect(agotado.body.error.codigo).toBe('talonario_agotado')
-    await p.pedir(admin, 'PUT', '/factura/config', { numeroFinal: 0, venceTimbrado: sumarDias(diaPY(), -1) })
-    const vencido = await p.pedir<{ error: { codigo: string } }>(cajero, 'POST', `/ventas/${v2.id}/factura`)
-    expect(vencido.body.error.codigo).toBe('timbrado_vencido')
-    expect((await p.pedir(admin, 'PUT', '/factura/config', { venceTimbrado: '31/07/2027' })).status).toBe(400)
+    await p.pedir(cajero, 'POST', `/ventas/${(await vender()).id}/factura`)
+    expect((await p.pedir(cajero, 'POST', `/ventas/${(await vender()).id}/factura`)).status).toBe(200)
+    await p.pedir(admin, 'PUT', '/factura/config', { venceTimbrado: sumarDias(diaPY(), -1) })
+    expect((await p.pedir(cajero, 'POST', `/ventas/${(await vender()).id}/factura`)).status).toBe(200)
   })
 
   it('el formato viejo (genérico) se cambia por el de la hoja nueva, pero respeta la numeración cargada', async () => {
@@ -348,7 +343,7 @@ describe('hoja de factura de Chipa Tía', () => {
 describe('tres talonarios y factura de los envíos a sucursal', () => {
   it('cada caja usa su talonario y cada talonario numera aparte', async () => {
     const { p, admin, cajero } = await escenario()
-    expect((await p.pedir(cajero, 'GET', '/factura/usos')).body).toEqual({ frente: 'frente', comedor: 'comedor', envios: 'chipasticks' })
+    expect((await p.pedir(cajero, 'GET', '/factura/usos')).body).toEqual({ frente: 'frente', comedor: 'comedor', chipitas: 'chipasticks', envios: 'frente' })
     expect((await p.pedir<ConfigFactura>(cajero, 'GET', '/factura/config?talonario=chipasticks')).body)
       .toMatchObject({ talonario: 'chipasticks', timbrado: '18116748', prefijo: '001-001', numeroInicial: 828, numeroFinal: 900, venceTimbrado: '' })
     expect((await p.pedir(admin, 'GET', '/factura/config?talonario=otro')).status).toBe(400)
@@ -370,25 +365,36 @@ describe('tres talonarios y factura de los envíos a sucursal', () => {
     expect((await p.pedir<{ venta: Venta }>(cajero, 'POST', `/ventas/${v.id}/factura`)).body.venta.factura).toMatchObject({ talonario: 'frente', impresiones: 2 })
   })
 
-  it('un envío a sucursal se factura a nombre de la sucursal, con el precio de venta, del talonario de envíos', async () => {
+  it('un envío a sucursal se factura a nombre de la sucursal, con el precio de venta: Chipitas con ChipaSticks, los demás con Chipa Tía', async () => {
     const { p, admin } = await escenario()
+    const CHIPITAS = 'prod-chipitas-01'
     await p.pedir(admin, 'PATCH', `/productos/${EMPANADA}`, { precioVenta: 4000, iva: 10 })
+    await p.pedir(admin, 'PATCH', `/productos/${CHIPITAS}`, { precioVenta: 6000, iva: 10 })
     expect((await p.pedir(admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
     const sucursal = (await p.pedir<{ id: string }>(admin, 'POST', '/sucursales', { nombre: 'Sucursal Coronel Bogado' })).body
-    const aj = await p.pedir(admin, 'POST', '/ajustes', { sector: 'cocina', tipo: 'stock_inicial', productoId: EMPANADA, cantidad: 10, motivo: 'Inicial', depositoId: 'frio' })
-    expect(aj.status).toBe(200)
+    for (const [sector, productoId] of [['cocina', EMPANADA], ['chipitas', CHIPITAS]]) {
+      expect((await p.pedir(admin, 'POST', '/ajustes', { sector, tipo: 'stock_inicial', productoId, cantidad: 10, motivo: 'Inicial', depositoId: 'frio' })).status).toBe(200)
+    }
+    const enviar = async (quien: string, productoId: string) => {
+      const r = await p.pedir<{ envioId: string }>(await p.entrar(quien), 'POST', '/envios', { sucursalId: sucursal.id, desde: 'frio', items: [{ productoId, cantidad: 3 }] })
+      expect(r.body).toMatchObject({ envioId: expect.any(String) })
+      return r.body.envioId
+    }
     const cocina = await p.entrar('cocina')
-    const envio = await p.pedir<{ envioId: string }>(cocina, 'POST', '/envios', { sucursalId: sucursal.id, desde: 'frio', items: [{ productoId: EMPANADA, cantidad: 3 }] })
-    expect(envio.body).toMatchObject({ envioId: expect.any(String) })
-
-    const f = await p.pedir<{ venta: Venta; config: ConfigFactura }>(cocina, 'POST', `/envios/${envio.body.envioId}/factura`)
+    const deCocina = await enviar('cocina', EMPANADA)
+    const f = await p.pedir<{ venta: Venta; config: ConfigFactura }>(cocina, 'POST', `/envios/${deCocina}/factura`)
     expect(f.status).toBe(200)
-    expect(f.body.config.talonario).toBe('chipasticks')
+    expect(f.body.config.talonario).toBe('frente')
     expect(f.body.venta).toMatchObject({ clienteNombre: 'Sucursal Coronel Bogado', total: 12_000 })
     expect(f.body.venta.items).toEqual([expect.objectContaining({ productoId: EMPANADA, cantidad: 3, precioUnitario: 4000, subtotal: 12_000, iva: 10 })])
-    expect(f.body.venta.factura).toMatchObject({ talonario: 'chipasticks', numeroCompleto: '001-001-0000828', timbrado: '18116748', impresiones: 1 })
-    const otra = await p.pedir<{ venta: Venta }>(cocina, 'POST', `/envios/${envio.body.envioId}/factura`)
-    expect(otra.body.venta.factura).toMatchObject({ numeroCompleto: '001-001-0000828', impresiones: 2 })
+    expect(f.body.venta.factura).toMatchObject({ talonario: 'frente', impresiones: 1 })
+    const otra = await p.pedir<{ venta: Venta }>(cocina, 'POST', `/envios/${deCocina}/factura`)
+    expect(otra.body.venta.factura).toMatchObject({ talonario: 'frente', impresiones: 2 })
+
+    const deChipitas = await enviar('chipitas', CHIPITAS)
+    const g = await p.pedir<{ venta: Venta; config: ConfigFactura }>(await p.entrar('chipitas'), 'POST', `/envios/${deChipitas}/factura`)
+    expect(g.body.config.talonario).toBe('chipasticks')
+    expect(g.body.venta).toMatchObject({ total: 18_000, factura: { talonario: 'chipasticks' } })
     expect((await p.pedir(cocina, 'POST', '/envios/no-existe/factura')).status).toBe(404)
   })
 })

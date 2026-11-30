@@ -195,7 +195,6 @@ function Vender() {
             <BotonIcono icono="cancelar" texto="Seguir sin factura" onClick={() => setHecha(null)} />
           </div>
           <Aviso>{factura.error}</Aviso>
-          {factura.ultima?.id === hecha.id && factura.ultima.factura && <p className="chico">Factura {factura.ultima.factura.numeroCompleto}</p>}
         </div>
       )}
       <div className="pos">
@@ -309,7 +308,7 @@ function VentasDeLaCaja({ cajaId }: { cajaId: string }) {
                       {v.items.map((i) => `${i.cantidad} ${i.nombre}`).join(', ')}
                       {(v.descuento > 0 || v.factura) && (
                         <div className="suave chico">
-                          {[v.descuento > 0 && `descuento ${gs(v.descuento)}`, v.factura && `factura ${v.factura.numeroCompleto}${v.factura.anulada ? ' (anulada)' : ''}`].filter(Boolean).join(' · ')}
+                          {[v.descuento > 0 && `descuento ${gs(v.descuento)}`, v.factura && `facturada${v.factura.anulada ? ' (anulada)' : ''}`].filter(Boolean).join(' · ')}
                         </div>
                       )}
                     </td>

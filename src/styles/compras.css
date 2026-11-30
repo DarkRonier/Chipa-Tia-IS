@@ -47,10 +47,14 @@ div.compra-cabeza { cursor: default; }
 .vista-factura { overflow: auto; border: 1px dashed var(--borde); border-radius: 8px; background: #fff; max-width: 100%; }
 .factura-portal { display: none; }
 /* Vista previa sobre el dibujo de la hoja vacía (solo en pantalla; al imprimir sale solo el texto). */
-.hoja-factura.con-fondo { background: #fff url('/factura-hoja.svg') 0 0 / 100% 100% no-repeat; }
+.hoja-factura.con-fondo { background-color: #fff; background-position: 0 0; background-size: 100% 100%; background-repeat: no-repeat; }
+.hoja-factura.elegible [data-campo] { cursor: pointer; }
 .hoja-factura.con-fondo > div { color: #0b4fb3; }
 .aviso-hoja { display: grid; gap: 0.75rem; }
 .aviso-hoja p { margin: 0; }
+/* Dos botones del mismo tamaño, uno al lado del otro (Imprimir / Cancelar). */
+.botones-par { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin: 0.5rem 0; }
+.botones-par > button { margin: 0; width: 100%; }
 .consejo-impresora { font-size: 0.9rem; }
 .consejo-impresora summary { cursor: pointer; font-weight: 700; color: var(--suave); }
 .consejo-impresora ol { margin: 0.5rem 0 0; padding-left: 1.25rem; display: grid; gap: 0.35rem; }
