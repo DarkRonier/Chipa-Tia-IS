@@ -6,7 +6,7 @@
 //     muestra su última temperatura y avisa si está fuera de rango.
 //   - Sucursal: no tiene stock; se muestra solo lo que se le envió desde la matriz.
 // El super-administrador crea y borra depósitos fríos y sucursales.
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, patch, post } from '../cliente/api'
 import { NOMBRE_STOCK_MP, useCategorias, useDepositos, useSectores } from '../cliente/catalogo'
@@ -19,6 +19,9 @@ import { EncabezadoImpresion } from '../components/Impresion'
 import { flushSync } from 'react-dom'
 import { Aviso, ConDatos } from '../components/Estado'
 import Modal from '../components/Modal'
+import Paginacion from '../components/Paginacion'
+import { Icono } from '../components/Iconos'
+import { paginar } from '../cliente/productos'
 import Numero from '../components/Numero'
 import { Flecha } from '../components/Volver'
 import { diaLegible, diaPY, fechaHoraPY, sumarDias } from '../shared/hora'
@@ -376,10 +379,14 @@ function DepositoElegido({ deposito, stock, alBorrar }: {
   const puede = usePuede()
   const esSuper = useEsSuper()
   const categorias = useCategorias()
+  const depositos = useDepositos()
   const esVenta = deposito.tipo === 'venta'
   const vendido = useConsulta<VendidoFila[]>(esVenta ? '/stock/vendido' : null)
   const [editando, setEditando] = useState(false)
   const [borrando, setBorrando] = useState(false)
+  // Ajuste y transferencia se hacen en una ventana (Mati, 2026-11-30): lo primero que se ve es la tabla.
+  const [ventana, setVentana] = useState<'ajuste' | 'transferir' | null>(null)
+  const [ok, setOk] = useState<string | null>(null)
   const miSector = sectorDeRol(u.rol)
   // Un sector transfiere lo que elabora y lo comprado de sus categorías habilitadas (la API dice cuáles son).
   const delSector = useConsulta<StockFila[]>(miSector && puede('stock.mover') ? '/stock' : null, { sector: miSector ?? undefined })
@@ -392,6 +399,8 @@ function DepositoElegido({ deposito, stock, alBorrar }: {
     flushSync(() => setDescargado(ahora))
     imprimir(nombreSeguro(`Stock ${deposito.nombre} Chipa Tía ${fechaHoraPY(ahora).replace(/\//g, '-').replace(':', 'h')}`))
   }
+  const abrir = (v: 'ajuste' | 'transferir') => { setOk(null); setVentana(v) }
+  const listo = (mensaje: string) => { setVentana(null); setOk(mensaje) }
 
   return (
     <>
@@ -411,7 +420,6 @@ function DepositoElegido({ deposito, stock, alBorrar }: {
           )}
         </div>
         <div className="stk-cabeza-acciones">
-          {puedePDF && stock.datos && <button type="button" className="btn-discreto" onClick={descargarPDF}>Descargar PDF</button>}
           {puede('catalogos.editar') && <button type="button" className="btn-discreto" onClick={() => setEditando(true)}>Editar</button>}
           {esSuper && deposito.tipo === 'almacen' && !deposito.sistema && (
             <button type="button" className="btn-discreto rojo" onClick={() => setBorrando(true)}>Borrar depósito</button>
@@ -420,27 +428,48 @@ function DepositoElegido({ deposito, stock, alBorrar }: {
       </div>
       {deposito.tipo === 'almacen' && deposito.maquina && <div className="no-imprimir"><PanelTemperatura deposito={deposito} /></div>}
       <ConDatos consulta={stock}>
-        {(filas) => (
-          <>
-            {puedePDF && <ListadoImpresion deposito={deposito} filas={filas} descargado={descargado} />}
-            <div className="no-imprimir">
-            <TablaDeposito deposito={deposito} filas={filas} vendido={vendido.datos ?? []} />
-            {esVenta && (
-              <p className="suave chico stk-ayuda">
-                Lo que está en «{deposito.nombre}» ya está a la venta: de acá solo se vende o, si se perdió o venció, se registra como merma.
-              </p>
-            )}
-            {puede('stock.mover') && !esVenta && (
-              <Transferir
-                key={deposito.id}
-                desde={deposito}
-                filas={filas.filter((f) => !miSector || idsDelSector.has(f.productoId))}
-              />
-            )}
-            {puede('stock.ajustar') && <AjusteStock key={`a-${deposito.id}`} deposito={deposito} filas={filas} />}
-            </div>
-          </>
-        )}
+        {(filas) => {
+          const hay = (f: StockFila) => f.porDeposito[deposito.id] ?? 0
+          const paraTransferir = filas.filter((f) => !miSector || idsDelSector.has(f.productoId))
+          const puedeTransferir = puede('stock.mover') && !esVenta &&
+            depositos.almacenes.some((d) => d.id !== deposito.id) && paraTransferir.some((f) => hay(f) > 0)
+          const acciones = (
+            <>
+              {puedePDF && (
+                <button type="button" className="btn-discreto stk-accion" onClick={descargarPDF} title="La lista completa, sin los filtros de la pantalla">
+                  <Icono nombre="descargar" /> Descargar PDF
+                </button>
+              )}
+              {puedeTransferir && <button type="button" className="btn-secundario stk-accion" onClick={() => abrir('transferir')}>Transferir</button>}
+              {puede('stock.ajustar') && <button type="button" className="btn-primario stk-accion" onClick={() => abrir('ajuste')}>Hacer ajuste</button>}
+            </>
+          )
+          return (
+            <>
+              {puedePDF && <ListadoImpresion deposito={deposito} filas={filas} descargado={descargado} />}
+              <div className="no-imprimir">
+                {ok && <Aviso tipo="ok">{ok}</Aviso>}
+                <TablaDeposito key={deposito.id} deposito={deposito} filas={filas} vendido={vendido.datos ?? []} acciones={acciones} />
+                {esVenta && (
+                  <p className="suave chico stk-ayuda">
+                    Lo que está en «{deposito.nombre}» ya está a la venta: de acá solo se vende o, si se perdió o venció, se registra como merma.
+                  </p>
+                )}
+                {puede('stock.ajustar') && <UltimosAjustes deposito={deposito} />}
+              </div>
+              {ventana === 'transferir' && (
+                <Modal titulo={`Transferir desde ${deposito.nombre}`} alCerrar={() => setVentana(null)}>
+                  <Transferir desde={deposito} filas={paraTransferir} alGuardar={listo} />
+                </Modal>
+              )}
+              {ventana === 'ajuste' && (
+                <Modal titulo={`Hacer ajuste en ${deposito.nombre}`} alCerrar={() => setVentana(null)}>
+                  <AjusteStock deposito={deposito} filas={filas} alGuardar={listo} />
+                </Modal>
+              )}
+            </>
+          )
+        }}
       </ConDatos>
       {editando && <EditarDeposito deposito={deposito} alCerrar={() => setEditando(false)} />}
       {borrando && <BorrarDeposito deposito={deposito} alCerrar={() => setBorrando(false)} alBorrar={alBorrar} />}
@@ -527,13 +556,20 @@ function PanelTemperatura({ deposito }: { deposito: Deposito }) {
   )
 }
 
-/** Lo que hay en el depósito, agrupado por categoría, con filtros de categoría y búsqueda. */
-function TablaDeposito({ deposito, filas, vendido }: { deposito: Deposito; filas: StockFila[]; vendido: VendidoFila[] }) {
+/** Una fila de la tabla: un producto con stock o, en la venta, uno «sin stock» (buffet) del que solo se registra lo vendido. */
+type FilaTabla = { clave: string; categoriaId: string | null; nombre: string; f?: StockFila; v?: VendidoFila }
+
+/**
+ * Lo que hay en el depósito: tabla paginada (10 por página) con filtros de categoría y búsqueda (Mati, 2026-11-30).
+ * Arriba a la derecha, las acciones (PDF de la lista completa, transferir, hacer ajuste).
+ */
+function TablaDeposito({ deposito, filas, vendido, acciones }: { deposito: Deposito; filas: StockFila[]; vendido: VendidoFila[]; acciones: ReactNode }) {
   const categorias = useCategorias()
   const sectores = useSectores()
   const [categoria, setCategoria] = useState('')
   const [buscar, setBuscar] = useState('')
   const [ocultarCeros, setOcultarCeros] = useState(true)
+  const [pagina, setPagina] = useState(1)
   const esVenta = deposito.tipo === 'venta'
   const otros = categorias.lista.find((c) => c.sistema)?.id
   const conLotes = (f: StockFila) => sectores.lista.find((s) => s.id === f.sector)?.conLotes ?? false
@@ -543,109 +579,128 @@ function TablaDeposito({ deposito, filas, vendido }: { deposito: Deposito; filas
 
   const palabras = normalizar(buscar).split(/\s+/).filter(Boolean)
   const coincide = (texto: string) => palabras.every((p) => normalizar(texto).includes(p))
-  const visibles = filas.filter((f) =>
-    (corresponde(f) || hay(f) !== 0) &&
-    (!categoria || (f.categoriaId ?? '') === categoria) &&
-    coincide(`${f.productoNombre} ${f.subcategoria} ${f.productoId}`) &&
-    (!ocultarCeros || hay(f) !== 0 || (esVenta && vendidoDe(f.productoId) > 0)))
-  // Los «sin stock» (buffet): no están en el stock, solo en lo vendido.
-  const soloVentas = esVenta ? vendido.filter((v) => v.depositoId === deposito.id && !filas.some((f) => f.productoId === v.productoId) && coincide(v.productoNombre)) : []
+  const filtrar = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPagina(1) }
 
-  const grupos = useMemo(() => {
+  const lista = useMemo(() => {
+    const visibles = filas.filter((f) =>
+      (corresponde(f) || hay(f) !== 0) &&
+      (!categoria || (f.categoriaId ?? '') === categoria) &&
+      coincide(`${f.productoNombre} ${f.subcategoria} ${f.productoId}`) &&
+      (!ocultarCeros || hay(f) !== 0 || (esVenta && vendidoDe(f.productoId) > 0)))
+    // Los «sin stock» (buffet): no están en el stock, solo en lo vendido.
+    const soloVentas = esVenta
+      ? vendido.filter((v) => v.depositoId === deposito.id && !filas.some((f) => f.productoId === v.productoId) && coincide(v.productoNombre) && !categoria)
+      : []
     const orden = categorias.lista.map((c) => c.id)
-    const m = new Map<string, StockFila[]>()
-    for (const f of visibles) {
-      const k = f.categoriaId ?? ''
-      m.set(k, [...(m.get(k) ?? []), f])
-    }
-    return [...m.entries()].sort(([a], [b]) => (orden.indexOf(a) + 1 || 9999) - (orden.indexOf(b) + 1 || 9999))
-  }, [visibles, categorias.lista])
+    const pos = (c: string | null) => orden.indexOf(c ?? '') + 1 || 9999
+    const r: FilaTabla[] = [
+      ...visibles.map((f) => ({ clave: f.productoId, categoriaId: f.categoriaId, nombre: f.productoNombre, f })),
+      ...soloVentas.map((v) => ({ clave: `v-${v.productoId}`, categoriaId: null, nombre: v.productoNombre, v })),
+    ]
+    return r.sort((a, b) => (a.v ? 1 : 0) - (b.v ? 1 : 0) || pos(a.categoriaId) - pos(b.categoriaId) || a.nombre.localeCompare(b.nombre, 'es'))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filas, vendido, categoria, buscar, ocultarCeros, deposito, categorias.lista])
+  const vista = paginar(lista, pagina)
 
   const usadas = categorias.lista.filter((c) => filas.some((f) => f.categoriaId === c.id && (corresponde(f) || hay(f) !== 0)))
-  const columnas = esVenta ? 3 : 2
+  const conFiltro = palabras.length > 0 || !!categoria
 
   return (
     <>
       <div className="filtros stk-filtros">
         <label className="campo">
           <span>Categoría</span>
-          <select value={categoria} onChange={(e) => setCategoria(e.target.value)}>
+          <select value={categoria} onChange={(e) => filtrar(setCategoria)(e.target.value)}>
             <option value="">Todas</option>
             {usadas.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
           </select>
         </label>
         <label className="campo">
           <span>Buscar</span>
-          <input type="search" value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="Nombre, subcategoría o código" />
+          <input type="search" value={buscar} onChange={(e) => filtrar(setBuscar)(e.target.value)} placeholder="Nombre, subcategoría o código" />
         </label>
       </div>
       <label className="check stk-filtro">
-        <input type="checkbox" checked={ocultarCeros} onChange={(e) => setOcultarCeros(e.target.checked)} />
+        <input type="checkbox" checked={ocultarCeros} onChange={(e) => filtrar(setOcultarCeros)(e.target.checked)} />
         Ocultar los productos en 0
       </label>
-      {grupos.length === 0 && soloVentas.length === 0 ? (
-        <p className="suave">
-          {palabras.length || categoria ? 'Ningún producto coincide con el filtro.' : `No hay nada en «${deposito.nombre}».`}
+      <div className="stk-sobre-tabla">
+        <p className="suave chico" aria-live="polite">
+          {vista.total ? `Mostrando ${vista.desde}–${vista.hasta} de ${vista.total === 1 ? '1 producto' : `${vista.total} productos`}` : 'Sin productos'}
         </p>
+        <div className="stk-acciones">{acciones}</div>
+      </div>
+      {vista.total === 0 ? (
+        <div className="tarjeta stk-vacio">
+          {conFiltro ? (
+            <>
+              <p>Ningún producto coincide con el filtro.</p>
+              <button type="button" className="btn-discreto" onClick={() => { setCategoria(''); setBuscar(''); setPagina(1) }}>Limpiar filtro</button>
+            </>
+          ) : <p>No hay nada en «{deposito.nombre}».</p>}
+        </div>
       ) : (
-        <table className="tabla stk-tabla">
-          <thead>
-            <tr>
-              <th>Producto</th>
-              <th className="num">Hay</th>
-              {esVenta && <th className="num">Vendido hoy</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {grupos.map(([cat, lista]) => [
-              <tr key={`g-${cat}`} className="stk-grupo"><th colSpan={columnas} scope="colgroup">{categorias.nombre(cat) || 'Otros'}</th></tr>,
-              ...lista.map((f) => {
-                const n = hay(f)
-                const lotes = conLotes(f) ? f.lotes.filter((l) => hay(l) > 0) : []
+        <>
+          <table className="tabla stk-tabla">
+            <thead>
+              <tr>
+                <th>Producto</th>
+                <th className="stk-col-cat">Categoría</th>
+                <th className="num">Hay</th>
+                {esVenta && <th className="num">Vendido hoy</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {vista.items.map(({ clave, f, v }) => {
+                if (v) {
+                  return (
+                    <tr key={clave}>
+                      <td>{v.productoNombre}<div className="suave chico">Solo se registra lo vendido</div></td>
+                      <td className="suave stk-col-cat">—</td>
+                      <td className="num suave">—</td>
+                      <td className="num stk-total">{v.cantidad}</td>
+                    </tr>
+                  )
+                }
+                const p = f!
+                const n = hay(p)
+                const lotes = conLotes(p) ? p.lotes.filter((l) => hay(l) > 0) : []
                 return (
-                  <tr key={f.productoId} className={n === 0 ? 'apagado' : ''}>
+                  <tr key={clave} className={n === 0 ? 'apagado' : ''}>
                     <td>
-                      {f.productoNombre}
-                      {!f.activo && <span className="stk-desactivado">desactivado</span>}
-                      {f.subcategoria && <div className="suave chico">{f.subcategoria}</div>}
+                      {p.productoNombre}
+                      {!p.activo && <span className="stk-desactivado">desactivado</span>}
+                      {p.subcategoria && <div className="suave chico">{p.subcategoria}</div>}
                       {esVenta && n < 0 && <div className="chico stk-negativo">Se vendió más de lo que se cargó: faltan {-n} por cargar.</div>}
-                      {!corresponde(f) && <div className="chico stk-negativo">Su categoría no va en este depósito.</div>}
+                      {!corresponde(p) && <div className="chico stk-negativo">Su categoría no va en este depósito.</div>}
                       {lotes.length > 0 && (
                         <details className="stk-ver-lotes">
                           <summary>{lotes.length === 1 ? '1 lote' : `${lotes.length} lotes`}</summary>
-                          <ul className="stk-lotes" aria-label={`Lotes de ${f.productoNombre}`}>
+                          <ul className="stk-lotes" aria-label={`Lotes de ${p.productoNombre}`}>
                             {lotes.map((l) => <li key={l.lote}><span>{l.lote}</span><strong>{hay(l)}</strong></li>)}
                           </ul>
                         </details>
                       )}
                     </td>
+                    <td className="chico stk-col-cat">{categorias.nombre(p.categoriaId ?? '') || 'Otros'}</td>
                     <td className={`num stk-total${n < 0 ? ' stk-negativo' : ''}`}>
-                      {n}<span className="stk-unidad">{conUnidad(n, f.unidad).slice(String(n).length + 1)}</span>
+                      {n}<span className="stk-unidad">{conUnidad(n, p.unidad).slice(String(n).length + 1)}</span>
                     </td>
-                    {esVenta && <td className="num">{vendidoDe(f.productoId) || '—'}</td>}
+                    {esVenta && <td className="num">{vendidoDe(p.productoId) || '—'}</td>}
                   </tr>
                 )
-              }),
-            ])}
-            {soloVentas.length > 0 && [
-              <tr key="g-solo" className="stk-grupo"><th colSpan={columnas} scope="colgroup">Solo se registra lo vendido</th></tr>,
-              ...soloVentas.map((v) => (
-                <tr key={`v-${v.productoId}`}>
-                  <td>{v.productoNombre}</td>
-                  <td className="num suave">—</td>
-                  <td className="num stk-total">{v.cantidad}</td>
-                </tr>
-              )),
-            ]}
-          </tbody>
-        </table>
+              })}
+            </tbody>
+          </table>
+          <Paginacion actual={vista.pagina} paginas={vista.paginas} ir={setPagina} />
+        </>
       )}
     </>
   )
 }
 
 /** Pasa de este depósito a otro. Por ejemplo, 20 chipas de «Frío» a «Venta frente». */
-function Transferir({ desde, filas }: { desde: Deposito; filas: StockFila[] }) {
+function Transferir({ desde, filas, alGuardar }: { desde: Deposito; filas: StockFila[]; alGuardar: (mensaje: string) => void }) {
   const depositos = useDepositos()
   const sectores = useSectores()
   const [hacia, setHacia] = useState('')
@@ -653,7 +708,6 @@ function Transferir({ desde, filas }: { desde: Deposito; filas: StockFila[] }) {
   const [lote, setLote] = useState('')
   const [cantidad, setCantidad] = useState(0)
   const [aviso, setAviso] = useState<string | null>(null)
-  const [listo, setListo] = useState<string | null>(null)
   const registrar = useAccion((p: PedidoTransferencia) => post<Movimiento[]>('/transferencias', p))
 
   const hay = (f: { porDeposito: Record<string, number> }) => f.porDeposito[desde.id] ?? 0
@@ -667,7 +721,6 @@ function Transferir({ desde, filas }: { desde: Deposito; filas: StockFila[] }) {
 
   const limpiar = () => {
     setAviso(null)
-    setListo(null)
     registrar.limpiarError()
   }
   const elegirProducto = (id: string) => {
@@ -685,18 +738,12 @@ function Transferir({ desde, filas }: { desde: Deposito; filas: StockFila[] }) {
     if (cantidad <= 0) return setAviso('Cargá cuánto pasa.')
     if (cantidad > disponible) return setAviso(`Solo hay ${conUnidad(disponible, fila.unidad)} en «${desde.nombre}»${conLotes ? ' en ese lote' : ''}.`)
     const r = await registrar.ejecutar({ productoId, lote: conLotes ? lote : null, cantidad, desde: desde.id, hacia })
-    if (r) {
-      setListo(`Listo: ${conUnidad(cantidad, fila.unidad)} de ${fila.productoNombre}${conLotes ? ` (lote ${lote})` : ''} pasaron de «${desde.nombre}» a «${depositos.nombre(hacia)}».`)
-      setCantidad(0)
-    }
+    if (r) alGuardar(`Listo: ${conUnidad(cantidad, fila.unidad)} de ${fila.productoNombre}${conLotes ? ` (lote ${lote})` : ''} pasaron de «${desde.nombre}» a «${depositos.nombre(hacia)}».`)
   }
 
-  if ((!conStock.length || !destinos.length) && !listo) return null
   const error = aviso ?? registrar.error
   return (
-    <>
-      <h2>Transferir desde {desde.nombre}</h2>
-      <div className="tarjeta">
+    <form className="stk-ventana" onSubmit={(e) => { e.preventDefault(); void guardar() }}>
         <p className="suave chico stk-ayuda">
           Pasá productos de «{desde.nombre}» a otro depósito frío. Por ejemplo, 20 chipas de «Cámara 1» a «Cámara 2».
           Para ponerlos a la venta usá <Link className="btn-discreto chico" to="/sector/salida">Sacar para la venta</Link>;
@@ -731,46 +778,41 @@ function Transferir({ desde, filas }: { desde: Deposito; filas: StockFila[] }) {
           onChange={(n) => { limpiar(); setCantidad(n) }}
         />
         <Aviso>{error}</Aviso>
-        <Aviso tipo="ok">{listo}</Aviso>
-        <button className="btn-primario" onClick={() => void guardar()} disabled={registrar.enviando}>
+        <button type="submit" className="btn-primario" disabled={registrar.enviando}>
           {registrar.enviando ? 'Guardando…' : 'Transferir'}
         </button>
-      </div>
-    </>
+    </form>
   )
 }
 
-const TIPOS: TipoAjuste[] = ['merma', 'vencimiento', 'ajuste', 'stock_inicial']
-const MOTIVO_INICIAL = 'Stock existente al empezar a usar el sistema'
+// «Stock inicial» ya no se ofrece acá (Mati, 2026-11-30): lo que falte se corrige con un ajuste que suma.
+type TipoVentana = Exclude<TipoAjuste, 'stock_inicial'>
+const TIPOS: TipoVentana[] = ['ajuste', 'merma', 'vencimiento']
 const RECIENTES = 10
-const AYUDA: Record<TipoAjuste, string> = {
-  merma: 'Resta del stock.',
-  vencimiento: 'Resta del stock.',
-  ajuste: 'Corrige el stock: suma o resta.',
-  stock_inicial: 'Suma al stock lo que ya había.',
+const AYUDA: Record<TipoVentana, string> = {
+  ajuste: 'Corrige el stock después de contar: suma o resta. Por ejemplo, contaste 48 y el sistema dice 50: restá 2.',
+  merma: 'Se perdió o se rompió. Resta del stock.',
+  vencimiento: 'Se venció y no se puede vender. Resta del stock.',
 }
-const EJEMPLO_MOTIVO: Record<TipoAjuste, string> = {
+const EJEMPLO_MOTIVO: Record<TipoVentana, string> = {
+  ajuste: 'Ej.: conteo físico del viernes',
   merma: 'Ej.: se rompió la bolsa',
   vencimiento: 'Ej.: vencido el 08/10',
-  ajuste: 'Ej.: conteo físico del viernes',
-  stock_inicial: MOTIVO_INICIAL,
 }
 
-/** El administrador registra mermas, vencimientos, ajustes y stock inicial en este depósito, siempre con motivo. */
-function AjusteStock({ deposito, filas }: { deposito: Deposito; filas: StockFila[] }) {
+/** Ventana «Hacer ajuste»: el administrador registra un ajuste, una merma o un vencimiento en este depósito, siempre con motivo. */
+function AjusteStock({ deposito, filas, alGuardar }: { deposito: Deposito; filas: StockFila[]; alGuardar: (mensaje: string) => void }) {
   const sectores = useSectores()
-  const recientes = useConsulta<Movimiento[]>('/movimientos', { todos: 1, tipo: TIPOS.join(',') })
-  const [tipo, setTipo] = useState<TipoAjuste>('merma')
+  const [tipo, setTipo] = useState<TipoVentana>('ajuste')
   const [sentido, setSentido] = useState<1 | -1>(-1)
   const [productoId, setProductoId] = useState('')
   const [lote, setLote] = useState('')
   const [cantidad, setCantidad] = useState(0)
   const [motivo, setMotivo] = useState('')
   const [aviso, setAviso] = useState<string | null>(null)
-  const [listo, setListo] = useState<string | null>(null)
   const guardarAjuste = useAccion((p: PedidoAjuste) => post<Movimiento>('/ajustes', p))
 
-  const signo = tipo === 'stock_inicial' ? 1 : tipo === 'ajuste' ? sentido : -1
+  const signo = tipo === 'ajuste' ? sentido : -1
   const fila = filas.find((f) => f.productoId === productoId)
   const conLotes = !!fila && (sectores.lista.find((s) => s.id === fila.sector)?.conLotes ?? false)
   const hay = (f: { porDeposito: Record<string, number> }) => f.porDeposito[deposito.id] ?? 0
@@ -780,19 +822,15 @@ function AjusteStock({ deposito, filas }: { deposito: Deposito; filas: StockFila
   const loteEscrito = conLotes && signo > 0
   const loteElegido = lotes.find((l) => l.lote === lote.trim().toUpperCase())
   const disponible = !fila ? 0 : conLotes ? (loteElegido ? hay(loteElegido) : 0) : hay(fila)
-  const deEste = (recientes.datos ?? []).filter((m) => m.depositoId === deposito.id).slice(0, RECIENTES)
 
   const limpiar = () => {
     setAviso(null)
-    setListo(null)
     guardarAjuste.limpiarError()
   }
-  const elegirTipo = (t: TipoAjuste) => {
+  const elegirTipo = (t: TipoVentana) => {
     limpiar()
     setTipo(t)
     setLote('')
-    if (t === 'stock_inicial' && !motivo.trim()) setMotivo(MOTIVO_INICIAL)
-    if (t !== 'stock_inicial' && motivo === MOTIVO_INICIAL) setMotivo('')
   }
 
   const guardar = async () => {
@@ -807,19 +845,12 @@ function AjusteStock({ deposito, filas }: { deposito: Deposito; filas: StockFila
       ...(conLotes ? { lote: lote.trim() } : {}),
       ...(tipo === 'ajuste' ? { sentido } : {}),
     })
-    if (r) {
-      setListo(`Guardado: ${NOMBRE_TIPO_MOVIMIENTO[r.tipo].toLowerCase()} ${conSigno(r.cantidad)} de ${r.productoNombre}${r.lote ? ` (lote ${r.lote})` : ''} en «${deposito.nombre}».`)
-      setCantidad(0)
-      setLote('')
-      setMotivo(tipo === 'stock_inicial' ? MOTIVO_INICIAL : '')
-    }
+    if (r) alGuardar(`Guardado: ${NOMBRE_TIPO_MOVIMIENTO[r.tipo].toLowerCase()} ${conSigno(r.cantidad)} de ${r.productoNombre}${r.lote ? ` (lote ${r.lote})` : ''} en «${deposito.nombre}».`)
   }
 
   const error = aviso ?? guardarAjuste.error
   return (
-    <>
-      <h2>Merma, vencimiento o ajuste en {deposito.nombre}</h2>
-      <div className="tarjeta">
+    <form className="stk-ventana" onSubmit={(e) => { e.preventDefault(); void guardar() }}>
         <div className="segmentado stk-tipos" role="group" aria-label="Tipo">
           {TIPOS.map((t) => (
             <button key={t} type="button" className={tipo === t ? 'activo' : ''} aria-pressed={tipo === t} onClick={() => elegirTipo(t)}>
@@ -874,18 +905,23 @@ function AjusteStock({ deposito, filas }: { deposito: Deposito; filas: StockFila
           <input value={motivo} onChange={(e) => { limpiar(); setMotivo(e.target.value) }} placeholder={EJEMPLO_MOTIVO[tipo]} maxLength={300} />
         </label>
         <Aviso>{error}</Aviso>
-        <Aviso tipo="ok">{listo}</Aviso>
-        <button className="btn-primario" onClick={() => void guardar()} disabled={guardarAjuste.enviando}>
+        <button type="submit" className="btn-primario" disabled={guardarAjuste.enviando}>
           {guardarAjuste.enviando ? 'Guardando…' : 'Guardar'}
         </button>
-      </div>
-      {deEste.length > 0 && (
-        <>
-          <h2>Últimos ajustes en {deposito.nombre}</h2>
-          <TablaMovimientos movimientos={deEste} />
-          <p className="suave chico"><Link className="btn-discreto chico" to="/admin/historial">Ver todo en el historial</Link></p>
-        </>
-      )}
+    </form>
+  )
+}
+
+/** Los últimos ajustes, mermas y vencimientos de este depósito, debajo de la tabla. */
+function UltimosAjustes({ deposito }: { deposito: Deposito }) {
+  const recientes = useConsulta<Movimiento[]>('/movimientos', { todos: 1, tipo: 'ajuste,merma,vencimiento,stock_inicial' })
+  const deEste = (recientes.datos ?? []).filter((m) => m.depositoId === deposito.id).slice(0, RECIENTES)
+  if (!deEste.length) return null
+  return (
+    <>
+      <h2>Últimos ajustes en {deposito.nombre}</h2>
+      <TablaMovimientos movimientos={deEste} />
+      <p className="suave chico"><Link className="btn-discreto chico" to="/admin/historial">Ver todo en el historial</Link></p>
     </>
   )
 }
