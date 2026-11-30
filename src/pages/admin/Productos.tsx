@@ -4,13 +4,13 @@
 // Crear y editar se hace en un modal: en la tabla no se cambia nada directo (ni el tipo ni el precio).
 // Los productos no tienen campos de stock: el stock se lleva por depósito (pantalla Stock).
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Flecha } from '../../components/Volver'
+import Paginacion from '../../components/Paginacion'
 import { patch, post } from '../../cliente/api'
 import { useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { nombreSeguro, imprimir } from '../../cliente/imprimir'
 import {
-  aCSV, botonesPagina, descargarTexto, ENCABEZADOS_EXPORTACION, filasExportacion, filtrarProductos, FILTRO_VACIO, hayFiltro, paginar,
+  aCSV, descargarTexto, ENCABEZADOS_EXPORTACION, filasExportacion, filtrarProductos, FILTRO_VACIO, hayFiltro, paginar,
   TIPO_CORTO, textoSectores, type EstadoFiltro, type FiltroProductos, type Nombres,
 } from '../../cliente/productos'
 import BotonIcono, { Acciones } from '../../components/BotonIcono'
@@ -285,25 +285,6 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
         <tr className="fila-detalle"><td colSpan={7}><Aviso>{activar.error}</Aviso></td></tr>
       )}
     </>
-  )
-}
-
-function Paginacion({ actual, paginas, ir }: { actual: number; paginas: number; ir: (n: number) => void }) {
-  if (paginas <= 1) return null
-  return (
-    <nav className="prod-paginas" aria-label="Páginas de la tabla">
-      <button type="button" className="prod-pag" disabled={actual === 1} onClick={() => ir(actual - 1)} aria-label="Página anterior"><Flecha /></button>
-      {botonesPagina(actual, paginas).map((n, i) =>
-        n === null ? <span key={`s${i}`} className="prod-pag-salto" aria-hidden="true">…</span> : (
-          <button
-            key={n} type="button" className={`prod-pag${n === actual ? ' actual' : ''}`}
-            aria-current={n === actual ? 'page' : undefined} aria-label={`Página ${n}`} onClick={() => ir(n)}
-          >
-            {n}
-          </button>
-        ))}
-      <button type="button" className="prod-pag" disabled={actual === paginas} onClick={() => ir(actual + 1)} aria-label="Página siguiente"><Flecha derecha /></button>
-    </nav>
   )
 }
 
