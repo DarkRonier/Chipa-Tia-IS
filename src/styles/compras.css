@@ -158,6 +158,12 @@ div.compra-cabeza { cursor: default; }
 
 /* Acción principal al lado del título (ej. «+ Nueva compra»). */
 .titulo-accion { margin-left: auto; }
+/* Celular: si no entra al lado del título, la acción pasa abajo, a todo lo ancho. */
+@media (max-width: 560px) {
+  .titulo:has(.titulo-accion) { flex-wrap: wrap; }
+  .titulo-accion { flex-basis: 100%; }
+  .titulo-accion > .btn-accion { width: 100%; }
+}
 .btn-accion { display: inline-flex; align-items: center; justify-content: center; width: auto; min-height: 44px; padding: 0.55rem 1.1rem; text-decoration: none; white-space: nowrap; }
 
 /* Punto de venta: en pantallas anchas, productos a la izquierda y la venta fija a la derecha. */
@@ -242,3 +248,19 @@ div.compra-cabeza { cursor: default; }
 .regla-factura p { margin: 1.5mm 0 0; white-space: nowrap; }
 .regla-linea { position: relative; height: 3mm; border-bottom: 0.3mm solid #000; }
 .regla-linea span { position: absolute; bottom: 0; width: 0; height: 3mm; border-left: 0.3mm solid #000; }
+
+/* Proveedores: ventanas de alta/edición y de confirmar; pantalla de la cuenta de un proveedor. */
+.prov-form .campo { margin-bottom: 0.85rem; }
+.prov-form textarea { resize: vertical; }
+.prov-botones { display: flex; justify-content: flex-end; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.5rem; }
+.prov-botones button { width: auto; min-height: 48px; margin: 0; }
+.prov-botones .btn-primario.peligro { background: var(--error); color: var(--superficie); border: none; }
+.prov-cifras { margin-bottom: 0.75rem; }
+.prov-pagar { display: flex; justify-content: flex-end; }
+.prov-pagar > .btn-primario.btn-accion { width: auto; }
+@media (max-width: 720px) {
+  .prov-botones button { flex: 1 1 auto; }
+  .cifras.prov-cifras { grid-template-columns: 1fr; }
+  .prov-cifras .cifra strong { font-size: 1.35rem; }
+  .prov-pagar > .btn-primario.btn-accion { width: 100%; }
+}
