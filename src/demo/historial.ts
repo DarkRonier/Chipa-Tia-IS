@@ -6,6 +6,7 @@ import type { AreaLimpieza, Marca, Momento, Produccion, StockFila } from '../sha
 import { crearApp } from '../server/app'
 import type { Env } from '../server/entorno'
 import { CLAVE_DEMO } from './base'
+// Al cambiar estos datos, subí VERSION_EJEMPLO en ./servidor.ts para que los navegadores con la demo abierta los vean.
 import type { D1SqlJs } from './d1-sqljs'
 
 const DIAS = 14
