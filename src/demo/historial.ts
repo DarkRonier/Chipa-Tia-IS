@@ -146,11 +146,21 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
     deCompra.set(nombre, p.id)
   }
   // M10: proveedores. Qué categorías compra cada sector viene de la migración 0021.
-  const proveedor = async (nombre: string, ruc: string, telefono: string) =>
-    (await pedir<{ id: string }>(t.admin, 'POST', '/proveedores', { nombre, ruc, telefono })).id
-  const tatiana = await proveedor('Lácteos Tatiana', '80023456-1', '0981 222 333')
-  const molinos = await proveedor('Molinos del Sur', '80034567-2', '0971 444 555')
-  const bebidas = await proveedor('Distribuidora Central', '80045678-3', '021 600 700')
+  const proveedor = async (nombre: string, ruc: string, telefono: string, notas = '') =>
+    (await pedir<{ id: string }>(t.admin, 'POST', '/proveedores', { nombre, ruc, telefono, notas })).id
+  const tatiana = await proveedor('Lácteos Tatiana', '80023456-1', '0981 222 333', 'Queso Paraguay fresco. Entrega martes y viernes.')
+  const molinos = await proveedor('Molinos del Sur', '80034567-2', '0971 444 555', 'Harina 000 y 0000 en bolsas de 25 y 50 kg.')
+  const bebidas = await proveedor('Distribuidora Central', '80045678-3', '021 600 700', 'Gaseosas, agua y jugos. Pedido mínimo: 5 cajones.')
+  // Más proveedores de ejemplo (sin compras), para que la lista se vea como en un negocio real.
+  for (const [nombre, ruc, telefono, notas] of [
+    ['Codipsa', '80056789-4', '0983 111 222', 'Almidón de mandioca en bolsas de 25 kg.'],
+    ['Frigorífico San Lorenzo', '80067890-5', '021 580 900', 'Carne vacuna y de cerdo. Pedido por WhatsApp hasta las 16:00.'],
+    ['Granja Avícola Itauguá', '80078901-6', '0985 333 444', 'Huevos por maple de 30 y pollo entero.'],
+    ['Cervecería del Este', '80089012-7', '061 570 300', 'Cerveza en lata y retornable. Pasa los jueves.'],
+    ['Lácteos Don Cayo', '80090123-8', '0976 555 666', 'Leche, manteca y queso Paraguay. Paga a 15 días.'],
+    ['Mercado 4 · Puesto Doña Rosa', '4567890-1', '0991 777 888', 'Verduras, cebolla y locote. Solo contado.'],
+    ['Distribuidora Guaraní', '80001234-9', '021 290 450', 'Aceite, azúcar, sal y descartables.'],
+  ] as const) await proveedor(nombre, ruc, telefono, notas)
   const compra = (token: string, dia: string, horas: number, cuerpo: Record<string, unknown>) =>
     el(dia, horas, () => pedir<{ id: string; total: number }>(token, 'POST', '/compras', { diaCompra: dia, ...cuerpo }))
   // M14: un gasto fijo y un sueldo, para que la pantalla de Finanzas tenga algo.
