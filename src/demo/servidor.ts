@@ -11,6 +11,13 @@ import { cargarHistorialDemo } from './historial'
 const BASE_IDB = 'chipa-tia-demo'
 const ALMACEN = 'base'
 const CLAVE = 'sqlite'
+const CLAVE_VERSION = 'version-ejemplo'
+
+/**
+ * Versión de los datos de ejemplo (src/demo/historial.ts). Subila cuando cambien: los navegadores que guardaron
+ * una base de una versión anterior la descartan y arman la nueva sola, sin que nadie tenga que borrar nada.
+ */
+export const VERSION_EJEMPLO = 2
 
 function abrirIdb(): Promise<IDBDatabase> {
   return new Promise((ok, mal) => {
@@ -21,12 +28,12 @@ function abrirIdb(): Promise<IDBDatabase> {
   })
 }
 
-async function leerGuardada(): Promise<Uint8Array | undefined> {
+async function leer(clave: string): Promise<unknown> {
   try {
     const idb = await abrirIdb()
     return await new Promise((ok) => {
-      const p = idb.transaction(ALMACEN).objectStore(ALMACEN).get(CLAVE)
-      p.onsuccess = () => ok(p.result instanceof Uint8Array ? p.result : undefined)
+      const p = idb.transaction(ALMACEN).objectStore(ALMACEN).get(clave)
+      p.onsuccess = () => ok(p.result)
       p.onerror = () => ok(undefined)
     })
   } catch {
@@ -34,13 +41,25 @@ async function leerGuardada(): Promise<Uint8Array | undefined> {
   }
 }
 
+/** La base guardada en este navegador, solo si se armó con los datos de ejemplo actuales. */
+async function leerGuardada(): Promise<Uint8Array | undefined> {
+  if ((await leer(CLAVE_VERSION)) !== VERSION_EJEMPLO) return undefined
+  const base = await leer(CLAVE)
+  return base instanceof Uint8Array ? base : undefined
+}
+
 async function escribir(valor: Uint8Array | null) {
   try {
     const idb = await abrirIdb()
     await new Promise<void>((ok) => {
       const tx = idb.transaction(ALMACEN, 'readwrite')
-      if (valor) tx.objectStore(ALMACEN).put(valor, CLAVE)
-      else tx.objectStore(ALMACEN).delete(CLAVE)
+      if (valor) {
+        tx.objectStore(ALMACEN).put(valor, CLAVE)
+        tx.objectStore(ALMACEN).put(VERSION_EJEMPLO, CLAVE_VERSION)
+      } else {
+        tx.objectStore(ALMACEN).delete(CLAVE)
+        tx.objectStore(ALMACEN).delete(CLAVE_VERSION)
+      }
       tx.oncomplete = () => ok()
       tx.onerror = () => ok()
     })
@@ -72,15 +91,18 @@ function guardar(d1: D1SqlJs) {
 async function iniciar() {
   const SQL = await initSqlJs({ locateFile: () => wasmUrl })
   const guardada = await leerGuardada()
-  let d1: D1SqlJs
-  try {
-    d1 = await crearBaseDemo(SQL, guardada)
-    // Una base guardada por una versión vieja de la demo puede no tener tablas nuevas.
-    if (guardada) await d1.prepare('SELECT 1 FROM configuracion LIMIT 1').all()
-  } catch {
-    d1 = await crearBaseDemo(SQL)
+  let d1: D1SqlJs | null = null
+  if (guardada) {
+    try {
+      d1 = await crearBaseDemo(SQL, guardada)
+      // Una base guardada por una versión vieja de la demo puede no tener tablas nuevas.
+      await d1.prepare('SELECT 1 FROM configuracion LIMIT 1').all()
+    } catch {
+      d1 = null
+    }
   }
-  if (!guardada) {
+  if (!d1) {
+    d1 = await crearBaseDemo(SQL)
     await cargarHistorialDemo(d1)
     await escribir(d1.exportar())
   }
