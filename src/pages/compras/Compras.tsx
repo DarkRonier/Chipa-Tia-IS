@@ -3,7 +3,7 @@
 // miran), «Todas las compras» y, para supervisor y administrador, «Resumen» (reporte simple con Excel).
 // Los proveedores tienen su propio menú (/proveedores).
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { get, patch, post } from '../../cliente/api'
 import { useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
@@ -13,6 +13,7 @@ import Buscador, { normalizar } from '../../components/Buscador'
 import BotonIcono, { Acciones, LinkIcono } from '../../components/BotonIcono'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { Icono } from '../../components/Iconos'
+import Modal from '../../components/Modal'
 import PartesPago, { faltaEnPartes, importesFinales, parteNueva, type ParteForm } from '../../components/PartesPago'
 import Volver from '../../components/Volver'
 import { gs, leerImporte, miles } from '../../shared/dinero'
@@ -38,6 +39,8 @@ export default function Compras() {
   const pedida = params.get('ver')
   const pestana: Pestana = pestanas.some(([p]) => p === pedida) ? (pedida as Pestana) : 'pendientes'
   const nueva = params.get('nueva')
+  // Viene de la cuenta de un proveedor: la lista arranca filtrada por él.
+  const proveedor = params.get('proveedor') ?? ''
   return (
     <>
       <Volver titulo="Compras" icono={<Icono nombre="compras" />}
@@ -51,13 +54,13 @@ export default function Compras() {
       <div className="segmentado" role="tablist">
         {pestanas.map(([p, t]) => (
           <button key={p} type="button" role="tab" aria-selected={pestana === p} className={pestana === p ? 'activo' : ''}
-            onClick={() => setParams({ ver: p }, { replace: true })}>
+            onClick={() => setParams(proveedor ? { ver: p, proveedor } : { ver: p }, { replace: true })}>
             {t}
           </button>
         ))}
       </div>
-      {pestana === 'pendientes' && <ListaCompras soloPendientes abrir={nueva} />}
-      {pestana === 'lista' && <ListaCompras />}
+      {pestana === 'pendientes' && <ListaCompras soloPendientes abrir={nueva} proveedorInicial={proveedor} />}
+      {pestana === 'lista' && <ListaCompras proveedorInicial={proveedor} />}
       {pestana === 'resumen' && <Resumen />}
     </>
   )
@@ -66,10 +69,7 @@ export default function Compras() {
 /** Menú propio de proveedores (supervisor y administrador). */
 export function PaginaProveedores() {
   return (
-    <>
-      <Volver titulo="Proveedores" icono={<Icono nombre="compras" />} />
-      <Proveedores />
-    </>
+    <Proveedores />
   )
 }
 
@@ -358,13 +358,14 @@ export function NuevaCompra() {
 
 // ---------- Lista de compras ----------
 
-function ListaCompras({ soloPendientes = false, abrir = null }: { soloPendientes?: boolean; abrir?: string | null }) {
+function ListaCompras({ soloPendientes = false, abrir = null, proveedorInicial = '' }: { soloPendientes?: boolean; abrir?: string | null; proveedorInicial?: string }) {
   const u = useUsuario()
   const hoy = diaPY()
   const sectores = useSectores()
-  const [desde, setDesde] = useState(soloPendientes ? '' : inicioDeMes(hoy))
-  const [hasta, setHasta] = useState(soloPendientes ? '' : hoy)
-  const [proveedor, setProveedor] = useState('')
+  // Filtrada por un proveedor (desde su cuenta), «Todas las compras» muestra todo su historial, no solo el mes.
+  const [desde, setDesde] = useState(soloPendientes || proveedorInicial ? '' : inicioDeMes(hoy))
+  const [hasta, setHasta] = useState(soloPendientes || proveedorInicial ? '' : hoy)
+  const [proveedor, setProveedor] = useState(proveedorInicial)
   const [estado, setEstado] = useState<'' | EstadoCompra>('')
   const proveedores = useConsulta<Proveedor[]>('/proveedores')
   const compras = useConsulta<Compra[]>('/compras', {
@@ -615,36 +616,34 @@ const VACIO: DatosProveedor = { nombre: '', ruc: '', telefono: '', notas: '' }
 function CamposProveedor({ d, set }: { d: DatosProveedor; set: (d: DatosProveedor) => void }) {
   return (
     <>
-      <label className="campo"><span>Nombre</span><input value={d.nombre} maxLength={100} onChange={(e) => set({ ...d, nombre: e.target.value })} /></label>
-      <label className="campo"><span>RUC (opcional)</span><input value={d.ruc} maxLength={30} onChange={(e) => set({ ...d, ruc: e.target.value })} /></label>
-      <label className="campo"><span>Teléfono (opcional)</span><input value={d.telefono} maxLength={40} onChange={(e) => set({ ...d, telefono: e.target.value })} /></label>
-      <label className="campo"><span>Notas (opcional)</span><input value={d.notas} maxLength={300} onChange={(e) => set({ ...d, notas: e.target.value })} /></label>
+      <label className="campo"><span>Nombre</span><input value={d.nombre} maxLength={100} required autoFocus onChange={(e) => set({ ...d, nombre: e.target.value })} /></label>
+      <label className="campo"><span>RUC <span className="opcional">opcional</span></span><input value={d.ruc} maxLength={30} onChange={(e) => set({ ...d, ruc: e.target.value })} /></label>
+      <label className="campo"><span>Teléfono <span className="opcional">opcional</span></span><input value={d.telefono} maxLength={40} onChange={(e) => set({ ...d, telefono: e.target.value })} /></label>
+      <label className="campo"><span>Notas <span className="opcional">opcional</span></span><textarea value={d.notas} maxLength={300} rows={3} onChange={(e) => set({ ...d, notas: e.target.value })} /></label>
     </>
   )
 }
 
+/** Qué ventana está abierta en la pantalla de proveedores. */
+type VentanaProveedor = { tipo: 'nuevo' } | { tipo: 'editar'; p: Proveedor } | { tipo: 'activo'; p: Proveedor }
+
 function Proveedores() {
   const puede = usePuede()
   const c = useConsulta<Proveedor[]>('/proveedores', { todos: true })
-  const [nuevo, setNuevo] = useState<DatosProveedor>(VACIO)
+  const [ventana, setVentana] = useState<VentanaProveedor | null>(null)
   const [ok, setOk] = useState<string | null>(null)
-  const [cuenta, setCuenta] = useState<string | null>(null)
   const [busca, setBusca] = useState('')
-  const crear = useAccion(() => post<Proveedor>('/proveedores', nuevo))
   const conCuenta = puede('compras.pagar')
-  const agregar = async () => {
-    setOk(null)
-    const p = await crear.ejecutar()
-    if (p) {
-      setOk(`«${p.nombre}» agregado.`)
-      setNuevo(VACIO)
-    }
-  }
+  const abrir = (v: VentanaProveedor) => { setOk(null); setVentana(v) }
+  const listo = (texto: string) => { setVentana(null); setOk(texto) }
   return (
     <>
+      <Volver titulo="Proveedores" icono={<Icono nombre="compras" />}
+        accion={<button type="button" className="btn-primario btn-accion" onClick={() => abrir({ tipo: 'nuevo' })}>+ Nuevo proveedor</button>} />
+      {ok && <Aviso tipo="ok">{ok}</Aviso>}
       <ConDatos consulta={c}>
         {(lista) => {
-          if (!lista.length) return <p className="suave">Todavía no hay proveedores.</p>
+          if (!lista.length) return <p className="suave">Todavía no hay proveedores. Agregá el primero con «+ Nuevo proveedor».</p>
           const q = normalizar(busca)
           const vistos = q ? lista.filter((p) => normalizar([p.nombre, p.ruc, p.telefono, p.notas].join(' ')).includes(q)) : lista
           const conSaldo = lista.some((p) => p.saldo !== null)
@@ -667,10 +666,7 @@ function Proveedores() {
                   </thead>
                   <tbody>
                     {vistos.map((p) => (
-                      <FilaProveedor
-                        key={p.id} p={p} columnas={conSaldo ? 6 : 5} conSaldo={conSaldo}
-                        abierta={cuenta === p.id} alAbrir={() => setCuenta(cuenta === p.id ? null : p.id)} conCuenta={conCuenta}
-                      />
+                      <FilaProveedor key={p.id} p={p} conSaldo={conSaldo} conCuenta={conCuenta} abrir={abrir} />
                     ))}
                   </tbody>
                 </table>
@@ -679,90 +675,155 @@ function Proveedores() {
           )
         }}
       </ConDatos>
-      <h2>Nuevo proveedor</h2>
-      <form className="tarjeta filtros" onSubmit={(e) => { e.preventDefault(); void agregar() }}>
-        <CamposProveedor d={nuevo} set={setNuevo} />
-        <button className="btn-primario" disabled={crear.enviando}>{crear.enviando ? 'Guardando…' : 'Agregar'}</button>
-      </form>
-      <Aviso>{crear.error}</Aviso>
-      {ok && <Aviso tipo="ok">{ok}</Aviso>}
+      {ventana?.tipo === 'nuevo' && <ModalProveedor alCerrar={() => setVentana(null)} alGuardar={listo} />}
+      {ventana?.tipo === 'editar' && <ModalProveedor original={ventana.p} alCerrar={() => setVentana(null)} alGuardar={listo} />}
+      {ventana?.tipo === 'activo' && <ConfirmarActivo p={ventana.p} alCerrar={() => setVentana(null)} alGuardar={listo} />}
     </>
   )
 }
 
-interface PropsFilaProveedor { p: Proveedor; abierta: boolean; alAbrir: () => void; conCuenta: boolean; conSaldo: boolean; columnas: number }
-
-function FilaProveedor({ p, abierta, alAbrir, conCuenta, conSaldo, columnas }: PropsFilaProveedor) {
-  const [editando, setEditando] = useState(false)
-  const [d, setD] = useState<DatosProveedor>(p)
-  useEffect(() => setD(p), [p])
-  const guardar = useAccion((cambios: Partial<Proveedor>) => patch<Proveedor>(`/proveedores/${p.id}`, cambios))
+function FilaProveedor({ p, conSaldo, conCuenta, abrir }: {
+  p: Proveedor; conSaldo: boolean; conCuenta: boolean; abrir: (v: VentanaProveedor) => void
+}) {
   const nada = <span className="suave">—</span>
   return (
-    <>
-      <tr className={`${p.activo ? '' : 'apagado'}${abierta || editando ? ' con-detalle' : ''}`}>
-        <td data-etiqueta="Proveedor"><strong>{p.nombre}</strong>{!p.activo && <span className="etiqueta apagada">Desactivado</span>}</td>
-        <td data-etiqueta="RUC" className={p.ruc ? 'sin-cortar' : 'vacia'}>{p.ruc || nada}</td>
-        <td data-etiqueta="Teléfono" className={p.telefono ? 'sin-cortar' : 'vacia'}>{p.telefono || nada}</td>
-        <td data-etiqueta="Notas" className={`texto-largo${p.notas ? '' : ' vacia'}`}>{p.notas || nada}</td>
-        {conSaldo && (
-          <td data-etiqueta="Se le debe" className="num">
-            {p.saldo === null ? nada : p.saldo > 0 ? <strong>{gs(p.saldo)}</strong> : <span className="suave">Sin deuda</span>}
-          </td>
-        )}
-        <td className="acciones">
-          <Acciones>
-            <BotonIcono icono="editar" texto={`Editar ${p.nombre}`} presionado={editando} onClick={() => setEditando(!editando)} />
-            {p.activo
-              ? <BotonIcono icono="desactivar" texto={`Desactivar ${p.nombre}`} tono="peligro" disabled={guardar.enviando} onClick={() => void guardar.ejecutar({ activo: false })} />
-              : <BotonIcono icono="activar" texto={`Activar ${p.nombre}`} tono="positivo" disabled={guardar.enviando} onClick={() => void guardar.ejecutar({ activo: true })} />}
-            {conCuenta && <BotonIcono icono="cuenta" texto={abierta ? 'Ocultar la cuenta' : 'Ver cuenta y saldos'} presionado={abierta} onClick={alAbrir} />}
-          </Acciones>
+    <tr className={p.activo ? '' : 'apagado'}>
+      <td data-etiqueta="Proveedor"><strong>{p.nombre}</strong>{!p.activo && <span className="etiqueta apagada">Desactivado</span>}</td>
+      <td data-etiqueta="RUC" className={p.ruc ? 'sin-cortar' : 'vacia'}>{p.ruc || nada}</td>
+      <td data-etiqueta="Teléfono" className={p.telefono ? 'sin-cortar' : 'vacia'}>{p.telefono || nada}</td>
+      <td data-etiqueta="Notas" className={`texto-largo${p.notas ? '' : ' vacia'}`}>{p.notas || nada}</td>
+      {conSaldo && (
+        <td data-etiqueta="Se le debe" className="num">
+          {p.saldo === null ? nada : p.saldo > 0 ? <strong>{gs(p.saldo)}</strong> : <span className="suave">Sin deuda</span>}
         </td>
-      </tr>
-      {(editando || abierta || guardar.error) && (
-        <tr className="fila-detalle">
-          <td colSpan={columnas}>
-            {editando && (
-              <form className="filtros" onSubmit={(e) => { e.preventDefault(); void guardar.ejecutar(d).then((r) => r && setEditando(false)) }}>
-                <CamposProveedor d={d} set={setD} />
-                <button className="btn-primario" disabled={guardar.enviando}>Guardar</button>
-                <BotonIcono icono="cancelar" texto="Cancelar" onClick={() => { setD(p); setEditando(false) }} />
-              </form>
-            )}
-            <Aviso>{guardar.error}</Aviso>
-            {abierta && <Cuenta id={p.id} />}
-          </td>
-        </tr>
       )}
-    </>
+      <td className="acciones">
+        <Acciones>
+          <BotonIcono icono="editar" texto={`Editar ${p.nombre}`} onClick={() => abrir({ tipo: 'editar', p })} />
+          {p.activo
+            ? <BotonIcono icono="desactivar" texto={`Desactivar ${p.nombre}`} tono="peligro" onClick={() => abrir({ tipo: 'activo', p })} />
+            : <BotonIcono icono="activar" texto={`Reactivar ${p.nombre}`} tono="positivo" onClick={() => abrir({ tipo: 'activo', p })} />}
+          {conCuenta && <LinkIcono icono="cuenta" texto={`Cuenta de ${p.nombre}`} to={`/proveedores/${p.id}`} />}
+        </Acciones>
+      </td>
+    </tr>
   )
 }
 
-function Cuenta({ id }: { id: string }) {
-  const c = useConsulta<CuentaProveedor>(`/proveedores/${id}/cuenta`)
+/** Alta y edición de un proveedor, en ventana. */
+function ModalProveedor({ original, alCerrar, alGuardar }: { original?: Proveedor; alCerrar: () => void; alGuardar: (texto: string) => void }) {
+  const [d, setD] = useState<DatosProveedor>(original
+    ? { nombre: original.nombre, ruc: original.ruc, telefono: original.telefono, notas: original.notas }
+    : VACIO)
+  const guardar = useAccion((datos: DatosProveedor) =>
+    original ? patch<Proveedor>(`/proveedores/${original.id}`, datos) : post<Proveedor>('/proveedores', datos))
   return (
-    <ConDatos consulta={c}>
-      {(k) => k.movimientos.length ? (
-        <>
-          <p className="chico">Comprado {gs(k.totalComprado)} · Pagado {gs(k.totalPagado)} · <strong>Saldo {gs(k.saldo)}</strong></p>
-          <table className="tabla">
-            <thead><tr><th>Fecha</th><th>Detalle</th><th>Debe</th><th>Pagó</th><th>Saldo</th></tr></thead>
-            <tbody>
-              {k.movimientos.map((m) => (
-                <tr key={`${m.tipo}-${m.id}`}>
-                  <td>{diaLegible(m.dia)}</td>
-                  <td>{m.detalle}</td>
-                  <td>{m.tipo === 'compra' ? miles(m.importe) : ''}</td>
-                  <td>{m.tipo === 'pago' ? miles(m.importe) : ''}</td>
-                  <td><strong>{miles(m.saldo)}</strong></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </>
-      ) : <p className="suave chico">Todavía no hay compras a este proveedor.</p>}
-    </ConDatos>
+    <Modal titulo={original ? `Editar «${original.nombre}»` : 'Nuevo proveedor'} alCerrar={alCerrar}>
+      <form className="prov-form" onSubmit={async (e) => {
+        e.preventDefault()
+        const p = await guardar.ejecutar(d)
+        if (p) alGuardar(original ? `Se guardaron los cambios de «${p.nombre}».` : `«${p.nombre}» agregado.`)
+      }}>
+        <CamposProveedor d={d} set={setD} />
+        <Aviso>{guardar.error}</Aviso>
+        <div className="prov-botones">
+          <button type="button" className="btn-secundario" onClick={alCerrar} disabled={guardar.enviando}>Cancelar</button>
+          <button className="btn-primario" disabled={guardar.enviando}>
+            {guardar.enviando ? 'Guardando…' : original ? 'Guardar cambios' : 'Agregar proveedor'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+/** Desactivar o reactivar siempre pide confirmación. */
+function ConfirmarActivo({ p, alCerrar, alGuardar }: { p: Proveedor; alCerrar: () => void; alGuardar: (texto: string) => void }) {
+  const desactivar = p.activo
+  const guardar = useAccion(() => patch<Proveedor>(`/proveedores/${p.id}`, { activo: !desactivar }))
+  return (
+    <Modal titulo={desactivar ? `Desactivar «${p.nombre}»` : `Reactivar «${p.nombre}»`} alCerrar={alCerrar}>
+      {desactivar ? (
+        <p>
+          Ya no aparece para elegir en «Nueva compra». Sus compras, pagos y lo que se le debe no cambian,
+          y lo podés reactivar cuando quieras.
+        </p>
+      ) : (
+        <p>Vuelve a aparecer para elegir en «Nueva compra».</p>
+      )}
+      {desactivar && (p.saldo ?? 0) > 0 && <p><strong>Ojo: todavía se le deben {gs(p.saldo!)}.</strong></p>}
+      <Aviso>{guardar.error}</Aviso>
+      <div className="prov-botones">
+        <button type="button" className="btn-secundario" onClick={alCerrar} disabled={guardar.enviando}>Cancelar</button>
+        <button type="button" className={`btn-primario${desactivar ? ' peligro' : ''}`} disabled={guardar.enviando} onClick={async () => {
+          if (await guardar.ejecutar()) alGuardar(desactivar ? `«${p.nombre}» desactivado.` : `«${p.nombre}» reactivado.`)
+        }}>
+          {guardar.enviando ? 'Guardando…' : desactivar ? 'Sí, desactivar' : 'Sí, reactivar'}
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
+/** Pantalla propia con la cuenta corriente de un proveedor: compras, pagos y saldo (/proveedores/:id). */
+export function PaginaCuentaProveedor() {
+  const { id = '' } = useParams()
+  const c = useConsulta<CuentaProveedor>(`/proveedores/${id}/cuenta`)
+  const [compra, setCompra] = useState<string | null>(null)
+  const nombre = c.datos?.proveedor.nombre
+  return (
+    <>
+      <Volver titulo={nombre ? `Cuenta de ${nombre}` : 'Cuenta del proveedor'} a="/proveedores" icono={<Icono nombre="cuenta" />} />
+      <ConDatos consulta={c}>
+        {(k) => (
+          <>
+            {(k.proveedor.ruc || k.proveedor.telefono || !k.proveedor.activo) && (
+              <p className="suave">
+                {[k.proveedor.ruc && `RUC ${k.proveedor.ruc}`, k.proveedor.telefono && `Tel. ${k.proveedor.telefono}`].filter(Boolean).join(' · ')}
+                {!k.proveedor.activo && <span className="etiqueta apagada">Desactivado</span>}
+              </p>
+            )}
+            <div className="cifras prov-cifras">
+              <div className="cifra"><span>Comprado</span><strong>{gs(k.totalComprado)}</strong></div>
+              <div className="cifra"><span>Pagado</span><strong>{gs(k.totalPagado)}</strong></div>
+              <div className={`cifra${k.saldo > 0 ? ' alerta' : ''}`}><span>Se le debe</span><strong>{k.saldo > 0 ? gs(k.saldo) : 'Sin deuda'}</strong></div>
+            </div>
+            {k.saldo > 0 && (
+              <div className="prov-pagar">
+                <Link to={`/compras?ver=pendientes&proveedor=${id}`} className="btn-primario btn-accion">Pagar sus compras pendientes</Link>
+              </div>
+            )}
+            <h2>Movimientos</h2>
+            {k.movimientos.length ? (
+              <table className="tabla tabla-tarjetas">
+                <thead>
+                  <tr>
+                    <th>Fecha</th><th>Detalle</th><th className="num">Compra</th><th className="num">Pago</th><th className="num">Saldo</th>
+                    <th className="acciones"><span className="solo-lector">Acciones</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...k.movimientos].reverse().map((m) => (
+                    <tr key={`${m.tipo}-${m.id}`}>
+                      <td data-etiqueta="Fecha" className="sin-cortar">{diaLegible(m.dia)}</td>
+                      <td data-etiqueta="Detalle">{m.detalle}</td>
+                      <td data-etiqueta="Compra" className={`num${m.tipo === 'compra' ? '' : ' vacia'}`}>{m.tipo === 'compra' ? miles(m.importe) : ''}</td>
+                      <td data-etiqueta="Pago" className={`num${m.tipo === 'pago' ? '' : ' vacia'}`}>{m.tipo === 'pago' ? miles(m.importe) : ''}</td>
+                      <td data-etiqueta="Saldo" className="num"><strong>{miles(m.saldo)}</strong></td>
+                      <td className="acciones">
+                        <BotonIcono icono="ver" texto={m.tipo === 'compra' ? 'Ver la compra y sus pagos' : 'Ver la compra de este pago'} onClick={() => setCompra(m.compraId)} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : <p className="suave">Todavía no hay compras a este proveedor.</p>}
+            <p className="suave chico">Lo más nuevo arriba. Las compras y pagos anulados no cuentan.</p>
+          </>
+        )}
+      </ConDatos>
+      {compra && <Modal titulo="Compra" ancho="grande" alCerrar={() => setCompra(null)}><DetalleCompra id={compra} /></Modal>}
+    </>
   )
 }
 
