@@ -1,7 +1,7 @@
 // C01–C04, E02–E04: registros de producción. Un registro junta todos los productos de una carga;
 // lo cocinado entra en un depósito de venta (Venta frente si no se elige), lo guardado en el almacén elegido (si no, Frío) y, en Chipería, cada registro es una amasada con su lote CH-AAMMDD-N.
 import { Hono } from 'hono'
-import { DEPOSITO, type Produccion, type ProduccionItem, type SectorId, type Turno } from '../../shared/tipos'
+import { DEPOSITO, textoNoRecibeEnCorreccion, type Produccion, type ProduccionItem, type SectorId, type Turno } from '../../shared/tipos'
 import { sentenciaAuditoria } from '../auditoria'
 import { leerLotesMP, leerProducciones } from '../consultas'
 import { ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
@@ -94,7 +94,7 @@ function controlarProductos(items: ItemPedido[], productos: Map<string, FilaProd
  * 30/11): «Venta comedor no recibe Chipas y bocaditos. Elegí Venta frente.». Los «sin stock» (buffet) no se controlan:
  * no tienen movimientos.
  */
-async function controlarCategoriasVenta(db: BaseD1, venta: { id: string; nombre: string }, productoIds: string[]) {
+async function controlarCategoriasVenta(db: BaseD1, venta: { id: string; nombre: string }, productoIds: string[], correccion?: { conLotes: boolean }) {
   if (!productoIds.length) return
   const filas = await todas<{ id: string; nombre: string; categoria: string; categoria_id: string; admite: number }>(db,
     `SELECT p.id, p.nombre, COALESCE(c.nombre, o.nombre, 'Otros') AS categoria, COALESCE(p.categoria_id, o.id) AS categoria_id,
@@ -116,6 +116,9 @@ async function controlarCategoriasVenta(db: BaseD1, venta: { id: string; nombre:
       ORDER BY d.orden`,
     venta.id, JSON.stringify(necesarias), necesarias.length)
   const lista = fuera.length === 1 ? fuera[0] : `${fuera.slice(0, -1).join(', ')} ni ${fuera[fuera.length - 1]}`
+  // En la corrección el depósito de venta de la carga no se cambia: lo que no entra va como guardado o en otra carga
+  // (ronda 3). El mismo texto lo muestra la pantalla en la fila, antes de guardar (`textoNoRecibeEnCorreccion`).
+  if (correccion) throw invalido(textoNoRecibeEnCorreccion(venta.nombre, lista, filas.filter((f) => !f.admite).length, otros[0]?.nombre ?? null, correccion.conLotes))
   throw invalido(otros.length
     ? `${venta.nombre} no recibe ${lista}. Elegí ${otros[0].nombre}.`
     : `${venta.nombre} no recibe ${lista}, y ningún otro depósito de venta los recibe. Pedile al administrador que sume la categoría a un depósito de venta.`)
@@ -364,11 +367,12 @@ rutasProduccion.patch('/producciones/:id', async (c) => {
   const antes = new Map(original.items.map((i) => [i.productoId, i]))
   const productos = await leerProductos(db, pedidos.map((i) => i.productoId))
   controlarProductos(pedidos, productos, original.sector, new Set(antes.keys()))
-  // Lo que se agrega con cocinado tiene que poder entrar en el depósito de venta de la carga, como al registrar (I5, ronda 2).
-  const nuevosAlHorno = pedidos.filter((i) => !antes.has(i.productoId) && i.cocinado > 0 && !productos.get(i.productoId)!.sin_stock)
+  // Lo que se agrega con cocinado (un producto nuevo, o uno que solo tenía guardado) tiene que poder entrar en el depósito
+  // de venta de la carga, como al registrar (I5, ronda 2).
+  const nuevosAlHorno = pedidos.filter((i) => !antes.get(i.productoId)?.cocinado && i.cocinado > 0 && !productos.get(i.productoId)!.sin_stock)
   if (nuevosAlHorno.length) {
     const venta = await una<{ id: string; nombre: string }>(db, 'SELECT id, nombre FROM depositos WHERE id = ?', original.depositoVentaId)
-    await controlarCategoriasVenta(db, venta ?? { id: original.depositoVentaId, nombre: 'El depósito de venta' }, nuevosAlHorno.map((i) => i.productoId))
+    await controlarCategoriasVenta(db, venta ?? { id: original.depositoVentaId, nombre: 'El depósito de venta' }, nuevosAlHorno.map((i) => i.productoId), { conLotes: original.sector === SECTOR_CON_LOTES })
   }
 
   // El depósito de lo que ya estaba guardado no se cambia desde acá (para eso está «Transferir» en Stock).

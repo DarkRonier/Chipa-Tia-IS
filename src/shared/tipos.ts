@@ -523,6 +523,18 @@ export function nombreSalida(s: Pick<Reporte['salidas'][number], 'tipo' | 'unida
   return `${NOMBRE_TIPO_MOVIMIENTO[s.tipo]} de materia prima (${unidad})`
 }
 
+/**
+ * Corrección de una producción (ronda 3): el depósito de venta de la carga no se cambia, así que lo que no recibe va como
+ * guardado o en una carga nueva. «Venta comedor no recibe Chipas y bocaditos: cargalo como guardado o hacé una carga nueva
+ * a Venta frente.» Lo usan el servidor y la pantalla, en la fila, antes de guardar.
+ */
+export function textoNoRecibeEnCorreccion(venta: string, categorias: string, productos: number, otraVenta: string | null, conLotes = false): string {
+  const cargalo = `${productos > 1 ? 'cargalos' : 'cargalo'} ${conLotes ? 'en el congelador' : 'como guardado'}`
+  return otraVenta
+    ? `${venta} no recibe ${categorias}: ${cargalo} o hacé una carga nueva a ${otraVenta}.`
+    : `${venta} no recibe ${categorias}: ${cargalo}.`
+}
+
 // ---------- Trazabilidad (E05, E06) ----------
 
 /** Hacia adelante: un lote de materia prima → lotes de chipa → sucursales. */

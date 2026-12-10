@@ -450,7 +450,8 @@ describe('corrección del administrador (C04)', () => {
     for (const quien of [cocina, admin]) {
       const r = await p.pedir(quien, 'PATCH', ruta, { items: [{ productoId: EMPANADA, cocinado: 3, guardado: 0 }] })
       expect(r.status).toBe(400)
-      expect(r.body.error.mensaje).toBe('Venta comedor no recibe Chipas y bocaditos. Elegí Venta frente.')
+      // Ronda 3: en la corrección no se elige el depósito de venta; el mensaje dice lo que sí se puede hacer.
+      expect(r.body.error.mensaje).toBe('Venta comedor no recibe Chipas y bocaditos: cargalo como guardado o hacé una carga nueva a Venta frente.')
     }
     expect(await stock(p, 'cocina', EMPANADA, undefined, 'comedor')).toBe(0)
     // Lo guardado no va a la venta: eso sí se puede agregar.

@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { patch, post, put } from '../../cliente/api'
-import { useAccion, useConsulta } from '../../cliente/consultas'
+import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import { usePuede } from '../../cliente/sesion'
 import PartesPago, { faltaEnPartes, importesFinales, parteNueva, type ParteForm } from '../../components/PartesPago'
 import { Aviso, ConDatos } from '../../components/Estado'
@@ -91,11 +91,17 @@ export function PesarPlato({ config, alAgregar, enviando, texto = 'Agregar plato
 
 // ---------- Tablero ----------
 
+/** Cada cuánto se actualizan solas las mesas que mira el administrador (y el aviso de la caja del comedor cerrada). */
+export const SEGUNDOS_REFRESCO_MESAS = 15
+
 export default function TableroMesas() {
   const puede = usePuede()
   const opera = puede('mesas.operar')
   const mesas = useConsulta<Mesa[]>('/mesas')
   const config = useConsulta<ConfigComedor>('/comedor/config')
+  // El administrador solo mira: lo que carga la caja del comedor le aparece solo (ronda 3). La caja del comedor ya ve lo
+  // suyo al momento, porque cada acción recarga las consultas.
+  useRefresco(mesas.recargar, SEGUNDOS_REFRESCO_MESAS * 1000, !opera)
   const [elegida, setElegida] = useState<string | null>(null)
   const [cobrada, setCobrada] = useState<Venta | null>(null)
   const factura = useFactura()
@@ -118,7 +124,7 @@ export default function TableroMesas() {
           <Aviso>{factura.error}</Aviso>
         </div>
       )}
-      {!opera && <p className="suave">Así están las mesas del comedor ahora. Las cobra la caja del comedor.</p>}
+      {!opera && <p className="suave">Así están las mesas del comedor ahora (se actualiza solo cada {SEGUNDOS_REFRESCO_MESAS} segundos). Las cobra la caja del comedor.</p>}
       <ConDatos consulta={mesas}>
         {() => !lista.length ? (
           <p className="suave">

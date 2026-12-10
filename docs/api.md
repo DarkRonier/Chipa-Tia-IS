@@ -200,7 +200,10 @@ acepta igual al editar.
   del sector. Sin cambios, `400`; el registro tiene que quedar con al menos una cantidad. Por cada producto, la
   diferencia de `cocinado` (en su depósito de venta) y la de `guardado` (en su depósito) se registran como movimientos
   `ajuste` (con `produccionId`, el lote si es de Chipería y motivo "Corrección de producción"); si dejaría negativo,
-  `409 stock_insuficiente`. Estos ajustes no cuentan como salidas en los reportes. Guarda
+  `409 stock_insuficiente`. Estos ajustes no cuentan como salidas en los reportes. Lo que pasa a tener `cocinado` (un
+  producto agregado o uno que solo tenía `guardado`) tiene que entrar en el depósito de venta de la carga, que no se
+  cambia: si no, `400` «Venta comedor no recibe Chipas y bocaditos: cargalo como guardado o hacé una carga nueva a Venta
+  frente.» (`textoNoRecibeEnCorreccion` en `shared/tipos.ts`; Chipería dice «en el congelador»). Guarda
   `corregidoPor`/`corregidoEn` y una fila de `auditoria` (`corregir`, ítems antes y después). El turno y los
   lotes de materia prima no se corrigen.
 
@@ -357,9 +360,9 @@ Lo pagado nunca supera el total (trigger `pagos_proveedor_sin_exceso`). Importes
 | GET | `/compras/productos` | — | `ProductoCompra[]` (lo que ese usuario puede comprar; la venta directa trae `depositosVenta`: los depósitos de venta que reciben su categoría, Venta frente primero) |
 | GET | `/compras` | `?desde&hasta&proveedor&estado=pendiente,parcial,pagada,anulada&sector` | `Compra[]` |
 | GET | `/compras/:id` | — | `Compra` con `pagos` (si puede verlos) |
-| POST | `/compras` | `PedidoCompra`: `{ proveedorId?, comprobante?, diaCompra?, vencimiento?, nota?, items: [{ productoId? \| detalle?, cantidad, precioUnitario, lote?, vencimiento?, depositoId? }] }`. La venta directa entra en `depositoId` (uno de `depositosVenta`; si no viene, Venta frente o el único que la recibe; otro da 400; la materia prima no lleva `depositoId`); el renglón devuelve `depositoVenta` (su nombre). La materia prima de Chipería (`ProductoCompra.loteMP`) exige `vencimiento` (no anterior a la compra ni a hoy) y crea su lote de materia prima (`LoteMP.compraId`) con el lote, la cantidad y el proveedor del renglón. Sin `proveedorId` queda el proveedor fijo «Sin nombre» (`prov-sin-nombre`, no se lista ni se edita). Se guarda siempre pendiente: con `pago` da 400 | `Compra` |
+| POST | `/compras` | `PedidoCompra`: `{ proveedorId?, comprobante?, diaCompra?, vencimiento?, nota?, items: [{ productoId? \| detalle?, cantidad, precioUnitario, lote?, vencimiento?, depositoId? }] }`. La venta directa entra en `depositoId` (uno de `depositosVenta`; si no viene, Venta frente o el único que la recibe; otro da 400; la materia prima no lleva `depositoId`); el renglón devuelve `depositoVenta` (su nombre). El mismo producto puede ir en dos renglones si entra en depósitos de venta distintos (repartir entre frente y comedor) o, la materia prima, con lotes distintos; al mismo depósito y lote da 400 «… está dos veces para Venta comedor: juntá las cantidades…». La materia prima de Chipería (`ProductoCompra.loteMP`) exige `vencimiento` (no anterior a la compra ni a hoy) y crea su lote de materia prima (`LoteMP.compraId`) con el lote, la cantidad y el proveedor del renglón. Sin `proveedorId` queda el proveedor fijo «Sin nombre» (`prov-sin-nombre`, no se lista ni se edita). Se guarda siempre pendiente: con `pago` da 400 | `Compra` |
 | POST | `/compras/:id/pagos` | `{ partes: [{ medio, importe, banco?, chequeNumero? }], diaPago?, nota?, desdeCaja? }` (pago híbrido: varias partes de distintos medios en un mismo registro; el cheque lleva banco; `desdeCaja`: las partes en efectivo salen de la caja abierta). Forma corta de un solo medio: `{ importe \| total: true, medio, banco?, chequeNumero? }` · supervisor y admin | `Compra` (cada parte es un `PagoProveedor` con el mismo `registro`) |
-| POST | `/compras/:id/anular` | `{ motivo }` · supervisor y admin | `Compra` (`409 compra_con_pagos`; `409 lote_mp_usado` si una amasada ya usó su lote de materia prima; si no, ese lote se borra con la compra) |
+| POST | `/compras/:id/anular` | `{ motivo }` · supervisor y admin | `Compra` (`409 compra_con_pagos`; `409 lote_mp_usado` si una amasada ya usó su lote de materia prima; si no, ese lote se borra con la compra). Sale lo mismo que entró: un movimiento `compra` negativo por cada entrada, del mismo depósito y lote |
 | POST | `/pagos-proveedor/:id/anular` | `{ motivo }` · supervisor y admin. Ya anulado (también si llegan dos pedidos a la vez): 409 `pago_anulado`, sin otra línea de auditoría | `Compra` |
 | GET | `/reportes/compras` | `?desde&hasta` (por defecto, el mes actual) · supervisor y admin | `ReporteCompras` |
 
@@ -464,7 +467,7 @@ categorías («Elegí una categoría: Servicios (luz, agua, internet), Alquiler,
 
 | Método | Ruta | Cuerpo / consulta | Respuesta |
 |---|---|---|---|
-| GET | `/reportes` | `?desde&hasta&sector` | `Reporte` |
+| GET | `/reportes` | `?desde&hasta&sector` | `Reporte`. En `salidas` no cuentan las reversas: ni las compras anuladas (movimientos `compra`), ni las ventas anuladas, ni las correcciones de producción, ni las transferencias |
 | GET | `/reportes/serie` | `?desde&hasta` | `SerieReporte` |
 | POST | `/reportes/enviar` | `{ periodo? }` | `ResumenCorreo` |
 

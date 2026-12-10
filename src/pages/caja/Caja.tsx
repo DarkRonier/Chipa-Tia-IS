@@ -4,10 +4,10 @@
 // anula ventas (acordado con Mati): si se equivoca, se lo pide al administrador.
 // Hay dos cajas: la del frente (cajero) y la del comedor (Caja Comedor, que vende de Venta comedor). La del comedor
 // tiene además las mesas y el pesaje del buffet por kilo (./Mesas.tsx). El administrador elige cuál mira arriba.
-import { Fragment, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { post } from '../../cliente/api'
-import { useAccion, useConsulta } from '../../cliente/consultas'
+import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import { imprimir, nombreSeguro } from '../../cliente/imprimir'
 import { usePuede, useUsuario } from '../../cliente/sesion'
 import { Aviso, ConDatos } from '../../components/Estado'
@@ -22,7 +22,7 @@ import {
   type Caja as TipoCaja, type MedioPago, type MovimientoCaja, type PedidoVenta, type ProductoVenta, type Venta, type VentaItem,
 } from '../../shared/tipos'
 import { ConfigurarFactura, useFactura } from './Factura'
-import TableroMesas, { PesarPlato } from './Mesas'
+import TableroMesas, { PesarPlato, SEGUNDOS_REFRESCO_MESAS } from './Mesas'
 import '../../styles/compras.css'
 import '../../styles/caja.css'
 import BotonIcono, { Acciones } from '../../components/BotonIcono'
@@ -58,6 +58,18 @@ export default function Caja() {
   // (M10, ronda 2); la caja del comedor necesita la caja abierta para operarlas.
   const mesasSinCaja = pestana === 'mesas' && !puede('mesas.operar')
   const necesitaCaja = (pestana === 'mesas' && !mesasSinCaja) || pestana === 'vender' || pestana === 'ventas' || pestana === 'caja'
+  // La caja del comedor la abre otro usuario: el aviso «está cerrada» se vuelve a pedir al entrar a Mesas, cada 15 s y al
+  // volver a la pestaña del navegador (ronda 3). El tablero hace lo mismo con las mesas (TableroMesas).
+  const recargarCaja = caja.recargar
+  const primera = useRef(true)
+  useEffect(() => {
+    if (primera.current) {
+      primera.current = false
+      return
+    }
+    if (mesasSinCaja) recargarCaja()
+  }, [mesasSinCaja, recargarCaja])
+  useRefresco(recargarCaja, SEGUNDOS_REFRESCO_MESAS * 1000, mesasSinCaja)
   return (
     <>
       <div className="titulo"><span className="icono-titulo"><Icono nombre="caja" /></span><h1>{eligePunto || punto === 'frente' ? 'Caja' : NOMBRE_PUNTO_CAJA[punto]}</h1></div>

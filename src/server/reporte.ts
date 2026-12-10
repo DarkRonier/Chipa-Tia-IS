@@ -79,14 +79,15 @@ export async function armarReporte(db: BaseD1, p: PedidoReporte): Promise<Report
     // y las transferencias entre depósitos tampoco: solo pasan unidades de un depósito a otro. «Sacar para la venta»
     // sí cuenta (su mitad que sale del Frío), y también lo vendido en caja. Las correcciones de una producción no son
     // salidas: arreglan lo que se cargó. Una venta anulada no es una venta (I1): no cuentan ni lo que descontó ni lo
-    // que devolvió la anulación. La materia prima va en filas propias, con su unidad (I2).
+    // que devolvió la anulación. Una compra solo deja un movimiento negativo cuando se anula: es una carga que se
+    // deshizo, no una salida (ronda 3). La materia prima va en filas propias, con su unidad (I2).
     todas<{ sector: SectorId; tipo: TipoMovimiento; cantidad: number; unidad: string; materia_prima: number }>(
       db,
       `SELECT m.sector, m.tipo, -SUM(m.cantidad) AS cantidad, pr.unidad, pr.tipo = 'materia_prima' AS materia_prima
          FROM movimientos m
          JOIN sectores s ON s.id = m.sector
          JOIN productos pr ON pr.id = m.producto_id
-        WHERE m.cantidad < 0 AND m.tipo <> 'transferencia' AND NOT (m.tipo = 'ajuste' AND m.produccion_id IS NOT NULL)
+        WHERE m.cantidad < 0 AND m.tipo NOT IN ('transferencia', 'compra') AND NOT (m.tipo = 'ajuste' AND m.produccion_id IS NOT NULL)
           AND NOT (m.tipo = 'venta' AND m.venta_id IN (SELECT v.id FROM ventas v WHERE v.anulada_en IS NOT NULL))
           AND ${mov.sql}
         GROUP BY m.sector, m.tipo, pr.tipo = 'materia_prima', pr.unidad

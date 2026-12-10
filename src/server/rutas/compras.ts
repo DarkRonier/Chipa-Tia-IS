@@ -318,8 +318,36 @@ interface FilaItem {
   subtotal: number
   lote: string | null
   vencimiento: string | null
-  /** Venta directa: depósito de venta en el que entró. */
+  reventa: number | null
+  /** Venta directa: depósito de venta en el que entró (lo pone `ponerDepositoVenta`). */
   deposito_venta: string | null
+}
+
+/**
+ * En qué depósito de venta entró cada renglón de venta directa, según su movimiento de entrada. El mismo producto puede ir
+ * en dos renglones a depósitos distintos (ronda 3): cada renglón toma, en orden, la entrada de su producto con su misma
+ * cantidad (o, si no hay, la siguiente sin usar).
+ */
+async function ponerDepositoVenta(base: BaseD1, items: FilaItem[]) {
+  const deVenta = items.filter((i) => i.reventa && i.producto_id)
+  if (!deVenta.length) return
+  const entradas = await todasPorTrozos<{ compra_id: string; producto_id: string; cantidad: number; nombre: string }>(
+    base, [...new Set(deVenta.map((i) => i.compra_id))],
+    (m) => `SELECT m.compra_id, m.producto_id, m.cantidad, d.nombre FROM movimientos m JOIN depositos d ON d.id = m.deposito_id
+             WHERE m.compra_id IN (${m}) AND m.tipo = 'compra' AND m.cantidad > 0 ORDER BY m.rowid`,
+  )
+  const libres = new Map<string, { cantidad: number; nombre: string }[]>()
+  for (const e of entradas) {
+    const k = `${e.compra_id}|${e.producto_id}`
+    libres.set(k, [...(libres.get(k) ?? []), { cantidad: e.cantidad, nombre: e.nombre }])
+  }
+  for (const i of deVenta) {
+    const xs = libres.get(`${i.compra_id}|${i.producto_id}`) ?? []
+    const j = Math.max(xs.findIndex((x) => x.cantidad === i.cantidad), 0)
+    if (!xs.length) continue
+    i.deposito_venta = xs[j].nombre
+    xs.splice(j, 1)
+  }
 }
 
 interface FilaPago {
@@ -434,13 +462,11 @@ export async function leerCompras(base: BaseD1, filtro: FiltroCompras = {}): Pro
   const items = await todasPorTrozos<FilaItem>(
     base, filas.map((f) => f.id),
     (m) => `SELECT i.id, i.compra_id, i.producto_id, p.nombre AS producto_nombre, p.sector, i.detalle, i.cantidad, i.precio_unitario,
-                   i.subtotal, i.lote, i.vencimiento,
-                   CASE WHEN p.tipo = 'reventa' THEN (
-                     SELECT d.nombre FROM movimientos m JOIN depositos d ON d.id = m.deposito_id
-                      WHERE m.compra_id = i.compra_id AND m.producto_id = i.producto_id AND m.cantidad > 0 LIMIT 1) END AS deposito_venta
+                   i.subtotal, i.lote, i.vencimiento, p.tipo = 'reventa' AS reventa, NULL AS deposito_venta
               FROM compra_items i LEFT JOIN productos p ON p.id = i.producto_id
-             WHERE i.compra_id IN (${m}) ORDER BY i.orden`,
+             WHERE i.compra_id IN (${m}) ORDER BY i.compra_id, i.orden`,
   )
+  await ponerDepositoVenta(base, items)
   const hoy = ahora().dia
   return filas.map((f) => aCompra(f, items, hoy))
 }
@@ -554,9 +580,6 @@ async function leerRenglones(base: BaseD1, u: UsuarioSesion, v: unknown, diaComp
         : `${p.nombre} no tiene categoría de compras: lo compran el supervisor o el administrador.`)
     }
     const lote = p.con_lotes && !vacio(x.lote) ? texto(x.lote, 'El lote', { max: 40 }).toUpperCase() : null
-    const clave = `${p.id}|${lote ?? ''}`
-    if (vistos.has(clave)) throw invalido(`${p.nombre} está repetido en la compra: juntá las cantidades en un solo renglón.`)
-    vistos.add(clave)
     const cantidad = cantidadRenglon(x.cantidad, p.tipo !== 'materia_prima', p.nombre)
     const precio = precioRenglon(x.precioUnitario, p.nombre)
     const detalle = textoOpcional(x.detalle, 'El detalle', 200) ?? ''
@@ -585,29 +608,53 @@ async function leerRenglones(base: BaseD1, u: UsuarioSesion, v: unknown, diaComp
     } else if (!vacio(x.depositoId)) {
       throw invalido(`${p.nombre} es materia prima: entra en el depósito de materia prima, no se elige.`)
     }
+    // El mismo producto puede ir en dos renglones si entra en depósitos de venta distintos (repartir entre el frente y el
+    // comedor, ronda 3) o, la materia prima, con lotes distintos. Al mismo depósito y con el mismo lote, se juntan.
+    const clave = `${p.id}|${lote ?? ''}|${depositoId ?? ''}`
+    if (vistos.has(clave)) {
+      const varios = (depositos.get(p.id)?.length ?? 0) > 1
+      const destino = varios ? depositos.get(p.id)!.find((d) => d.id === depositoId)?.nombre : null
+      throw invalido(destino
+        ? `${p.nombre} está dos veces para ${destino}: juntá las cantidades en un solo renglón o elegí otro depósito en «Entra en».`
+        : `${p.nombre} está repetido en la compra: juntá las cantidades en un solo renglón.`)
+    }
+    vistos.add(clave)
     return { id: nuevoId(), productoId: p.id, sector: p.sector, nombre: p.nombre, detalle, cantidad, precio, subtotal: Math.round(cantidad * precio), lote, loteMP, depositoId }
   })
 }
 
-const sentenciaMovimientoCompra = (base: BaseD1, r: Renglon, compraId: string, cantidad: number, motivo: string, usuarioId: string, fecha: string, dia: string,
-  alAnular = false) =>
+/**
+ * Lo comprado entra al stock: lo de venta directa en el depósito de venta elegido (`r.depositoId`; si falta, Venta
+ * frente) y la materia prima en Materia prima. Un movimiento por renglón.
+ */
+const sentenciaMovimientoCompra = (base: BaseD1, r: Renglon, compraId: string, motivo: string, usuarioId: string, fecha: string, dia: string) =>
   sentencia(
     base,
-    // Depósito: lo de venta directa entra en el depósito de venta elegido (`r.depositoId`; si falta, Venta frente); la
-    // materia prima, en Materia prima. Al anular, sale del
-    // mismo depósito al que había entrado, y solo si la compra sigue sin anular: el UPDATE que la anula va después en el
-    // mismo batch, así que con dos anulaciones a la vez (doble clic, reintento) la segunda no baja el stock otra vez (M15).
     `INSERT INTO movimientos (id, sector, producto_id, lote, tipo, cantidad, deposito_id, motivo, usuario_id, fecha, dia, compra_id)
      SELECT ?, ?, ?, ?, 'compra', ?,
-             COALESCE(
-               (SELECT m.deposito_id FROM movimientos m WHERE m.compra_id = ? AND m.producto_id = ? AND m.cantidad > 0 LIMIT 1),
-               ?,
-               CASE (SELECT p.tipo FROM productos p WHERE p.id = ?) WHEN 'reventa' THEN '${DEPOSITO.venta}' ELSE '${DEPOSITO.materiaPrima}' END),
-             ?, ?, ?, ?, ?
-      WHERE ? = 0 OR EXISTS (SELECT 1 FROM compras WHERE id = ? AND anulada_en IS NULL)`,
-    nuevoId(), r.sector, r.productoId, r.lote, cantidad, compraId, r.productoId, r.depositoId, r.productoId, motivo, usuarioId, fecha, dia, compraId,
-    alAnular ? 1 : 0, compraId,
+             COALESCE(?, CASE (SELECT p.tipo FROM productos p WHERE p.id = ?) WHEN 'reventa' THEN '${DEPOSITO.venta}' ELSE '${DEPOSITO.materiaPrima}' END),
+             ?, ?, ?, ?, ?`,
+    nuevoId(), r.sector, r.productoId, r.lote, r.cantidad, r.depositoId, r.productoId, motivo, usuarioId, fecha, dia, compraId,
   )
+
+/**
+ * Al anular, sale lo mismo que entró: un movimiento negativo por cada entrada de la compra, del mismo depósito y con el
+ * mismo lote (aunque el producto vaya en dos renglones a depósitos distintos, o después cambien las categorías del
+ * depósito). Solo si la compra sigue sin anular: el UPDATE que la anula va después en el mismo batch, así que con dos
+ * anulaciones a la vez (doble clic, reintento) la segunda no baja el stock otra vez (M15).
+ */
+async function sentenciasAnulacionCompra(base: BaseD1, compraId: string, motivo: string, usuarioId: string, fecha: string, dia: string): Promise<SentenciaD1[]> {
+  const entradas = await todas<{ sector: SectorId; producto_id: string; lote: string | null; cantidad: number; deposito_id: string }>(base,
+    `SELECT sector, producto_id, lote, cantidad, deposito_id FROM movimientos
+      WHERE compra_id = ? AND tipo = 'compra' AND cantidad > 0 ORDER BY rowid`, compraId)
+  return entradas.map((m) => sentencia(
+    base,
+    `INSERT INTO movimientos (id, sector, producto_id, lote, tipo, cantidad, deposito_id, motivo, usuario_id, fecha, dia, compra_id)
+     SELECT ?, ?, ?, ?, 'compra', ?, ?, ?, ?, ?, ?, ?
+      WHERE EXISTS (SELECT 1 FROM compras WHERE id = ? AND anulada_en IS NULL)`,
+    nuevoId(), m.sector, m.producto_id, m.lote, -m.cantidad, m.deposito_id, motivo, usuarioId, fecha, dia, compraId, compraId,
+  ))
+}
 
 /** El proveedor de la compra; sin proveedor, queda como «Sin nombre». */
 async function proveedorActivo(base: BaseD1, v: unknown) {
@@ -694,7 +741,7 @@ rutasCompras.post('/compras', requiere('compras.registrar'), async (c) => {
       nuevoId(), r.nombre, proveedor.nombre, r.lote ?? '', diaCompra, r.cantidad, r.loteMP!.unidad, r.loteMP!.vencimiento, u.id, fecha,
       r.productoId, id,
     )),
-    ...renglones.filter((r) => r.productoId).map((r) => sentenciaMovimientoCompra(base, r, id, r.cantidad, motivo, u.id, fecha, hoy)),
+    ...renglones.filter((r) => r.productoId).map((r) => sentenciaMovimientoCompra(base, r, id, motivo, u.id, fecha, hoy)),
   ]
   try {
     await base.batch(sentencias)
@@ -785,13 +832,10 @@ rutasCompras.post('/compras/:id/anular', requiere('compras.pagar', 'Las compras 
   }
   const { fecha, dia: hoy } = ahora()
   const texto_ = `Anulación de la compra a ${compra.proveedorNombre}${compra.comprobante ? ` (${compra.comprobante})` : ''}`
-  const renglones: Renglon[] = compra.items.filter((i) => i.productoId).map((i) => ({
-    id: i.id, productoId: i.productoId, sector: i.sector, nombre: i.productoNombre ?? '', detalle: i.detalle, cantidad: i.cantidad,
-    precio: i.precioUnitario, subtotal: i.subtotal, lote: i.lote, loteMP: null, depositoId: null,
-  }))
+  const salidas = await sentenciasAnulacionCompra(base, compra.id, texto_, u.id, fecha, hoy)
   try {
     await base.batch([
-      ...renglones.map((r) => sentenciaMovimientoCompra(base, r, compra.id, -r.cantidad, texto_, u.id, fecha, hoy, true)),
+      ...salidas,
       sentencia(base, 'UPDATE compras SET anulada_por = ?, anulada_en = ?, motivo_anulacion = ? WHERE id = ? AND anulada_en IS NULL', u.id, fecha, motivo, compra.id),
       // Los lotes de materia prima que creó la compra (sin usar, controlado arriba) se van con ella.
       sentencia(base, 'DELETE FROM lotes_mp WHERE compra_id = ? AND NOT EXISTS (SELECT 1 FROM lote_chipa_mp r WHERE r.lote_mp_id = lotes_mp.id)', compra.id),

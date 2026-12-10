@@ -19,6 +19,9 @@
 .prod-total td { font-weight: 600; }
 .prod-editando { border-color: var(--acento); box-shadow: 0 0 0 1px var(--acento); }
 .prod-editando .tabla input { min-height: 44px; max-width: 96px; text-align: right; margin-left: auto; display: block; }
+/* Corrección: el producto agregado que el depósito de venta de la carga no recibe lleva el aviso en la fila de abajo. */
+.prod-fila-no-va td { border-bottom: none; }
+.prod-no-va-fila td { padding-top: 0; white-space: normal; text-align: left; }
 .prod-efecto { background: var(--aviso); border-radius: 8px; padding: 0.5rem 0.7rem; font-size: 0.9rem; }
 .prod-efecto ul { margin: 0.2rem 0 0; padding-left: 1.1rem; }
 .accion-fija .error { max-width: 928px; margin: 0 auto 0.5rem; }

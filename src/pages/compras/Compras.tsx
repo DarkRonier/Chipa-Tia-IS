@@ -107,6 +107,15 @@ const renglonVacio = (): RenglonForm => ({ clave: siguienteClave++, productoId: 
 /** Depósito de venta por defecto: Venta frente si recibe el producto; si no, el único (o primero) que lo recibe. */
 const depositoInicial = (p: ProductoCompra) => p.depositosVenta?.find((d) => d.id === 'venta')?.id ?? p.depositosVenta?.[0]?.id ?? ''
 
+/**
+ * Si el producto ya está en otro renglón, el nuevo arranca en un depósito de venta que todavía no tiene (para repartir
+ * entre el frente y el comedor, ronda 3); si no queda ninguno, en el de siempre.
+ */
+const depositoLibre = (p: ProductoCompra, otros: RenglonForm[]) => {
+  const usados = new Set(otros.filter((r) => r.productoId === p.id).map((r) => r.deposito))
+  return usados.size ? p.depositosVenta?.find((d) => !usados.has(d.id))?.id ?? depositoInicial(p) : depositoInicial(p)
+}
+
 const aCantidad = (s: string) => Number(s.replace(',', '.')) || 0
 
 /**
@@ -196,6 +205,17 @@ export function NuevaCompra() {
         return setAviso(`${nombre} se vende por unidad: cargá un número entero.`)
       }
       if (r.precio <= 0) { enfocar(`precio-${r.clave}`); return setAviso(`Cargá el precio de ${nombre}.`) }
+      // El mismo producto va en dos renglones solo si entra en depósitos de venta distintos (o, la materia prima, con lotes distintos).
+      const p = porId.get(r.productoId)
+      const repetido = p && usados.find((o) => o !== r && o.productoId === r.productoId && o.lote.trim().toUpperCase() === r.lote.trim().toUpperCase()
+        && (p.tipo !== 'reventa' || o.deposito === r.deposito))
+      if (p && repetido && usados.indexOf(repetido) < usados.indexOf(r)) {
+        enfocar(`cant-${r.clave}`)
+        const destino = (p.depositosVenta?.length ?? 0) > 1 ? p.depositosVenta!.find((d) => d.id === r.deposito)?.nombre : null
+        return setAviso(destino
+          ? `${nombre} está dos veces para ${destino}: juntá las cantidades en un solo renglón o elegí otro depósito en «Entra en».`
+          : `${nombre} está repetido en la compra: juntá las cantidades en un solo renglón.`)
+      }
       if (r.productoId && porId.get(r.productoId)?.loteMP && !r.vence) {
         enfocar(`vence-${r.clave}`)
         return setAviso(`Cargá cuándo vence ${nombre}: con eso queda su lote en «Materia prima y lotes».`)
@@ -310,7 +330,7 @@ export function NuevaCompra() {
                   placeholder={ultimo && i > 0 ? 'Agregar otro producto…' : 'Buscá el producto por nombre o código…'}
                   onElegir={(x) => {
                     if (!x) return
-                    cambiar(r.clave, { productoId: x.id, libre: false, detalle: '', deposito: depositoInicial(x) })
+                    cambiar(r.clave, { productoId: x.id, libre: false, detalle: '', deposito: depositoLibre(x, renglones.filter((o) => o.clave !== r.clave)) })
                     enfocar(`cant-${r.clave}`)
                   }}
                   extra={libre ? { texto: '+ Otro gasto sin stock (flete, servicio…)', alElegir: () => cambiar(r.clave, { productoId: '', libre: true }) } : undefined}
