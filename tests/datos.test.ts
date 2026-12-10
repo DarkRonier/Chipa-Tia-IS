@@ -102,6 +102,8 @@ describe('descargar todos los datos (I03)', () => {
       'lotes_mp', 'producciones', 'produccion_items', 'lotes_chipa', 'lote_chipa_mp', 'movimientos', 'lecturas', 'incidencias',
       'limpiezas', 'limpieza_marcas', 'proveedores', 'compras', 'compra_items', 'pagos_proveedor',
       'cajas', 'caja_movimientos', 'arqueos', 'ventas', 'venta_items', 'venta_pagos', 'facturas', 'gastos_fijos', 'ie_movimientos', 'auditoria', 'copias', 'configuracion', 'archivos',
+      // Las de las mesas del comedor (migración 0028) salen al final, en orden alfabético.
+      'mesa_cuentas', 'mesa_items', 'mesa_pagos', 'mesas',
     ])
     expect(tablas.sesiones).toBeUndefined()
     // Los registros de la prueba.

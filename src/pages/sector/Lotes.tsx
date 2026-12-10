@@ -309,7 +309,7 @@ function ListaLotesMP({ lotes, esAdmin }: { lotes: LoteMP[]; esAdmin: boolean })
                     {esAdmin && !vencido(l, hoy) && !abierto && (
                       <div>
                         <BotonIcono
-                          icono={l.bloqueado ? 'candadoAbierto' : 'candado'} texto={l.bloqueado ? `Desbloquear ${l.insumo} ${l.numeroLote}` : `Bloquear ${l.insumo} ${l.numeroLote}`}
+                          icono={l.bloqueado ? 'candadoAbierto' : 'candado'} texto={l.bloqueado ? `Desbloquear ${l.insumo} ${l.numeroLote}` : `Bloquear ${l.insumo} ${l.numeroLote}`} palabra={l.bloqueado ? 'Desbloquear' : 'Bloquear'}
                           tono={l.bloqueado ? 'positivo' : 'peligro'}
                           onClick={() => { setConfirmando(l.id); setAviso(null); cambiar.limpiarError() }}
                         />
@@ -330,7 +330,7 @@ function ListaLotesMP({ lotes, esAdmin }: { lotes: LoteMP[]; esAdmin: boolean })
                         <button type="button" className="btn-primario" disabled={cambiar.enviando} onClick={() => void confirmar(l)}>
                           {cambiar.enviando ? 'Guardando…' : l.bloqueado ? 'Sí, desbloquear' : 'Sí, bloquear'}
                         </button>
-                        <BotonIcono icono="cancelar" texto="Cancelar" disabled={cambiar.enviando} onClick={() => setConfirmando(null)} />
+                        <BotonIcono icono="cancelar" texto="Cancelar" palabra="Cancelar" disabled={cambiar.enviando} onClick={() => setConfirmando(null)} />
                       </div>
                     </td>
                   </tr>

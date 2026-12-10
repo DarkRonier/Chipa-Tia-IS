@@ -1,9 +1,13 @@
 // C03–C04: el administrador revisa los registros de producción del sector elegido en la pantalla y corrige
 // cantidades. La diferencia de lo guardado ajusta el stock y queda anotado quién corrigió y cuándo.
+// La misma pantalla, en /sector/registros, es «Mis cargas» de cada sector: ve lo suyo y corrige solo lo que cargó él
+// mismo, el mismo día y dentro de las 2 horas (ver `puedeCorregirPropia` en src/shared/permisos.ts).
+import { cifra } from '../../shared/dinero'
 import { useState } from 'react'
 import { patch } from '../../cliente/api'
 import { useAccion, useConsulta } from '../../cliente/consultas'
-import { usePuede } from '../../cliente/sesion'
+import { usePuede, useUsuario } from '../../cliente/sesion'
+import { MINUTOS_CORRECCION_PROPIA, puedeCorregirPropia } from '../../shared/permisos'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { SelectorSector, useSectorActivo } from '../../components/Layout'
 import { diaPY, fechaHoraPY, inicioDeMes, sumarDias } from '../../shared/hora'
@@ -75,9 +79,9 @@ export default function Registros() {
             ) : (
               <>
                 <p className="suave chico">
-                  {lista.length} {lista.length === 1 ? 'registro' : 'registros'} ·{' '}
-                  {lista.reduce((s, p) => s + p.items.reduce((a, i) => a + i.cocinado, 0), 0)} {colCocinado.toLowerCase()} ·{' '}
-                  {lista.reduce((s, p) => s + p.items.reduce((a, i) => a + i.guardado, 0), 0)} {colGuardado.toLowerCase()}
+                  {cifra(lista.length)} {lista.length === 1 ? 'registro' : 'registros'} ·{' '}
+                  {cifra(lista.reduce((s, p) => s + p.items.reduce((a, i) => a + i.cocinado, 0), 0))} {colCocinado.toLowerCase()} ·{' '}
+                  {cifra(lista.reduce((s, p) => s + p.items.reduce((a, i) => a + i.guardado, 0), 0))} {colGuardado.toLowerCase()}
                 </p>
                 {lista.map((p) => (
                   <Tarjeta key={p.id} p={p} productos={productos.datos ?? []} conLotes={sector.conLotes} />
@@ -116,7 +120,10 @@ function Tarjeta({ p, productos, conLotes }: { p: Produccion; productos: Product
     patch<Produccion>(`/producciones/${p.id}`, { items }))
   const [colCocinado, colGuardado] = columnas(conLotes)
   const editando = filas !== null
-  const puedeCorregir = usePuede()('produccion.corregir')
+  const puede = usePuede()
+  const usuario = useUsuario()
+  const propia = puede('produccion.corregir_propia')
+  const puedeCorregir = puede('produccion.corregir') || (propia && puedeCorregirPropia(p, usuario.id))
 
   const empezar = () => {
     setHecho(false)
@@ -162,8 +169,11 @@ function Tarjeta({ p, productos, conLotes }: { p: Produccion; productos: Product
         <strong>{fechaHoraPY(p.fecha)} · {NOMBRE_TURNO[p.turno]}</strong>
         <span className="suave chico">{p.usuarioNombre}</span>
         {p.lote && <span className="chip">{p.lote.codigo}</span>}
-        {!editando && puedeCorregir && <BotonIcono icono="editar" texto="Corregir esta carga" onClick={empezar} />}
+        {!editando && puedeCorregir && <BotonIcono icono="editar" texto="Corregir esta carga" palabra="Corregir" onClick={empezar} />}
       </div>
+      {!editando && propia && !puedeCorregir && p.usuarioId === usuario.id && (
+        <span className="suave chico">Ya pasó el plazo para corregirla ({MINUTOS_CORRECCION_PROPIA / 60} horas, el mismo día). Si hay un error, avisale al administrador.</span>
+      )}
       {p.lote && p.lote.lotesMP.length > 0 && (
         <span className="suave chico">Materia prima: {p.lote.lotesMP.map(textoUsoMP).join(' · ')}</span>
       )}
@@ -200,8 +210,8 @@ function Tarjeta({ p, productos, conLotes }: { p: Produccion; productos: Product
             : (items as Produccion['items']).map((i) => (
                 <tr key={i.productoId}>
                   <td>{i.productoNombre}</td>
-                  <td className="num">{i.cocinado}</td>
-                  <td className="num">{i.guardado}</td>
+                  <td className="num">{cifra(i.cocinado)}</td>
+                  <td className="num">{cifra(i.guardado)}</td>
                 </tr>
               ))}
           {!editando && p.items.length > 1 && (
@@ -242,7 +252,7 @@ function Tarjeta({ p, productos, conLotes }: { p: Produccion; productos: Product
             <button className="btn-primario" onClick={() => void guardar()} disabled={corregir.enviando || (!cambios.length && !invalidas.length)}>
               {corregir.enviando ? 'Guardando…' : 'Guardar corrección'}
             </button>
-            <BotonIcono icono="cancelar" texto="Cancelar" onClick={() => setFilas(null)} disabled={corregir.enviando} />
+            <BotonIcono icono="cancelar" texto="Cancelar" palabra="Cancelar" onClick={() => setFilas(null)} disabled={corregir.enviando} />
           </div>
         </>
       )}

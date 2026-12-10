@@ -264,3 +264,13 @@ div.compra-cabeza { cursor: default; }
   .prov-cifras .cifra strong { font-size: 1.35rem; }
   .prov-pagar > .btn-primario.btn-accion { width: 100%; }
 }
+
+/* I16 (revisión del 30/11): cada renglón cargado tiene su botón «Quitar» (además del clic derecho). */
+.renglon { grid-template-columns: 1fr 1fr; grid-template-areas: "prod prod" "cant precio" "acc sub" "lote lote"; }
+.renglon-acciones { width: auto; justify-content: flex-start; }
+.renglon.con-menu .btn-quitar-renglon { color: #fff; background: var(--error); border-color: var(--error); }
+@media (min-width: 720px) {
+  .renglon { grid-template-columns: minmax(0, 1fr) 120px 150px 120px 104px; grid-template-areas: "prod cant precio sub acc" "lote lote lote lote lote"; }
+  .renglon-acciones { justify-content: flex-end; }
+}
+.modal .btn-secundario.peligro { color: var(--error); border-color: var(--error); }

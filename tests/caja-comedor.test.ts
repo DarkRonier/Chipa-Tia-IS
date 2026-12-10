@@ -25,8 +25,9 @@ async function escenario() {
 }
 
 describe('rol Caja Comedor', () => {
-  it('tiene los mismos permisos que el cajero y entra a la caja', async () => {
-    expect(permisosDe('caja_comedor')).toEqual(permisosDe('cajero'))
+  it('tiene los mismos permisos que el cajero, más las mesas, y entra a la caja', async () => {
+    expect(permisosDe('caja_comedor')).toEqual([...permisosDe('cajero'), 'mesas.operar'])
+    expect(puede('cajero', 'mesas.operar')).toBe(false)
     expect(puede('caja_comedor', 'compras.registrar')).toBe(false)
     expect(inicioDe('caja_comedor')).toBe('/caja')
     const p = await nuevaPrueba()
@@ -73,9 +74,10 @@ describe('rol Caja Comedor', () => {
     expect((await p.pedir<Venta[]>(cajero, 'GET', '/ventas')).body).toEqual([])
     expect((await p.pedir<Caja>(cajero, 'GET', '/caja')).body.totalVentas).toBe(0)
     expect((await p.pedir<Caja>(comedor, 'GET', '/caja')).body.totalVentas).toBe(14000)
-    // El cajero no anula una venta del comedor; la caja del comedor sí.
+    // Ni el cajero ni la caja del comedor anulan ventas: lo hace el administrador.
     expect((await p.pedir(cajero, 'POST', `/ventas/${venta.body.id}/anular`, { motivo: 'x' })).status).toBe(403)
-    expect((await p.pedir(comedor, 'POST', `/ventas/${venta.body.id}/anular`, { motivo: 'Error' })).status).toBe(200)
+    expect((await p.pedir(comedor, 'POST', `/ventas/${venta.body.id}/anular`, { motivo: 'Error' })).status).toBe(403)
+    expect((await p.pedir(admin, 'POST', `/ventas/${venta.body.id}/anular`, { motivo: 'Error' })).status).toBe(200)
     expect(await stockDe(p, admin, gaseosa.id, 'comedor')).toBe(7)
   })
 
@@ -90,7 +92,7 @@ describe('rol Caja Comedor', () => {
     expect(mov.body.esperadoEfectivo).toBe(8000)
     // El cajero no toca un movimiento de la caja del comedor.
     const movId = mov.body.movimientos![0].id
-    expect((await p.pedir(await p.entrar('cajero'), 'POST', `/caja/movimientos/${movId}/anular`)).status).toBe(403)
+    expect((await p.pedir(await p.entrar('cajero'), 'POST', `/caja/movimientos/${movId}/anular`, { motivo: 'x' })).status).toBe(403)
     const cierre = await p.pedir<Caja>(admin, 'POST', '/caja/cerrar?punto=comedor', { contado: 8000 })
     expect(cierre.body).toMatchObject({ abierta: false, diferencia: 0 })
     await p.pedir(admin, 'POST', '/caja/abrir', { fondoInicial: 0 })

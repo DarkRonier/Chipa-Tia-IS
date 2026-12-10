@@ -1,6 +1,7 @@
 // E06: trazabilidad de Chipería. Desde un lote de materia prima hasta las sucursales donde terminó,
 // desde un lote de chipa (de qué materia prima salió y adónde fue) y desde una sucursal de vuelta a la
 // materia prima. Acepta ?mp=, ?lote= y ?sucursal= (con ?desde= y ?hasta=) para que otras pantallas enlacen acá.
+import { cifra } from '../../shared/dinero'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useConsulta } from '../../cliente/consultas'
@@ -127,7 +128,7 @@ function Destinos({ envios }: { envios: Movimiento[] }) {
   return (
     <div className="lot-destinos">
       {porSucursal(envios).map((d) => (
-        <Link key={d.id} className="chip" to={enlaceSucursal(d.id)}>{d.nombre}<strong>{d.total}</strong></Link>
+        <Link key={d.id} className="chip" to={enlaceSucursal(d.id)}>{d.nombre}<strong>{cifra(d.total)}</strong></Link>
       ))}
     </div>
   )
@@ -300,7 +301,7 @@ function CadenaLote({ t }: { t: TrazabilidadLote }) {
               <thead><tr><th>Producto</th><th className="num">Horno</th><th className="num">Congelador</th></tr></thead>
               <tbody>
                 {produccion.items.map((i) => (
-                  <tr key={i.productoId}><td>{i.productoNombre}</td><td className="num">{i.cocinado}</td><td className="num">{i.guardado}</td></tr>
+                  <tr key={i.productoId}><td>{i.productoNombre}</td><td className="num">{cifra(i.cocinado)}</td><td className="num">{cifra(i.guardado)}</td></tr>
                 ))}
               </tbody>
             </table>
@@ -328,7 +329,7 @@ function CadenaLote({ t }: { t: TrazabilidadLote }) {
                     {NOMBRE_TIPO_MOVIMIENTO[m.tipo]}{m.motivo ? `: ${m.motivo}` : ''}<br />
                     <span className="suave chico">{fechaHoraPY(m.fecha)} · {m.productoNombre} · {m.usuarioNombre}</span>
                   </span>
-                  <span className="cant">{m.cantidad > 0 ? `+${m.cantidad}` : m.cantidad}</span>
+                  <span className="cant">{m.cantidad > 0 ? `+${cifra(m.cantidad)}` : cifra(m.cantidad)}</span>
                 </li>
               ))}
             </ul>
@@ -399,7 +400,7 @@ function CadenaSucursal({ t, desde, hasta }: { t: TrazabilidadSucursal; desde: s
           {!t.sucursal.activo && <span className="lot-estado bloqueado">Desactivada</span>}
         </div>
         <div className="lot-cifras">
-          <span>Recibió <strong>{total}</strong> chipas</span>
+          <span>Recibió <strong>{cifra(total)}</strong> chipas</span>
           <span><strong>{t.envios.length}</strong> {t.envios.length === 1 ? 'envío' : 'envíos'}</span>
           <span>de <strong>{grupos.size}</strong> {grupos.size === 1 ? 'lote' : 'lotes'}</span>
         </div>

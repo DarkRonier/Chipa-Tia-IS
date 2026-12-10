@@ -144,7 +144,7 @@ describe('reporte por período (H01, H03)', () => {
       { sector: 'cocina', tipo: 'salida_venta', cantidad: 3 },
       { sector: 'cocina', tipo: 'envio', cantidad: 7 },
       { sector: 'cocina', tipo: 'merma', cantidad: 1 },
-    ])
+    ].map((x) => ({ ...x, unidad: 'unidades', materiaPrima: false })))
     // Lotes de Chipería del período, con horno, congelador y lo que queda.
     expect(rep.lotesChipa.map((l) => [l.codigo, l.horno, l.congelador, l.stock])).toEqual([['CH-1', 200, 300, 200]])
     expect(rep.totales).toEqual({

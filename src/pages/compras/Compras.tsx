@@ -123,8 +123,10 @@ export function NuevaCompra() {
   const [vencimiento, setVencimiento] = useState('')
   const [nota, setNota] = useState('')
   const [renglones, setRenglones] = useState<RenglonForm[]>([renglonVacio()])
-  /** Renglón con el basurero a la vista (después de un clic derecho o de mantenerlo apretado). */
+  /** Renglón marcado para quitar (después de un clic derecho o de mantenerlo apretado): su «Quitar» queda resaltado. */
   const [menu, setMenu] = useState<number | null>(null)
+  /** I16: adónde quería ir al salir con la compra a medio cargar (se confirma en pantalla). */
+  const [saliendo, setSaliendo] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const guardar = useAccion((p: PedidoCompra) => post<Compra>('/compras', p))
 
@@ -133,7 +135,7 @@ export function NuevaCompra() {
     if (menu === null) return
     const cerrar = (e: Event) => {
       if (e instanceof KeyboardEvent && e.key !== 'Escape') return
-      if (e instanceof MouseEvent && (e.target as HTMLElement).closest('.btn-basurero')) return
+      if (e instanceof MouseEvent && (e.target as HTMLElement).closest('.btn-quitar-renglon')) return
       setMenu(null)
     }
     document.addEventListener('mousedown', cerrar)
@@ -214,6 +216,29 @@ export function NuevaCompra() {
 
   const sinProductos = productos.datos && productos.datos.length === 0
   const cargados = renglones.filter(usado).length
+  const aMedias = cargados > 0 || !!proveedor || !!comprobante.trim() || !!nota.trim()
+
+  // I16: con la compra a medio cargar, salir por un link (Volver, Cancelar, el menú) pide confirmación en pantalla. Cerrar
+  // o recargar la pestaña lo pregunta el navegador.
+  useEffect(() => {
+    if (!aMedias || guardar.enviando) return
+    const alTocar = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      const a = (e.target as HTMLElement | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+      const href = a?.getAttribute('href') ?? ''
+      if (!a || a.target === '_blank' || !href.startsWith('#/')) return
+      e.preventDefault()
+      e.stopPropagation()
+      setSaliendo(href.slice(1))
+    }
+    const alCerrar = (e: BeforeUnloadEvent) => { e.preventDefault() }
+    document.addEventListener('click', alTocar, true)
+    window.addEventListener('beforeunload', alCerrar)
+    return () => {
+      document.removeEventListener('click', alTocar, true)
+      window.removeEventListener('beforeunload', alCerrar)
+    }
+  }, [aMedias, guardar.enviando])
 
   return (
     <>
@@ -229,6 +254,8 @@ export function NuevaCompra() {
         <Buscador
           etiqueta="Proveedor" opciones={opcionesProveedor} elegido={proveedor ? opcionesProveedor.find((p) => p.id === proveedor.id) ?? null : null}
           onElegir={(p) => setProveedor(p)} vaciable placeholder="Sin nombre (opcional): buscá por nombre o RUC"
+          sinResultados={puede('proveedores.gestionar') ? undefined
+            : () => <>No está cargado. Dejalo vacío y avisale al supervisor para que lo agregue.</>}
         />
         <label className="campo">
           <span>N° de factura o recibo <span className="opcional">opcional</span></span>
@@ -260,6 +287,7 @@ export function NuevaCompra() {
                 if (!usado(r) && renglones.length === 1) return
                 e.preventDefault()
                 setMenu(r.clave)
+                e.currentTarget.querySelector<HTMLButtonElement>('.btn-quitar-renglon')?.focus()
               }}>
               {r.libre ? (
                 <label className="campo renglon-producto">
@@ -306,10 +334,11 @@ export function NuevaCompra() {
               </label>
               <output className="renglon-subtotal" aria-label="Subtotal">{usado(r) ? gs(subtotal(r)) : ''}</output>
               <div className="renglon-acciones">
-                {menu === r.clave && (
-                  <button type="button" className="btn-basurero" aria-label="Borrar esta línea" title="Borrar esta línea" autoFocus onClick={() => quitar(r.clave)}>
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" /></svg>
-                  </button>
+                {usado(r) && (
+                  <BotonIcono
+                    icono="basurero" tono="peligro" className="btn-quitar-renglon" palabra="Quitar"
+                    texto={`Quitar ${p?.nombre ?? (r.detalle.trim() || 'este renglón')} de la compra`} onClick={() => quitar(r.clave)}
+                  />
                 )}
               </div>
               {p?.conLotes && (
@@ -332,7 +361,7 @@ export function NuevaCompra() {
         })}
         <div className="renglones-pie">
           <span className="suave chico">
-            {cargados > 0 ? `${cargados} ${cargados === 1 ? 'producto' : 'productos'} · ` : ''}Para borrar una línea: clic derecho sobre ella (en el celular, mantenela apretada).
+            {cargados > 0 ? `${cargados} ${cargados === 1 ? 'producto' : 'productos'}` : ''}
           </span>
           <div className="total-compra"><span>Total</span><strong>{gs(total)}</strong></div>
         </div>
@@ -350,8 +379,22 @@ export function NuevaCompra() {
         <button type="button" className="btn-primario" disabled={guardar.enviando || !cargados} onClick={() => void enviar()}>
           {guardar.enviando ? 'Guardando…' : `Guardar compra${total ? ` · ${gs(total)}` : ''}`}
         </button>
-        <LinkIcono to="/compras" icono="cancelar" texto="Cancelar la compra" />
+        <LinkIcono to="/compras" icono="cancelar" texto="Cancelar la compra" palabra="Cancelar" />
       </div>
+      {saliendo !== null && (
+        <Modal titulo="¿Salir sin guardar la compra?" alCerrar={() => setSaliendo(null)}>
+          <p>
+            Cargaste {cargados === 0 ? 'datos de la compra' : cargados === 1 ? '1 producto' : `${cargados} productos`}
+            {total ? <> por <strong>{gs(total)}</strong></> : null}. Si salís ahora, se pierde todo lo cargado.
+          </p>
+          <div className="fila-acciones">
+            <button type="button" className="btn-primario" autoFocus onClick={() => setSaliendo(null)}>Seguir cargando</button>
+            <button type="button" className="btn-secundario peligro" onClick={() => { const a = saliendo; setSaliendo(null); navegar(a) }}>
+              Salir sin guardar
+            </button>
+          </div>
+        </Modal>
+      )}
     </>
   )
 }
@@ -435,7 +478,7 @@ function ListaCompras({ soloPendientes = false, abrir = null, proveedorInicial =
                           </td>
                           <td className="acciones">
                             <BotonIcono
-                              icono="ver" texto={abierta === c.id ? 'Ocultar el detalle' : 'Ver detalle y pagos'} presionado={abierta === c.id}
+                              icono="ver" texto={abierta === c.id ? 'Ocultar el detalle' : 'Ver detalle y pagos'} palabra={abierta === c.id ? 'Ocultar' : 'Ver detalle'} presionado={abierta === c.id}
                               onClick={(e) => { e.stopPropagation(); abre() }}
                             />
                           </td>
@@ -531,7 +574,7 @@ function Pagos({ compra }: { compra: Compra }) {
       <div className="filtros anular">
         <label className="campo"><span>Motivo</span><input value={motivo} maxLength={300} autoFocus onChange={(e) => setMotivo(e.target.value)} /></label>
         <button type="button" className="btn-primario" disabled={anular.enviando || !motivo.trim()} onClick={() => void confirmarAnulacion(ruta)}>{texto}</button>
-        <BotonIcono icono="cancelar" texto="Cancelar" onClick={() => setAnulando(null)} />
+        <BotonIcono icono="cancelar" texto="Cancelar" palabra="Cancelar" onClick={() => setAnulando(null)} />
       </div>
     )
 
@@ -550,7 +593,7 @@ function Pagos({ compra }: { compra: Compra }) {
                 </span>
                 {g.anulado
                   ? <span className="chico"> (anulado: {g.motivoAnulacion})</span>
-                  : anulando !== g.id && <BotonIcono icono="anular" texto={varias ? 'Anular esta parte del pago' : 'Anular este pago'} tono="peligro" onClick={() => { setAnulando(g.id); setMotivo('') }} />}
+                  : anulando !== g.id && <BotonIcono icono="anular" texto={varias ? 'Anular esta parte del pago' : 'Anular este pago'} palabra="Anular" tono="peligro" onClick={() => { setAnulando(g.id); setMotivo('') }} />}
                 {pedirMotivo(g.id, `/pagos-proveedor/${g.id}/anular`, varias ? 'Anular esta parte' : 'Anular este pago')}
               </li>
             )
@@ -600,7 +643,7 @@ function Pagos({ compra }: { compra: Compra }) {
       <Aviso>{pagar.error ?? anular.error}</Aviso>
       {compra.estado !== 'anulada' && compra.pagado === 0 && (
         <>
-          {anulando !== 'compra' && <div className="fila-acciones"><BotonIcono icono="anular" texto="Anular la compra" tono="peligro" onClick={() => { setAnulando('compra'); setMotivo('') }} /></div>}
+          {anulando !== 'compra' && <div className="fila-acciones"><BotonIcono icono="anular" texto="Anular la compra" palabra="Anular la compra" tono="peligro" onClick={() => { setAnulando('compra'); setMotivo('') }} /></div>}
           {pedirMotivo('compra', `/compras/${compra.id}/anular`, 'Anular la compra y descontar el stock')}
         </>
       )}
@@ -699,11 +742,11 @@ function FilaProveedor({ p, conSaldo, conCuenta, abrir }: {
       )}
       <td className="acciones">
         <Acciones>
-          <BotonIcono icono="editar" texto={`Editar ${p.nombre}`} onClick={() => abrir({ tipo: 'editar', p })} />
+          <BotonIcono icono="editar" texto={`Editar ${p.nombre}`} palabra="Editar" onClick={() => abrir({ tipo: 'editar', p })} />
           {p.activo
-            ? <BotonIcono icono="desactivar" texto={`Desactivar ${p.nombre}`} tono="peligro" onClick={() => abrir({ tipo: 'activo', p })} />
-            : <BotonIcono icono="activar" texto={`Reactivar ${p.nombre}`} tono="positivo" onClick={() => abrir({ tipo: 'activo', p })} />}
-          {conCuenta && <LinkIcono icono="cuenta" texto={`Cuenta de ${p.nombre}`} to={`/proveedores/${p.id}`} />}
+            ? <BotonIcono icono="desactivar" texto={`Desactivar ${p.nombre}`} palabra="Desactivar" tono="peligro" onClick={() => abrir({ tipo: 'activo', p })} />
+            : <BotonIcono icono="activar" texto={`Reactivar ${p.nombre}`} palabra="Reactivar" tono="positivo" onClick={() => abrir({ tipo: 'activo', p })} />}
+          {conCuenta && <LinkIcono icono="cuenta" texto={`Cuenta de ${p.nombre}`} palabra="Cuenta" to={`/proveedores/${p.id}`} />}
         </Acciones>
       </td>
     </tr>
@@ -811,7 +854,7 @@ export function PaginaCuentaProveedor() {
                       <td data-etiqueta="Pago" className={`num${m.tipo === 'pago' ? '' : ' vacia'}`}>{m.tipo === 'pago' ? miles(m.importe) : ''}</td>
                       <td data-etiqueta="Saldo" className="num"><strong>{miles(m.saldo)}</strong></td>
                       <td className="acciones">
-                        <BotonIcono icono="ver" texto={m.tipo === 'compra' ? 'Ver la compra y sus pagos' : 'Ver la compra de este pago'} onClick={() => setCompra(m.compraId)} />
+                        <BotonIcono icono="ver" texto={m.tipo === 'compra' ? 'Ver la compra y sus pagos' : 'Ver la compra de este pago'} palabra="Ver compra" onClick={() => setCompra(m.compraId)} />
                       </td>
                     </tr>
                   ))}

@@ -6,7 +6,7 @@
 //     muestra su última temperatura y avisa si está fuera de rango.
 //   - Sucursal: no tiene stock; se muestra solo lo que se le envió desde la matriz.
 // El super-administrador crea y borra depósitos fríos y sucursales.
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, patch, post } from '../cliente/api'
 import { NOMBRE_STOCK_MP, useCategorias, useDepositos, useSectores } from '../cliente/catalogo'
@@ -24,10 +24,11 @@ import { Icono } from '../components/Iconos'
 import { paginar } from '../cliente/productos'
 import Numero from '../components/Numero'
 import { Flecha } from '../components/Volver'
+import { cifra } from '../shared/dinero'
 import { diaLegible, diaPY, fechaHoraPY, sumarDias } from '../shared/hora'
 import { sectorDeRol, veTodosLosSectores } from '../shared/permisos'
 import {
-  DEPOSITO, NOMBRE_ESTADO, NOMBRE_TIPO_DEPOSITO, NOMBRE_TIPO_MOVIMIENTO, type Categoria, type Deposito, type EnvioResumen, type Maquina,
+  DEPOSITO, NOMBRE_ESTADO, NOMBRE_TIPO_DEPOSITO, NOMBRE_TIPO_MOVIMIENTO, TIPOS_MAQUINA_DEPOSITO_FRIO, type Categoria, type Deposito, type EnvioResumen, type Maquina,
   type Movimiento, type PedidoAjuste, type PedidoTransferencia, type StockFila, type Sucursal, type TipoAjuste, type TipoDeposito,
   type VendidoFila,
 } from '../shared/tipos'
@@ -52,9 +53,9 @@ const MEDICION_VIEJA_MS = 12 * 60 * 60 * 1000
 /** «12 kg», «3 unidades», «1 docena». */
 export function conUnidad(n: number, unidad: string) {
   const u = (unidad || 'unidades').trim()
-  if (Math.abs(n) !== 1) return `${n} ${u}`
+  if (Math.abs(n) !== 1) return `${cifra(n)} ${u}`
   const singular: Record<string, string> = { unidades: 'unidad', docenas: 'docena', litros: 'litro', paquetes: 'paquete', porciones: 'porción' }
-  return `${n} ${singular[u] ?? u}`
+  return `${cifra(n)} ${singular[u] ?? u}`
 }
 
 const grados = (t: number) => `${t.toLocaleString('es-PY', { maximumFractionDigits: 1 })} °C`
@@ -205,6 +206,21 @@ function TodoElStock({ depositos, filas, alElegir }: { depositos: Deposito[]; fi
   const conTotal = nColumnas > 1
   const ancho = nColumnas + (conTotal ? 2 : 1)
   const filtrando = !!(categoria || buscar.trim() || cuales)
+  // M5: si la tabla no entra (celular), avisa que se puede deslizar hasta llegar al final.
+  const marco = useRef<HTMLDivElement>(null)
+  const [sigue, setSigue] = useState(false)
+  useEffect(() => {
+    const el = marco.current
+    if (!el) return
+    const medir = () => setSigue(el.scrollWidth - el.clientWidth - el.scrollLeft > 4)
+    medir()
+    el.addEventListener('scroll', medir, { passive: true })
+    window.addEventListener('resize', medir)
+    return () => {
+      el.removeEventListener('scroll', medir)
+      window.removeEventListener('resize', medir)
+    }
+  })
 
   return (
     <>
@@ -243,7 +259,9 @@ function TodoElStock({ depositos, filas, alElegir }: { depositos: Deposito[]; fi
       {grupos.length === 0 ? (
         <p className="suave">{filtrando ? 'Ningún producto coincide con el filtro.' : 'No hay stock en ningún depósito.'}</p>
       ) : (
-        <div className="stk-general-marco">
+        <div className={`stk-general-envoltura${sigue ? ' sigue' : ''}${conTotal ? ' con-total' : ''}`}>
+        {sigue && <p className="stk-desliza chico" aria-hidden="true">Deslizá la tabla para ver más depósitos →</p>}
+        <div className="stk-general-marco" ref={marco} tabIndex={0} aria-label="Stock por depósito (se desliza de costado)">
           <table className="tabla stk-general">
             <thead>
               <tr>
@@ -263,7 +281,7 @@ function TodoElStock({ depositos, filas, alElegir }: { depositos: Deposito[]; fi
                     {NOMBRE_STOCK_MP}
                   </th>
                 )}
-                {conTotal && <th scope="col" className="num">Total</th>}
+                {conTotal && <th scope="col" className="num stk-total-col">Total</th>}
               </tr>
             </thead>
             <tbody>
@@ -282,15 +300,16 @@ function TodoElStock({ depositos, filas, alElegir }: { depositos: Deposito[]; fi
                     </td>
                     {cantidades.map((n, i) => (
                       <td key={ids[i]} className={`num${n === 0 ? ' stk-cero' : ''}${n < 0 ? ' stk-negativo' : ''}`}>
-                        {n === 0 ? '—' : n.toLocaleString('es-PY')}
+                        {n === 0 ? '—' : cifra(n)}
                       </td>
                     ))}
-                    {conTotal && <td className={`num stk-total${total < 0 ? ' stk-negativo' : ''}`}>{total.toLocaleString('es-PY')}</td>}
+                    {conTotal && <td className={`num stk-total stk-total-col${total < 0 ? ' stk-negativo' : ''}`}>{cifra(total)}</td>}
                   </tr>
                 )),
               ])}
             </tbody>
           </table>
+        </div>
         </div>
       )}
     </>
@@ -359,7 +378,7 @@ function ListaSucursales({ sucursales, alElegir, alCrear }: { sucursales: Sucurs
           <li key={s.id}>
             <button type="button" className="tarjeta stk-item" onClick={() => alElegir(s.id)}>
               <span className="stk-item-cabeza"><strong>{s.nombre}</strong><Flecha derecha /></span>
-              <span className="chico">{envios.datos ? (total ? `Últimos 7 días: ${total} enviados (${de.length === 1 ? '1 producto' : `${de.length} productos`})` : 'Sin envíos en los últimos 7 días') : ' '}</span>
+              <span className="chico">{envios.datos ? (total ? `Últimos 7 días: ${cifra(total)} enviados (${de.length === 1 ? '1 producto' : `${de.length} productos`})` : 'Sin envíos en los últimos 7 días') : ' '}</span>
             </button>
           </li>
         )
@@ -503,7 +522,7 @@ function ListadoImpresion({ deposito, filas, descargado }: { deposito: Deposito;
               ...g.filas.map((f) => (
                 <tr key={f.productoId}>
                   <td>{f.nombre}{f.subcategoria && <span className="stk-pdf-sub"> · {f.subcategoria}</span>}</td>
-                  <td>{f.lotes.map((l) => `${l.lote} (${l.cantidad})`).join(', ')}</td>
+                  <td>{f.lotes.map((l) => `${l.lote} (${cifra(l.cantidad)})`).join(', ')}</td>
                   <td className="num">{conUnidad(f.cantidad, f.unidad)}</td>
                 </tr>
               )),
@@ -658,7 +677,7 @@ function TablaDeposito({ deposito, filas, vendido, acciones }: { deposito: Depos
                       <td>{v.productoNombre}<div className="suave chico">Solo se registra lo vendido</div></td>
                       <td className="suave stk-col-cat">—</td>
                       <td className="num suave">—</td>
-                      <td className="num stk-total">{v.cantidad}</td>
+                      <td className="num stk-total">{cifra(v.cantidad)}</td>
                     </tr>
                   )
                 }
@@ -671,22 +690,22 @@ function TablaDeposito({ deposito, filas, vendido, acciones }: { deposito: Depos
                       {p.productoNombre}
                       {!p.activo && <span className="stk-desactivado">desactivado</span>}
                       {p.subcategoria && <div className="suave chico">{p.subcategoria}</div>}
-                      {esVenta && n < 0 && <div className="chico stk-negativo">Se vendió más de lo que se cargó: faltan {-n} por cargar.</div>}
+                      {esVenta && n < 0 && <div className="chico stk-negativo">Se vendió más de lo que se cargó: faltan {cifra(-n)} por cargar.</div>}
                       {!corresponde(p) && <div className="chico stk-negativo">Su categoría no va en este depósito.</div>}
                       {lotes.length > 0 && (
                         <details className="stk-ver-lotes">
                           <summary>{lotes.length === 1 ? '1 lote' : `${lotes.length} lotes`}</summary>
                           <ul className="stk-lotes" aria-label={`Lotes de ${p.productoNombre}`}>
-                            {lotes.map((l) => <li key={l.lote}><span>{l.lote}</span><strong>{hay(l)}</strong></li>)}
+                            {lotes.map((l) => <li key={l.lote}><span>{l.lote}</span><strong>{cifra(hay(l))}</strong></li>)}
                           </ul>
                         </details>
                       )}
                     </td>
                     <td className="chico stk-col-cat">{categorias.nombre(p.categoriaId ?? '') || 'Otros'}</td>
                     <td className={`num stk-total${n < 0 ? ' stk-negativo' : ''}`}>
-                      {n}<span className="stk-unidad">{conUnidad(n, p.unidad).slice(String(n).length + 1)}</span>
+                      {cifra(n)}<span className="stk-unidad">{conUnidad(n, p.unidad).slice(cifra(n).length + 1)}</span>
                     </td>
-                    {esVenta && <td className="num">{vendidoDe(p.productoId) || '—'}</td>}
+                    {esVenta && <td className="num">{vendidoDe(p.productoId) ? cifra(vendidoDe(p.productoId)) : '—'}</td>}
                   </tr>
                 )
               })}
@@ -964,7 +983,7 @@ function SucursalElegida({ sucursal, alBorrar }: { sucursal: Sucursal; alBorrar:
                 {filas.map((f) => (
                   <tr key={f.productoId}>
                     <td>{f.productoNombre}<div className="suave chico">{f.envios === 1 ? '1 envío' : `${f.envios} envíos`}</div></td>
-                    <td className="num stk-total">{f.cantidad}</td>
+                    <td className="num stk-total">{cifra(f.cantidad)}</td>
                     <td className="num">{diaLegible(f.ultimo)}</td>
                   </tr>
                 ))}
@@ -1010,8 +1029,9 @@ function EditarDeposito({ deposito, alCerrar }: { deposito: Deposito; alCerrar: 
 function ElegirMaquina({ valor, onChange }: { valor: string; onChange: (id: string) => void }) {
   const maquinas = useConsulta<Maquina[]>('/maquinas')
   const sectores = useSectores()
-  // Primero las que miden temperatura (heladeras, freezers, exhibidoras frías).
-  const lista = [...(maquinas.datos ?? [])].sort((a, b) => Number(b.tempMin !== null || b.tempMax !== null) - Number(a.tempMin !== null || a.tempMax !== null))
+  // Solo heladeras, freezers y cámaras (M13): un horno o una amasadora no guardan stock. La que ya tenía vinculada se
+  // sigue mostrando aunque sea de otro tipo, para no perderla al editar.
+  const lista = (maquinas.datos ?? []).filter((m) => m.id === valor || (m.activo && TIPOS_MAQUINA_DEPOSITO_FRIO.includes(m.tipo)))
   return (
     <label className="campo">
       <span>Máquina vinculada (opcional)</span>

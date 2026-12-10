@@ -1,11 +1,14 @@
-// Configuración de este aparato: tema claro / oscuro y, para el administrador, el acceso a cambiar su contraseña y los
-// ajustes avanzados (modo super-administrador: por un rato, con la contraseña, para crear y borrar depósitos fríos y sucursales).
+// Configuración de este aparato: tema claro / oscuro y, para el administrador, el acceso a cambiar su contraseña.
+// Los ajustes avanzados (modo super-administrador: por un rato, con la contraseña del administrador, para lo que se hace
+// cada varios meses) no se ven en el uso normal: solo entrando a /configuracion?avanzado, o mientras el modo está activo.
+// La app no explica en ningún lado cómo llegar (revisión 2026-11-30, I8; Mati pidió no cambiar la contraseña).
 import { useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import Volver from '../components/Volver'
 import { useEsSuper, useSesion, useUsuario } from '../cliente/sesion'
 import { Aviso } from '../components/Estado'
 import { fechaHoraPY } from '../shared/hora'
+import { GestionMesas } from './caja/Mesas'
 
 type Tema = 'claro' | 'oscuro' | 'sistema'
 
@@ -55,6 +58,9 @@ const OPCIONES: { valor: Tema; nombre: string; icono: ReactNode }[] = [
 
 export default function Configuracion() {
   const usuario = useUsuario()
+  const esSuper = useEsSuper()
+  const [params] = useSearchParams()
+  const conAvanzados = usuario.rol === 'admin' && (params.has('avanzado') || esSuper)
   const [tema, setTema] = useState<Tema>(leerTema)
 
   const elegir = (t: Tema) => {
@@ -93,12 +99,15 @@ export default function Configuracion() {
           <Link className="btn-discreto" to="/caja?ver=factura">Factura preimpresa: márgenes y numeración</Link>
         </div>
       )}
-      {usuario.rol === 'admin' && <AjustesAvanzados />}
+      {conAvanzados && <AjustesAvanzados />}
     </div>
   )
 }
 
-/** Modo super-administrador: se pide la contraseña y dura 30 minutos en esta sesión. Escondido en «Ajustes avanzados». */
+/** Lo que habilita el modo super-administrador: todo lo que se hace cada varios meses. */
+export const LO_QUE_HABILITA_SUPER = 'crear y borrar depósitos fríos y sucursales, agregar, desactivar y reactivar máquinas, y crear mesas'
+
+/** Modo super-administrador: se pide la contraseña y dura 30 minutos en esta sesión. Solo con ?avanzado. */
 function AjustesAvanzados() {
   const { usuario, activarSuper, salirSuper } = useSesion()
   const esSuper = useEsSuper()
@@ -121,18 +130,20 @@ function AjustesAvanzados() {
   }
 
   return (
-    <details className="tarjeta ajustes-avanzados" open={esSuper}>
-      <summary>Ajustes avanzados</summary>
+    <section className="tarjeta ajustes-avanzados">
+      <h2>Ajustes avanzados</h2>
       {esSuper ? (
         <>
-          <p><strong>Modo super-administrador activo</strong> hasta las {hasta}. Ahora podés crear y borrar depósitos fríos y sucursales en Depósitos.</p>
+          <p><strong>Modo super-administrador activo</strong> hasta las {hasta}. Ahora podés {LO_QUE_HABILITA_SUPER}.</p>
           <Aviso>{error}</Aviso>
           <button className="btn-secundario" disabled={enviando} onClick={() => void correr(salirSuper)}>Salir del modo super-administrador</button>
+          {/* Mesas del comedor: alta, nombre y baja (caja del comedor). */}
+          <GestionMesas />
         </>
       ) : (
         <form onSubmit={(e) => { e.preventDefault(); if (clave) void correr(() => activarSuper(clave)) }}>
           <p className="suave chico">
-            El modo super-administrador habilita cambios que se hacen cada tanto, como crear o borrar depósitos fríos y sucursales.
+            El modo super-administrador habilita lo que se hace cada varios meses: {LO_QUE_HABILITA_SUPER}.
             Dura 30 minutos y solo en este aparato.
           </p>
           <label className="campo">
@@ -143,6 +154,6 @@ function AjustesAvanzados() {
           <button className="btn-primario" type="submit" disabled={enviando || !clave}>{enviando ? 'Activando…' : 'Activar modo super-administrador'}</button>
         </form>
       )}
-    </details>
+    </section>
   )
 }

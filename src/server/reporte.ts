@@ -1,11 +1,13 @@
 // H01–H02: el reporte del administrador para un rango de días (en hora de Paraguay) y, si se pide, un sector.
 // Producción por producto (cocinado contra guardado), stock actual por depósito, envíos por sucursal, salidas del
-// stock por tipo, lotes de Chipería, temperaturas fuera de rango, máquinas con fallas y limpiezas.
+// stock por tipo, lotes de Chipería, temperaturas fuera de rango, máquinas con fallas (lecturas, fallas e incidencias) y
+// limpiezas. La materia prima (kg, l…) va aparte de los productos y con su unidad: nunca se suman (revisión 2026-11-30, I2).
 // Lo usan GET /reportes, el resumen por correo (H04) y el Excel (H03, en el navegador).
 import type { Reporte, SectorId, TipoMovimiento } from '../shared/tipos'
 import { leerDepositos, leerLotesChipa } from './consultas'
 import { todas, una } from './db'
 import type { BaseD1, ValorSQL } from './entorno'
+import { leerIncidencias } from './rutas/incidencias'
 import { leerLecturas } from './rutas/maquinas'
 
 export interface PedidoReporte {
@@ -33,7 +35,7 @@ export async function armarReporte(db: BaseD1, p: PedidoReporte): Promise<Report
   const soloSector = p.sector ? 'WHERE m.sector = ?' : ''
   const conLotes = !p.sector || p.sector === 'chiperia'
 
-  const [produccion, cargas, stock, envios, salidas, limpiezas, lotesChipa, fueraDeRango, conFallas] = await Promise.all([
+  const [produccion, cargas, stock, envios, salidas, limpiezas, lotesChipa, lecturas, incidencias] = await Promise.all([
     todas<{ sector: SectorId; producto_id: string; nombre: string; cocinado: number; guardado: number }>(
       db,
       `SELECT p.sector, i.producto_id, pr.nombre, SUM(i.cocinado) AS cocinado, SUM(i.guardado) AS guardado
@@ -49,9 +51,9 @@ export async function armarReporte(db: BaseD1, p: PedidoReporte): Promise<Report
     una<{ n: number }>(db, `SELECT COUNT(*) AS n FROM producciones p WHERE ${prod.sql}`, ...prod.params),
     // Stock actual (no el del período): la suma del libro de movimientos, sin los productos en cero.
     // Por depósito: una fila por producto y depósito, que se juntan abajo.
-    todas<{ sector: SectorId; producto_id: string; nombre: string; deposito_id: string; total: number }>(
+    todas<FilaStock>(
       db,
-      `SELECT m.sector, m.producto_id, pr.nombre, m.deposito_id, SUM(m.cantidad) AS total
+      `SELECT m.sector, m.producto_id, pr.nombre, pr.unidad, pr.tipo = 'materia_prima' AS materia_prima, m.deposito_id, SUM(m.cantidad) AS total
          FROM movimientos m
          JOIN productos pr ON pr.id = m.producto_id
          JOIN sectores s ON s.id = m.sector
@@ -76,16 +78,20 @@ export async function armarReporte(db: BaseD1, p: PedidoReporte): Promise<Report
     // Lo que salió del frío en el período, por tipo (en unidades positivas). Los ajustes que suman no son salidas,
     // y las transferencias entre depósitos tampoco: solo pasan unidades de un depósito a otro. «Sacar para la venta»
     // sí cuenta (su mitad que sale del Frío), y también lo vendido en caja. Las correcciones de una producción no son
-    // salidas: arreglan lo que se cargó.
-    todas<{ sector: SectorId; tipo: TipoMovimiento; cantidad: number }>(
+    // salidas: arreglan lo que se cargó. Una venta anulada no es una venta (I1): no cuentan ni lo que descontó ni lo
+    // que devolvió la anulación. La materia prima va en filas propias, con su unidad (I2).
+    todas<{ sector: SectorId; tipo: TipoMovimiento; cantidad: number; unidad: string; materia_prima: number }>(
       db,
-      `SELECT m.sector, m.tipo, -SUM(m.cantidad) AS cantidad
+      `SELECT m.sector, m.tipo, -SUM(m.cantidad) AS cantidad, pr.unidad, pr.tipo = 'materia_prima' AS materia_prima
          FROM movimientos m
          JOIN sectores s ON s.id = m.sector
-        WHERE m.cantidad < 0 AND m.tipo <> 'transferencia' AND NOT (m.tipo = 'ajuste' AND m.produccion_id IS NOT NULL) AND ${mov.sql}
-        GROUP BY m.sector, m.tipo
-        ORDER BY s.orden,
-          CASE m.tipo WHEN 'salida_venta' THEN 1 WHEN 'envio' THEN 2 WHEN 'merma' THEN 3 WHEN 'vencimiento' THEN 4 ELSE 5 END`,
+         JOIN productos pr ON pr.id = m.producto_id
+        WHERE m.cantidad < 0 AND m.tipo <> 'transferencia' AND NOT (m.tipo = 'ajuste' AND m.produccion_id IS NOT NULL)
+          AND NOT (m.tipo = 'venta' AND m.venta_id IN (SELECT v.id FROM ventas v WHERE v.anulada_en IS NOT NULL))
+          AND ${mov.sql}
+        GROUP BY m.sector, m.tipo, pr.tipo = 'materia_prima', pr.unidad
+        ORDER BY s.orden, pr.tipo = 'materia_prima',
+          CASE m.tipo WHEN 'venta' THEN 0 WHEN 'salida_venta' THEN 1 WHEN 'envio' THEN 2 WHEN 'merma' THEN 3 WHEN 'vencimiento' THEN 4 ELSE 5 END, pr.unidad`,
       ...mov.params,
     ),
     todas<{ sector: SectorId; area_nombre: string; cantidad: number; sin_controlar: number; tareas_no_hechas: number }>(
@@ -102,10 +108,14 @@ export async function armarReporte(db: BaseD1, p: PedidoReporte): Promise<Report
       ...lim.params,
     ),
     conLotes ? leerLotesChipa(db, { desde: p.desde, hasta: p.hasta }) : Promise.resolve([]),
-    leerLecturas(db, { sector: p.sector, desde: p.desde, hasta: p.hasta, fueraDeRango: true }),
-    leerLecturas(db, { sector: p.sector, desde: p.desde, hasta: p.hasta, conFallas: true }),
+    // Fuera de rango y con fallas en una sola consulta (el correo de los lunes arma tres reportes: menos de 50 consultas).
+    leerLecturas(db, { sector: p.sector, desde: p.desde, hasta: p.hasta, paraReporte: true }),
+    // I3: las fallas e incidencias que reporta el supervisor (o el sector): las del período y las de antes sin resolver.
+    leerIncidencias(db, { sector: p.sector, hasta: p.hasta }).then((xs) => xs.filter((i) => i.dia >= p.desde || !i.resueltaEn)),
   ])
 
+  const fueraDeRango = lecturas.filter((l) => l.fueraDeRango)
+  const conFallas = lecturas.filter((l) => l.estado === 'con_fallas' || l.estado === 'fuera_de_servicio')
   const suma = <T>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0)
   return {
     desde: p.desde,
@@ -119,10 +129,11 @@ export async function armarReporte(db: BaseD1, p: PedidoReporte): Promise<Report
     envios: envios.map((f) => ({
       sucursalId: f.sucursal_id, sucursalNombre: f.sucursal_nombre, productoNombre: f.producto_nombre, sector: f.sector, cantidad: f.cantidad,
     })),
-    salidas,
+    salidas: salidas.map((f) => ({ sector: f.sector, tipo: f.tipo, cantidad: redondear(f.cantidad), unidad: f.unidad, materiaPrima: !!f.materia_prima })),
     lotesChipa,
     temperaturasFueraDeRango: fueraDeRango,
     maquinasConFallas: conFallas,
+    incidencias,
     limpiezas: limpiezas.map((f) => ({
       sector: f.sector, areaNombre: f.area_nombre, cantidad: f.cantidad, sinControlar: f.sin_controlar, tareasNoHechas: f.tareas_no_hechas,
     })),
@@ -138,13 +149,28 @@ export async function armarReporte(db: BaseD1, p: PedidoReporte): Promise<Report
   }
 }
 
+/** La materia prima va con hasta 3 decimales (10,5 kg): sin el ruido de sumar decimales. */
+const redondear = (n: number) => Math.round(n * 1000) / 1000
+
+interface FilaStock {
+  sector: SectorId
+  producto_id: string
+  nombre: string
+  unidad: string
+  materia_prima: number
+  deposito_id: string
+  total: number
+}
+
 /** Junta las filas por producto y depósito en una por producto, con lo de cada depósito; sin los productos en cero. */
-function juntarStock(filas: { sector: SectorId; producto_id: string; nombre: string; deposito_id: string; total: number }[]) {
-  const porProducto = new Map<string, { sector: SectorId; productoId: string; productoNombre: string; total: number; porDeposito: Record<string, number> }>()
+function juntarStock(filas: FilaStock[]): Reporte['stock'] {
+  const porProducto = new Map<string, Reporte['stock'][number]>()
   for (const f of filas) {
-    const x = porProducto.get(f.producto_id) ?? { sector: f.sector, productoId: f.producto_id, productoNombre: f.nombre, total: 0, porDeposito: {} }
-    x.total += f.total
-    x.porDeposito[f.deposito_id] = f.total
+    const x = porProducto.get(f.producto_id) ?? {
+      sector: f.sector, productoId: f.producto_id, productoNombre: f.nombre, total: 0, porDeposito: {}, unidad: f.unidad, materiaPrima: !!f.materia_prima,
+    }
+    x.total = redondear(x.total + f.total)
+    x.porDeposito[f.deposito_id] = redondear(f.total)
     porProducto.set(f.producto_id, x)
   }
   return [...porProducto.values()].filter((x) => x.total !== 0 || Object.keys(x.porDeposito).length > 0)

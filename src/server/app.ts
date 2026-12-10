@@ -14,6 +14,7 @@ import { rutasIncidencias } from './rutas/incidencias'
 import { rutasLimpieza } from './rutas/limpieza'
 import { rutasLotes } from './rutas/lotes'
 import { rutasMaquinas } from './rutas/maquinas'
+import { rutasMesas } from './rutas/mesas'
 import { rutasProduccion } from './rutas/produccion'
 import { rutasReportes } from './rutas/reportes'
 import { rutasStock } from './rutas/stock'
@@ -52,6 +53,7 @@ export function crearApp() {
   app.route('/', rutasIncidencias)
   app.route('/', rutasCompras)
   app.route('/', rutasCaja)
+  app.route('/', rutasMesas)
   app.route('/', rutasFinanzas)
   app.route('/', rutasLimpieza)
   app.route('/', rutasReportes)

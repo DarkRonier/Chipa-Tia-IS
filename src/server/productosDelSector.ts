@@ -17,6 +17,21 @@ export function sqlDelSector(alias: string, sector: SectorId): { sql: string; pa
   }
 }
 
+/**
+ * Condición SQL para «este movimiento es del sector» (historial de salidas, revisión 2026-11-30 M9): de lo que elabora,
+ * todos los movimientos; de lo comprado (materia prima y venta directa, que comparten varios sectores y vende la caja),
+ * solo los que hizo el mismo sector (sus compras, lo que usó en la producción, lo que sacó o envió). Así Chipería no ve
+ * las ventas en caja ni las mermas de una gaseosa solo porque puede comprarla. `producto` y `usuario` son los alias
+ * de productos y usuarios en la consulta.
+ */
+export function sqlMovimientoDelSector(producto: string, usuario: string, sector: SectorId): { sql: string; params: ValorSQL[] } {
+  const usa = sqlDelSector(producto, sector)
+  return {
+    sql: `((${producto}.tipo = 'elaborado' AND ${producto}.sector = ?) OR (${producto}.tipo <> 'elaborado' AND ${usuario}.rol = ? AND ${usa.sql}))`,
+    params: [sector, sector, ...usa.params],
+  }
+}
+
 /** De los `ids`, los que usa el sector. */
 export async function idsDelSector(db: BaseD1, sector: SectorId, ids: string[]): Promise<Set<string>> {
   if (!ids.length) return new Set()

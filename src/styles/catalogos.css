@@ -70,7 +70,7 @@
 .form-cat h2 { margin-top: 0; }
 .tarjeta-area > .fila-cat { border: none; padding: 0; background: none; }
 
-/* «Administrar usuarios»: la lista se vuelve una lista para elegir; los administradores quedan en gris. */
+/* «Borrar usuarios»: la lista se vuelve una lista para elegir; los administradores quedan en gris. */
 .btn-administrar { margin-top: 1rem; }
 .fila-cat.elegible { flex-wrap: nowrap; gap: 0.75rem; cursor: pointer; }
 .fila-cat.elegible > input { flex: 0 0 auto; width: 22px; min-height: 22px; margin: 0; accent-color: var(--error); }

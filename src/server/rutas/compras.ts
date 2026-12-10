@@ -12,6 +12,7 @@
 // - Anular: una compra sin pagos (y con sus lotes de materia prima sin usar) se anula y su stock se descuenta; un pago se anula y vuelve a quedar como saldo.
 import { Hono } from 'hono'
 import type { Alerta } from '../../shared/alertas'
+import { gs } from '../../shared/dinero'
 import { diaLegible, sumarDias } from '../../shared/hora'
 import { puede } from '../../shared/permisos'
 import {
@@ -37,7 +38,7 @@ const SOLO_PAGOS = 'Los pagos a proveedores los marcan el supervisor o el admini
 
 const vacio = (v: unknown) => v === undefined || v === null || v === ''
 const igualNombre = (a: string, b: string) => a.localeCompare(b, 'es', { sensitivity: 'base' }) === 0
-const guaranies = (n: number) => `Gs. ${Math.round(n).toLocaleString('es-PY')}`
+const guaranies = (n: number) => gs(n)
 
 /** Lanza 400 si el cuerpo de un PATCH no trae ninguno de los campos editables. */
 function algoParaCambiar(b: Record<string, unknown>, campos: string[]) {
@@ -669,7 +670,7 @@ rutasCompras.post('/compras/:id/pagos', requiere('compras.pagar', SOLO_PAGOS), a
     : partesPago([{ medio: medio(b.medio), importe: b.total === true ? compra.saldo : importe(b.importe, 'el importe', 1), banco: b.banco, chequeNumero: b.chequeNumero }])
   const monto = partes.reduce((s, x) => s + x.importe, 0)
   if (monto > compra.saldo) {
-    throw invalido(`El pago (${guaranies(monto)}) supera lo que falta pagar de esa compra (${guaranies(compra.saldo)}).`)
+    throw invalido(`Estás pagando ${guaranies(monto - compra.saldo)} de más: la deuda es de ${guaranies(compra.saldo)}.`)
   }
   const diaPago = diaHastaHoy(b.diaPago, 'La fecha del pago', hoy)
   try {

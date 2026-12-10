@@ -19,8 +19,14 @@ async function limpiezaDePanaderia(p: Prueba, token: string) {
 
 describe('tabla de permisos', () => {
   it('el administrador tiene todos los permisos menos vender y registrar producción: opera la caja, anula y factura, pero no registra ventas', () => {
-    expect(permisosDe('admin')).toEqual(PERMISOS.filter((p) => p !== 'ventas.registrar' && p !== 'produccion.cargar'))
+    // Tampoco cobra mesas del comedor (mesas.operar): mira el tablero, no vende.
+    expect(permisosDe('admin')).toEqual(PERMISOS.filter((p) => !['ventas.registrar', 'mesas.operar', 'produccion.cargar', 'produccion.corregir_propia'].includes(p)))
     for (const p of permisosDe('cajero')) expect(puede('admin', p)).toBe(p !== 'ventas.registrar')
+    // Lo acordado con Mati: el cajero no anula ventas (eso es del administrador) ni ve Depósitos.
+    for (const r of ['cajero', 'caja_comedor'] as const) {
+      expect(puede(r, 'ventas.anular')).toBe(false)
+      expect(puede(r, 'stock.ver')).toBe(false)
+    }
     expect(puede('supervisor', 'ventas.registrar')).toBe(false)
     expect(puede('cajero', 'ventas.registrar')).toBe(true)
   })
@@ -162,8 +168,9 @@ describe('incidencias de máquinas', () => {
     expect((await p.pedir<Incidencia[]>(chipitas, 'GET', '/incidencias')).body).toEqual([])
     expect((await p.pedir(chipitas, 'GET', '/incidencias?sector=cocina')).status).toBe(403)
 
-    // El sector no reporta ni resuelve incidencias (carga lecturas, como siempre).
-    expect((await p.pedir(cocina, 'POST', '/incidencias', { maquinaId: 'maq-cocina-1', tipo: 'falla', descripcion: 'x' })).status).toBe(403)
+    // Un sector reporta solo fallas de las máquinas de SU sector (revisión 2026-11-30: tests/revision-control.test.ts) y
+    // no las resuelve.
+    expect((await p.pedir(chipitas, 'POST', '/incidencias', { maquinaId: 'maq-cocina-1', tipo: 'falla', descripcion: 'x' })).status).toBe(403)
     expect((await p.pedir(cocina, 'POST', `/incidencias/${r.body.id}/resolver`, {})).status).toBe(403)
 
     const resuelta = await p.pedir<Incidencia>(sup, 'POST', `/incidencias/${r.body.id}/resolver`, { resolucion: 'Vino el técnico' })
@@ -188,7 +195,7 @@ describe('incidencias de máquinas', () => {
 })
 
 describe('cajero', () => {
-  it('entra y ve los depósitos, pero no producción, máquinas, limpieza, lotes ni reportes', async () => {
+  it('entra a la caja y nada más: no ve producción, máquinas, limpieza, lotes, reportes ni Depósitos', async () => {
     const p = await nuevaPrueba()
     const caja = await p.entrar('cajero')
     expect((await p.pedir<Usuario>(caja, 'GET', '/auth/yo')).body.rol).toBe('cajero')
@@ -199,8 +206,9 @@ describe('cajero', () => {
       expect((await p.pedir(caja, 'GET', ruta)).status, ruta).toBe(403)
     }
     expect((await p.pedir(caja, 'POST', '/salidas', { sector: 'cocina', productoId: EMPANADA, cantidad: 1 })).status).toBe(403)
-    // Depósitos: cuánto hay, cuánto se vendió y lo enviado a sucursales (solo mirar).
-    for (const ruta of ['/stock', '/stock/vendido', '/envios', '/depositos']) expect((await p.pedir(caja, 'GET', ruta)).status, ruta).toBe(200)
+    // Depósitos no (acordado con Mati): lo que queda de cada producto lo ve al vender («Quedan N»), que se lo da la caja.
+    for (const ruta of ['/stock', '/stock/vendido']) expect((await p.pedir(caja, 'GET', ruta)).status, ruta).toBe(403)
+    expect((await p.pedir(caja, 'GET', '/ventas/productos')).status).toBe(200)
     expect((await p.pedir(caja, 'POST', '/transferencias', { productoId: EMPANADA, cantidad: 1, desde: 'frio', hacia: 'venta' })).status).toBe(403)
     // Sin avisos que no le corresponden; el catálogo sí (lo va a necesitar para vender).
     expect((await p.pedir(caja, 'GET', '/alertas')).body).toEqual([])

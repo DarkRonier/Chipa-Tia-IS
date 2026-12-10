@@ -11,7 +11,8 @@ const RUTAS: Record<string, Permiso[][]> = {
   '/depositos': [['stock.ver']],
   '/sector/salida': [['stock.mover']],
   '/sector/envio': [['stock.mover']],
-  '/sector/historial': [['stock.ver']],
+  '/sector/historial': [['historial.ver']],
+  '/sector/registros': [['produccion.corregir_propia']],
   '/sector/maquinas': [['maquinas.ver']],
   '/sector/limpieza': [['limpieza.cargar']],
   '/sector/lotes': [['lotes.ver']],
@@ -22,8 +23,8 @@ const RUTAS: Record<string, Permiso[][]> = {
   '/admin/catalogos': [['catalogos.editar']],
   '/admin/mantenimiento': [['catalogos.editar']],
   '/admin/registros': [['produccion.ver']],
-  '/admin/controles': [['limpieza.ver']],
-  '/admin/historial': [['stock.ver']],
+  '/admin/controles': [['limpieza.controlar']],
+  '/admin/historial': [['historial.ver']],
   '/admin/reportes': [['reportes.ver']],
   '/admin/datos': [['datos.gestionar']],
   '/compras': [['compras.registrar']],
@@ -100,9 +101,9 @@ describe('menú lateral', () => {
     for (const x of ['Finanzas', 'Caja', 'Usuarios', 'Catálogos', 'Mantenimiento', 'Datos', 'Chipería']) expect(t).not.toContain(x)
   })
 
-  it('el cajero ve la caja y los depósitos (cuánto hay y cuánto se vendió)', () => {
-    expect(rutas('cajero')).toEqual(['/caja', '/depositos'])
-    expect(rutas('caja_comedor')).toEqual(['/caja', '/depositos'])
+  it('el cajero y la caja del comedor ven solo la caja (Depósitos no: lo que queda lo ven al vender)', () => {
+    expect(rutas('cajero')).toEqual(['/caja'])
+    expect(rutas('caja_comedor')).toEqual(['/caja'])
   })
 
   it('Depósitos está en los accesos de Producción', () => {

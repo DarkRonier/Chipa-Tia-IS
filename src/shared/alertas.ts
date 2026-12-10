@@ -22,3 +22,14 @@ export interface Alerta {
   /** Ruta de la app donde se resuelve, por ejemplo «/lotes» o «/compras». */
   enlace: string
 }
+
+/**
+ * Máquinas que tienen el aviso «temperatura fuera de rango» (su enlace es /maquinas?maquina=ID). El Resumen no repite
+ * abajo una temperatura que ya está en los avisos (revisión 2026-11-30, M11). Mientras no llegan los avisos, null.
+ */
+export function maquinasConAvisoDeTemperatura(avisos: Alerta[] | undefined): Set<string> | null {
+  if (!avisos) return null
+  return new Set(avisos
+    .filter((a) => a.tipo === 'temperatura_fuera_de_rango')
+    .map((a) => new URLSearchParams(a.enlace.split('?')[1] ?? '').get('maquina') ?? ''))
+}

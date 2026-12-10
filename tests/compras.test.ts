@@ -179,6 +179,10 @@ describe('compras del supervisor, pagos parciales y saldos', () => {
     const pago1 = await p.pedir<Compra>(sup, 'POST', `/compras/${compra.id}/pagos`, { importe: 40_000, medio: 'efectivo' })
     expect(pago1.body).toMatchObject({ pagado: 40_000, saldo: 60_000, estado: 'parcial' })
     expect((await p.pedir(sup, 'POST', `/compras/${compra.id}/pagos`, { importe: 60_001, medio: 'efectivo' })).status).toBe(400)
+    const demas = await p.pedir(sup, 'POST', `/compras/${compra.id}/pagos`, { importe: 180_000, medio: 'efectivo' })
+    expect(demas.status).toBe(400)
+    // M10: dicho como lo ve el que paga.
+    expect(demas.body.error.mensaje).toBe('Estás pagando Gs. 120.000 de más: la deuda es de Gs. 60.000.')
     expect((await p.pedir(sup, 'POST', `/compras/${compra.id}/pagos`, { importe: 100, medio: 'trueque' })).status).toBe(400)
     let prov = (await p.pedir<Proveedor[]>(sup, 'GET', '/proveedores')).body[0]
     expect(prov.saldo).toBe(60_000)

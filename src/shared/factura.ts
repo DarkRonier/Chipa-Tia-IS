@@ -33,8 +33,13 @@ export function renglonesFactura(v: Venta, maxRenglones: number, miles: (n: numb
     enDetalle = lugar
     while (enDetalle > 0 && enDetalle + new Set(v.items.slice(enDetalle).map((i) => i.iva)).size > lugar) enDetalle--
   }
+  // Un plato pesado del buffet va con su peso en kilos como cantidad y el precio del kilo («0,452 × 60.000»); en una mesa,
+  // con el nombre de quién era.
   const r: RenglonFactura[] = v.items.slice(0, enDetalle).map((i) => ({
-    codigo: i.codigo, cantidad: String(i.cantidad), descripcion: i.nombre, precio: miles(i.precioUnitario), iva: i.iva, importe: i.subtotal,
+    codigo: i.codigo,
+    cantidad: i.pesoGramos ? (i.pesoGramos / 1000).toFixed(3).replace('.', ',') : String(i.cantidad),
+    descripcion: i.comensal ? `${i.nombre} (${i.comensal})` : i.nombre,
+    precio: miles(i.precioUnitario), iva: i.iva, importe: i.subtotal,
   }))
   const resto = v.items.slice(enDetalle)
   for (const iva of [0, 5, 10] as Iva[]) {

@@ -1,0 +1,112 @@
+/* Caja: barra de cobro en el celular, resumen del cierre y la caja del comedor (mesas y pesaje). */
+
+/* ---------- Vender: en el celular, el total y «Cobrar» siempre a la vista (I14) ---------- */
+.barra-cobrar { display: none; }
+@media (max-width: 899px) {
+  .barra-cobrar {
+    display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+    padding: 0.6rem 0.75rem calc(0.6rem + env(safe-area-inset-bottom, 0px));
+    background: var(--superficie); border-top: 3px solid var(--acento); box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.12);
+  }
+  .barra-cobrar .btn-primario { width: 100%; margin: 0; min-height: 48px; font-size: 1.05rem; }
+  /* Que la barra no tape lo último de la venta. */
+  .pos.con-barra { padding-bottom: 5rem; }
+  .pos-carrito { scroll-margin-top: 0.5rem; }
+}
+
+/* ---------- Avisos de la caja ---------- */
+.aviso-mesas { background: var(--aviso); color: var(--texto); border-radius: 10px; padding: 0.6rem 0.8rem; }
+.filtros.anular > span { flex-basis: 100%; }
+
+/* ---------- Resumen del cierre (I11) ---------- */
+.resumen-cierre .cifras { flex-wrap: wrap; }
+@media (max-width: 480px) {
+  .tabla.tabla-caja { font-size: 0.82rem; }
+  .tabla.tabla-caja th, .tabla.tabla-caja td { padding: 0.45rem 0.3rem; }
+  .tabla.tabla-caja th { font-size: 0.72rem; }
+}
+@media print {
+  .resumen-cierre .tarjeta { border: none; padding: 0; }
+  .resumen-cierre .solo-impresion { margin-top: 2.5rem; }
+}
+
+/* ---------- Pesar un plato ---------- */
+.pesar { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: flex-end; }
+.pesar .campo { flex: 1 1 13rem; margin: 0; }
+.pesar input { font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.pesar-cuenta { flex: 1 1 13rem; font-size: 1.15rem; min-height: 1.6rem; padding-bottom: 0.6rem; }
+.pesar-cuenta strong { font-size: 1.3rem; }
+.pesar > p { flex-basis: 100%; margin: 0; }
+.pesar .btn-primario { flex: 1 1 100%; width: 100%; }
+@media (min-width: 640px) {
+  .pesar .btn-primario { flex: 1 1 12rem; }
+}
+.buffet-kilo h2 { margin: 0; }
+.buffet-kilo { border-top: 4px solid var(--acento); }
+
+/* ---------- Tablero de mesas ---------- */
+.tablero-mesas { display: grid; gap: 0.75rem; align-items: start; }
+.mesas-grilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0.6rem; }
+.mesa {
+  display: grid; gap: 0.2rem; align-content: start; text-align: left; min-height: 104px; padding: 0.75rem;
+  border-radius: 12px; border: 1px solid var(--borde); background: var(--superficie); color: var(--texto); cursor: pointer;
+  box-shadow: var(--sombra); font: inherit;
+}
+.mesa-nombre { font-size: 1.1rem; }
+.mesa-total { font-size: 1.2rem; font-weight: 800; }
+.mesa.libre { border-style: dashed; }
+.mesa.ocupada { border-left: 6px solid var(--acento); background: var(--marca-claro); }
+.mesa.elegida { outline: 3px solid var(--marca); outline-offset: 1px; }
+.mesa .etq-compra { justify-self: start; }
+@media (min-width: 900px) {
+  .tablero-mesas.con-mesa { grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); }
+  .cuenta-mesa { position: sticky; top: 0.75rem; }
+}
+/* En el celular, con una mesa abierta se ve solo su cuenta («← Todas las mesas» vuelve). */
+@media (max-width: 899px) {
+  .tablero-mesas.con-mesa .mesas-grilla { display: none; }
+}
+
+/* ---------- Cuenta de una mesa ---------- */
+.cuenta-mesa { gap: 0.6rem; }
+.cuenta-cabeza { display: grid; gap: 0.15rem; }
+.cuenta-cabeza h2 { margin: 0; }
+.volver-mesas { justify-self: start; }
+.cuenta-cifras { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
+.cuenta-mesa h3 { margin: 0.5rem 0 0.25rem; font-size: 1rem; }
+.cuenta-mesa .chips { margin-bottom: 0; }
+.cuenta-mesa .chip { min-height: 40px; }
+.persona-nueva { display: inline-flex; gap: 0.3rem; align-items: center; }
+.persona-nueva input { width: 9rem; min-height: 40px; }
+.por-unidad summary { cursor: pointer; font-weight: 600; padding: 0.4rem 0; min-height: 40px; display: flex; align-items: center; }
+.por-unidad .grilla-venta { margin-top: 0.5rem; }
+
+.renglones-mesa { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.1rem; }
+.renglones-mesa > li { border-bottom: 1px solid var(--borde); padding: 0.45rem 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.35rem; }
+.renglones-mesa > li.quitando { background: var(--error-fondo); border-radius: 8px; padding: 0.5rem; }
+.renglon-mesa { display: flex; justify-content: space-between; gap: 0.75rem; align-items: baseline; }
+.renglon-mesa strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.renglon-mesa .detalle { display: block; }
+.renglon-mesa-acciones { display: flex; gap: 0.5rem; align-items: center; justify-content: space-between; flex-wrap: nowrap; }
+.renglon-mesa-acciones .campo-chico { flex: 0 1 12rem; margin: 0; width: auto; }
+.renglon-mesa-acciones select { min-height: 36px; width: 100%; }
+.renglon-mesa-acciones .btn-discreto { width: auto; margin: 0; flex: none; }
+.confirmar-quitar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.confirmar-quitar > span { flex-basis: 100%; }
+.confirmar-quitar .btn-primario, .confirmar-quitar .btn-secundario { width: auto; margin: 0; }
+
+.cobrar-mesa { display: grid; gap: 0.5rem; border-top: 3px solid var(--acento); padding-top: 0.5rem; }
+.cobrar-mesa h3 { margin-top: 0; }
+.form-cobro { margin: 0; }
+.form-cobro .btn-primario { width: 100%; }
+.mesa-cobrada { border-top: 4px solid var(--ok); }
+
+/* ---------- Administrador ---------- */
+.ajustes-comedor summary { cursor: pointer; font-weight: 700; }
+.ajustes-comedor .filtros { align-items: flex-end; }
+.gestion-mesas { display: grid; gap: 0.5rem; }
+.gestion-mesas .filtros { align-items: flex-end; }
+.lista-mesas { list-style: none; margin: 0; padding: 0; }
+.lista-mesas > li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; padding: 0.4rem 0; border-bottom: 1px solid var(--borde); }
+.lista-mesas > li.apagado strong { color: var(--suave); }
+.acciones-mesa { display: inline-flex; gap: 0.3rem; flex-wrap: wrap; }
