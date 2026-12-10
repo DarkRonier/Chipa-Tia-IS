@@ -4,7 +4,7 @@ import { mensajeDe } from '../cliente/consultas'
 import { useSesion } from '../cliente/sesion'
 
 export default function Login() {
-  const { entrar } = useSesion()
+  const { entrar, motivoSalida } = useSesion()
   const [usuario, setUsuario] = useState('')
   const [clave, setClave] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -31,6 +31,7 @@ export default function Login() {
       <img className="logo-grande" src="./logo.png" alt="Chipa Tía" />
       <form onSubmit={enviar} className="tarjeta">
         <h1>Chipa Tía · Ingresar</h1>
+        {motivoSalida && !error && <p className="error" role="alert">{motivoSalida}</p>}
         <label className="campo">
           <span>Usuario</span>
           <input value={usuario} onChange={(e) => setUsuario(e.target.value)} autoCapitalize="none" autoComplete="username" required />

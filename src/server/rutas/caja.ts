@@ -83,6 +83,19 @@ export const medioPrincipal = (partes: PartePago[]): MedioPago =>
 export const esCajaCerrada = (e: unknown) => e instanceof Error && e.message.includes('CAJA_CERRADA')
 export const cajaCerradaError = () => conflicto('caja_cerrada', 'La caja está cerrada. Abrila para seguir.')
 
+/** Si la caja abierta es de un día anterior (se olvidaron de cerrarla a la noche). */
+export const esDeOtroDia = (caja: { dia: string }) => caja.dia < ahora().dia
+
+/**
+ * Caja abierta otro día (evaluación ronda 4, hallazgo 1): no se vende ni se carga a las mesas hasta cerrarla, así cada
+ * venta queda en la caja de su día y «Cajas» y «Ventas» del reporte coinciden. Las mesas que quedaron abiertas sí se
+ * cobran, se liberan o se corrigen (si no, la caja del comedor no se podría cerrar).
+ */
+export function controlarCajaDelDia(caja: { dia: string }, para = 'vender hoy') {
+  if (!esDeOtroDia(caja)) return
+  throw conflicto('caja_de_otro_dia', `Esta caja se abrió el ${diaLegible(caja.dia).slice(0, 5)}. Cerrala (contá el efectivo) y abrí una nueva para ${para}.`)
+}
+
 /**
  * Caja de quien pide: el cajero maneja la del frente y Caja Comedor la del comedor. El administrador (que no vende)
  * elige cuál mira con ?punto=; si no dice, la del frente.
@@ -282,7 +295,7 @@ const SOLO_CAJA = 'La caja la manejan el cajero, la caja del comedor y el admini
 /** La caja abierta con sus movimientos y arqueos, o null si está cerrada. */
 rutasCaja.get('/caja', requiere('caja.operar', SOLO_CAJA), async (c) => {
   const abierta = await cajaAbierta(c.env.DB, puntoDelPedido(c))
-  return c.json<Caja | null>(abierta ? await detalleCaja(c.env.DB, abierta.id) : null)
+  return c.json<Caja | null>(abierta ? { ...await detalleCaja(c.env.DB, abierta.id), deOtroDia: esDeOtroDia(abierta) } : null)
 })
 
 rutasCaja.post('/caja/abrir', requiere('caja.operar', SOLO_CAJA), async (c) => {
@@ -737,6 +750,7 @@ rutasCaja.post('/ventas', requiere('ventas.registrar'), async (c) => {
   const b = await cuerpo(c)
   const punto = puntoDe(u.rol)
   const caja = await cajaAbiertaObligatoria(db, punto)
+  controlarCajaDelDia(caja)
   if (!Array.isArray(b.items) || b.items.length === 0) throw invalido('Agregá al menos un producto a la venta.')
   if (b.items.length > MAX_RENGLONES) throw invalido('Son demasiados productos en una sola venta.')
   const crudos = (b.items as unknown[]).map((x) => (x && typeof x === 'object' ? x : {}) as Record<string, unknown>)

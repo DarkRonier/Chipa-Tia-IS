@@ -391,7 +391,7 @@ comedor no se cierra con mesas abiertas o con pagos parciales (`409 mesas_abiert
 
 | Método | Ruta | Cuerpo / consulta | Respuesta |
 |---|---|---|---|
-| GET | `/caja` | — | `Caja \| null` (la abierta, con totales por medio y movimientos) |
+| GET | `/caja` | — | `Caja \| null` (la abierta, con totales por medio y movimientos; `deOtroDia: true` si se abrió un día anterior) |
 | POST | `/caja/abrir` | `{ fondoInicial }` | `Caja` (`409` si ya hay una abierta) |
 | POST | `/caja/movimientos` | `{ tipo: ingreso \| retiro, concepto, importe, medio? }` | `Caja` |
 | POST | `/caja/movimientos/:id/anular` | `{ motivo }` (solo los cargados a mano) | `Caja` |
@@ -402,7 +402,7 @@ comedor no se cierra con mesas abiertas o con pagos parciales (`409 mesas_abiert
 | GET | `/ventas/productos` | — | `ProductoVenta[]` (con precio y `stock` en el depósito de la caja: «Venta frente» o «Venta comedor»; la del comedor lista solo las categorías que recibe Venta comedor, con el «Buffet por kilo»; la del frente no lo lista). No pide `stock.ver` |
 | GET | `/ventas` | `?caja&desde&hasta` (cada caja, por defecto la suya abierta) · cajero y admin | `Venta[]` |
 | GET | `/ventas/:id` | — | `Venta` |
-| POST | `/ventas` | `PedidoVenta`: `{ items: [{ productoId, cantidad } \| { productoId: 'prod-buffet-kilo', pesoGramos }], descuento?, motivoDescuento?, medio \| pagos: [{ medio, importe, banco?, chequeNumero? }], recibido?, clienteNombre?, clienteRuc? }` (`pagos`: cobro híbrido, las partes suman justo el total; `recibido` se compara con la parte en efectivo; `pesoGramos`: lo que marca la balanza, se resta el plato vacío y queda un renglón por plato con `pesoGramos` neto, cantidad 1 y el precio del kilo; solo en la caja del comedor) | `Venta` · solo cajero y caja comedor |
+| POST | `/ventas` | `PedidoVenta`: `{ items: [{ productoId, cantidad } \| { productoId: 'prod-buffet-kilo', pesoGramos }], descuento?, motivoDescuento?, medio \| pagos: [{ medio, importe, banco?, chequeNumero? }], recibido?, clienteNombre?, clienteRuc? }` (`pagos`: cobro híbrido, las partes suman justo el total; `recibido` se compara con la parte en efectivo; `pesoGramos`: lo que marca la balanza, se resta el plato vacío y queda un renglón por plato con `pesoGramos` neto, cantidad 1 y el precio del kilo; solo en la caja del comedor) | `Venta` · solo cajero y caja comedor (`409 caja_de_otro_dia` si la caja abierta es de un día anterior: «Esta caja se abrió el 09/12. Cerrala (contá el efectivo) y abrí una nueva para vender hoy.») |
 | POST | `/ventas/:id/anular` | `{ motivo }` (solo con la caja abierta; devuelve el stock al mismo depósito y lote y anula la factura) · solo admin (`403` «…la anula el administrador: pedíselo.») | `Venta` |
 | GET | `/factura/config?talonario=` | — (`frente`, `comedor` o `chipasticks`; sin decir, `comedor`) | `ConfigFactura` del talonario (timbrado, vigencia, prefijo, primer y último número y posiciones en mm; la hoja es siempre oficio 216 × 330 mm con original y duplicado) |
 | GET | `/factura/proxima?talonario=` | — · admin | `{ numero, numeroCompleto }`: la próxima factura que va a salir de ese talonario |
@@ -423,6 +423,9 @@ balanza: se escribe el peso). Cada renglón de una mesa puede ser de un `comensa
 pagos parciales quedan en la cuenta; al completar el total se registra **una** venta con todos los renglones (cada
 plato con `pesoGramos`, `comensal`) y todas las partes de cobro (`Venta.mesa` = nombre de la mesa), se descuenta de
 «Venta comedor» lo que va por unidad y la mesa queda libre. Todo pide la caja del comedor abierta (`409 caja_cerrada`).
+Si la caja del comedor quedó abierta de un día anterior, `POST /mesas/:id/items` responde `409 caja_de_otro_dia`; las
+mesas que quedaron abiertas se corrigen, se liberan y se cobran igual (para poder cerrar), y esa venta lleva el `dia` de
+la caja.
 Ver: `mesas.operar` (caja comedor) o el administrador; cargar y cobrar: solo `mesas.operar`.
 
 | Método | Ruta | Cuerpo / consulta | Respuesta |

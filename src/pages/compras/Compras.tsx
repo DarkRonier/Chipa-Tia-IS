@@ -3,7 +3,7 @@
 // miran), «Todas las compras» y, para supervisor y administrador, «Resumen» (reporte simple con Excel).
 // Los proveedores tienen su propio menú (/proveedores).
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { get, patch, post } from '../../cliente/api'
 import { useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
@@ -39,13 +39,16 @@ export default function Compras() {
   const pedida = params.get('ver')
   const pestana: Pestana = pestanas.some(([p]) => p === pedida) ? (pedida as Pestana) : 'pendientes'
   const nueva = params.get('nueva')
+  // Se anuló una compra desde esta pantalla (evaluación ronda 4): el cartel de «Compra guardada» ya no vale.
+  const anulada = params.get('anulada')
   // Viene de la cuenta de un proveedor: la lista arranca filtrada por él.
   const proveedor = params.get('proveedor') ?? ''
   return (
     <>
       <Volver titulo="Compras" icono={<Icono nombre="compras" />}
         accion={<Link to="/compras/nueva" className="btn-primario btn-accion">+ Nueva compra</Link>} />
-      {nueva && pestana === 'pendientes' && (
+      {anulada && <Aviso tipo="ok">Compra anulada: se descontó del stock.</Aviso>}
+      {nueva && !anulada && pestana === 'pendientes' && (
         <Aviso tipo="ok">
           Compra guardada: lo comprado ya suma al stock y quedó pendiente de pago
           {puede('compras.pagar') ? '. Tocala para marcar el pago.' : '. El pago lo marcan el supervisor o el administrador.'}
@@ -586,6 +589,8 @@ function agruparPagos(pagos: PagoProveedor[]): PagoProveedor[][] {
 }
 
 function Pagos({ compra }: { compra: Compra }) {
+  const { pathname } = useLocation()
+  const [, setParams] = useSearchParams()
   const hoy = diaPY()
   const [partes, setPartes] = useState<ParteForm[]>(() => [parteNueva()])
   const [diaPago, setDiaPago] = useState(hoy)
@@ -609,6 +614,15 @@ function Pagos({ compra }: { compra: Compra }) {
     if (await anular.ejecutar(ruta)) {
       setAnulando(null)
       setMotivo('')
+      // En Compras, la compra anulada reemplaza el cartel de «Compra guardada» (sale `nueva` de la dirección).
+      if (ruta === `/compras/${compra.id}/anular` && pathname === '/compras') {
+        setParams((p) => {
+          const q = new URLSearchParams(p)
+          q.delete('nueva')
+          q.set('anulada', compra.id)
+          return q
+        }, { replace: true })
+      }
     }
   }
   const pedirMotivo = (clave: string, ruta: string, texto: string) =>

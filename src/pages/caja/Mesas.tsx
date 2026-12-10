@@ -94,7 +94,8 @@ export function PesarPlato({ config, alAgregar, enviando, texto = 'Agregar plato
 /** Cada cuánto se actualizan solas las mesas que mira el administrador (y el aviso de la caja del comedor cerrada). */
 export const SEGUNDOS_REFRESCO_MESAS = 15
 
-export default function TableroMesas() {
+/** `soloCobrar`: la caja del comedor quedó abierta de otro día; las mesas abiertas se cobran o liberan, pero no se carga nada nuevo. */
+export default function TableroMesas({ soloCobrar = false }: { soloCobrar?: boolean } = {}) {
   const puede = usePuede()
   const opera = puede('mesas.operar')
   const mesas = useConsulta<Mesa[]>('/mesas')
@@ -136,7 +137,7 @@ export default function TableroMesas() {
               {lista.map((m) => <TarjetaMesa key={m.id} mesa={m} elegida={m.id === elegida} alElegir={() => { setElegida(m.id); setCobrada(null) }} />)}
             </div>
             {mesa && config.datos && (
-              <CuentaDeMesa key={mesa.id} mesa={mesa} config={config.datos} opera={opera}
+              <CuentaDeMesa key={mesa.id} mesa={mesa} config={config.datos} opera={opera} soloCobrar={soloCobrar}
                 alVolver={() => setElegida(null)} alCobrar={(v) => { setCobrada(v); setElegida(null) }} />
             )}
           </div>
@@ -174,8 +175,8 @@ function descripcion(i: ItemMesa) {
   return i.pesoGramos !== null ? `Plato de ${textoPeso(i.pesoGramos)}` : `${i.cantidad} × ${i.nombre}`
 }
 
-function CuentaDeMesa({ mesa, config, opera, alVolver, alCobrar }: {
-  mesa: Mesa; config: ConfigComedor; opera: boolean; alVolver: () => void; alCobrar: (v: Venta) => void
+function CuentaDeMesa({ mesa, config, opera, soloCobrar, alVolver, alCobrar }: {
+  mesa: Mesa; config: ConfigComedor; opera: boolean; soloCobrar: boolean; alVolver: () => void; alCobrar: (v: Venta) => void
 }) {
   const consulta = useConsulta<CuentaMesa | null>(`/mesas/${mesa.id}/cuenta`)
   const productos = useConsulta<ProductoVenta[]>(opera ? '/ventas/productos' : null)
@@ -217,7 +218,7 @@ function CuentaDeMesa({ mesa, config, opera, alVolver, alCobrar }: {
         </div>
       )}
 
-      {opera && (
+      {opera && !soloCobrar && (
         <>
           <div className="campo">
             <span>¿De quién es lo que cargás?</span>
@@ -256,13 +257,13 @@ function CuentaDeMesa({ mesa, config, opera, alVolver, alCobrar }: {
               </div>
             </details>
           )}
-          <Aviso>{cargar.error ?? pasar.error ?? quitar.error ?? liberar.error}</Aviso>
         </>
       )}
+      {opera && <Aviso>{cargar.error ?? pasar.error ?? quitar.error ?? liberar.error}</Aviso>}
 
       <ConDatos consulta={consulta}>
         {(c) => !c ? (
-          <p className="suave">{opera ? 'Mesa libre. Pesá el primer plato para abrirla.' : 'Mesa libre.'}</p>
+          <p className="suave">{opera && !soloCobrar ? 'Mesa libre. Pesá el primer plato para abrirla.' : 'Mesa libre.'}</p>
         ) : (
           <>
             {c.items.length ? (

@@ -983,6 +983,8 @@ export interface Caja {
   /** Solo en el detalle. */
   movimientos?: MovimientoCaja[]
   arqueos?: Arqueo[]
+  /** Solo en GET /caja: se abrió un día anterior; hasta cerrarla no se vende ni se carga a las mesas. */
+  deOtroDia?: boolean
 }
 
 // ---------- Ventas (M11) y factura (M12) ----------

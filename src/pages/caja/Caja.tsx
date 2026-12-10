@@ -6,7 +6,8 @@
 // tiene además las mesas y el pesaje del buffet por kilo (./Mesas.tsx). El administrador elige cuál mira arriba.
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { post } from '../../cliente/api'
+import { ErrorDeApi, post } from '../../cliente/api'
+import { claveBorradorVenta, guardarBorradorVenta, leerBorradorVenta, type PlatoVenta } from '../../cliente/borrador-venta'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import { imprimir, nombreSeguro } from '../../cliente/imprimir'
 import { usePuede, useUsuario } from '../../cliente/sesion'
@@ -73,7 +74,8 @@ export default function Caja() {
   return (
     <>
       <div className="titulo"><span className="icono-titulo"><Icono nombre="caja" /></span><h1>{eligePunto || punto === 'frente' ? 'Caja' : NOMBRE_PUNTO_CAJA[punto]}</h1></div>
-      <Avisos tipos={['caja_sin_cerrar']} />
+      {/* Con la caja de otro día a la vista, el aviso de abajo (con el botón al cierre) reemplaza a este. */}
+      {!(necesitaCaja && !eligePunto && caja.datos?.deOtroDia) && <Avisos tipos={['caja_sin_cerrar']} />}
       {eligePunto && pestana !== 'factura' && pestana !== 'historial' && (
         <div className="segmentado" role="tablist" aria-label="Qué caja">
           {PUNTOS_CAJA.map((pu) => (
@@ -92,8 +94,9 @@ export default function Caja() {
         <ConDatos consulta={caja}>
           {(c) => !c ? (cerrada ? <ResumenCierre caja={cerrada} alAbrirOtra={() => setCerrada(null)} /> : <AbrirCaja punto={punto} />) : (
             <>
-              {pestana === 'mesas' && <TableroMesas />}
-              {pestana === 'vender' && <Vender punto={punto} />}
+              {c.deOtroDia && <CajaDeOtroDia caja={c} enElCierre={pestana === 'caja'} conMesas={pestana === 'mesas'} alIrAlCierre={() => ir('caja')} />}
+              {pestana === 'mesas' && <TableroMesas soloCobrar={!!c.deOtroDia} />}
+              {pestana === 'vender' && !c.deOtroDia && <Vender punto={punto} alCajaDeOtroDia={recargarCaja} />}
               {pestana === 'ventas' && <VentasDeLaCaja cajaId={c.id} />}
               {pestana === 'caja' && <EstadoCaja caja={c} alCerrar={setCerrada} />}
             </>
@@ -135,6 +138,23 @@ function CampoImporte({ etiqueta, valor, onChange, autoFocus }: { etiqueta: stri
   )
 }
 
+/**
+ * La caja quedó abierta desde otro día (evaluación ronda 4, hallazgo 1): hasta cerrarla no se vende ni se carga a las
+ * mesas (el servidor responde 409 con el mismo texto); las mesas que quedaron abiertas se cobran o liberan igual.
+ */
+function CajaDeOtroDia({ caja, enElCierre, conMesas, alIrAlCierre }: { caja: TipoCaja; enElCierre: boolean; conMesas: boolean; alIrAlCierre: () => void }) {
+  return (
+    <div className="tarjeta caja-otro-dia" role="alert">
+      <p>
+        <strong>Esta caja se abrió el {diaLegible(caja.dia).slice(0, 5)}.</strong>{' '}
+        {enElCierre ? 'Contá el efectivo y cerrala acá abajo; después abrí una nueva para vender hoy.' : 'Cerrala (contá el efectivo) y abrí una nueva para vender hoy.'}
+        {conMesas && ' Las mesas que quedaron abiertas se pueden cobrar o liberar antes de cerrar; no se les puede cargar nada nuevo.'}
+      </p>
+      {!enElCierre && <button type="button" className="btn-primario" onClick={alIrAlCierre}>Ir a Caja y cierre</button>}
+    </div>
+  )
+}
+
 /** Las rutas de la caja llevan cuál es (la API la ignora para el cajero y Caja Comedor, que tienen la suya). */
 const deCaja = (ruta: string, punto: PuntoCaja) => `${ruta}?punto=${punto}`
 
@@ -156,25 +176,40 @@ function AbrirCaja({ punto }: { punto: PuntoCaja }) {
 
 // ---------- Vender (M11) ----------
 
-/** Un plato pesado en la venta rápida del comedor: lo que marcó la balanza y lo que se cobra. */
-interface PlatoVenta { clave: number; bruto: number; neto: number; monto: number }
 let siguientePlato = 1
 
-function Vender({ punto }: { punto: PuntoCaja }) {
+function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia: () => void }) {
   const puede = usePuede()
+  const { id: usuarioId } = useUsuario()
+  const claveBorrador = claveBorradorVenta(usuarioId, punto)
+  const [borrador] = useState(() => {
+    const b = leerBorradorVenta(claveBorrador)
+    if (b) siguientePlato = Math.max(siguientePlato, ...b.platos.map((x) => x.clave + 1))
+    return b
+  })
+  const [recuperada, setRecuperada] = useState(borrador !== null)
   const productos = useConsulta<ProductoVenta[]>('/ventas/productos')
   const config = useConsulta<ConfigComedor>(punto === 'comedor' ? '/comedor/config' : null)
   const [buscar, setBuscar] = useState('')
-  const [carrito, setCarrito] = useState<Map<string, number>>(new Map())
-  const [platos, setPlatos] = useState<PlatoVenta[]>([])
-  const [descuento, setDescuento] = useState(0)
-  const [motivoDescuento, setMotivoDescuento] = useState('')
+  const [carrito, setCarrito] = useState<Map<string, number>>(() => new Map(borrador?.carrito ?? []))
+  const [platos, setPlatos] = useState<PlatoVenta[]>(borrador?.platos ?? [])
+  const [descuento, setDescuento] = useState(borrador?.descuento ?? 0)
+  const [motivoDescuento, setMotivoDescuento] = useState(borrador?.motivoDescuento ?? '')
   const [partes, setPartes] = useState<ParteForm[]>(() => [parteNueva()])
   const [recibido, setRecibido] = useState(0)
-  const [cliente, setCliente] = useState({ nombre: '', ruc: '', direccion: '' })
-  const [conCliente, setConCliente] = useState(false)
+  const [cliente, setCliente] = useState(borrador?.cliente ?? { nombre: '', ruc: '', direccion: '' })
+  const [conCliente, setConCliente] = useState(borrador?.conCliente ?? false)
   const [hecha, setHecha] = useState<Venta | null>(null)
-  const vender = useAccion((p: PedidoVenta) => post<Venta>('/ventas', p))
+  const vender = useAccion((p: PedidoVenta) => post<Venta>('/ventas', p).catch((e: unknown) => {
+    // La caja quedó de ayer mientras la pantalla estaba abierta: se recarga y aparece el aviso con el botón al cierre.
+    if (e instanceof ErrorDeApi && e.codigo === 'caja_de_otro_dia') alCajaDeOtroDia()
+    throw e
+  }))
+  // Cada cambio de la venta en curso queda en el borrador; vacía (cobrada o descartada), se borra.
+  useEffect(() => {
+    const hay = carrito.size > 0 || platos.length > 0
+    guardarBorradorVenta(claveBorrador, hay ? { carrito: [...carrito.entries()], platos, descuento, motivoDescuento, cliente, conCliente } : null)
+  }, [claveBorrador, carrito, platos, descuento, motivoDescuento, cliente, conCliente])
   const factura = useFactura()
   const detalle = useRef<HTMLDivElement>(null)
 
@@ -219,6 +254,7 @@ function Vender({ punto }: { punto: PuntoCaja }) {
     return true
   }
   const limpiar = () => {
+    setRecuperada(false)
     setCarrito(new Map())
     setPlatos([])
     setDescuento(0)
@@ -257,6 +293,14 @@ function Vender({ punto }: { punto: PuntoCaja }) {
 
   return (
     <>
+      {recuperada && cantidad > 0 && (
+        <div className="tarjeta recuperada">
+          <Aviso tipo="ok">
+            Recuperamos la venta que quedó sin cobrar ({cantidad} {cantidad === 1 ? 'producto' : 'productos'} · {gs(total)}). Todavía no se cobró: revisala y cobrala, o descartala.
+          </Aviso>
+          <button type="button" className="btn-secundario" onClick={limpiar}>Descartar esa venta</button>
+        </div>
+      )}
       {hecha && (
         <div className="tarjeta">
           <Aviso tipo="ok">

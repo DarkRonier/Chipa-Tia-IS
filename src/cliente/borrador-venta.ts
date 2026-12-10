@@ -1,0 +1,50 @@
+// Borrador local de la venta en curso de la caja (evaluación ronda 4, hallazgo 2).
+import type { PuntoCaja } from '../shared/tipos'
+
+/** Un plato pesado en la venta rápida del comedor: lo que marcó la balanza y lo que se cobra. */
+export interface PlatoVenta { clave: number; bruto: number; neto: number; monto: number }
+
+/**
+ * Borrador de la venta en curso (evaluación ronda 4, hallazgo 2): lo cargado y todavía sin cobrar queda en este
+ * navegador, por usuario y por caja, y vuelve si la sesión vence o se recarga la página. Es solo una lista de productos:
+ * no registra nada en el servidor ni guarda cómo se iba a pagar.
+ */
+export interface BorradorVenta {
+  carrito: [string, number][]
+  platos: PlatoVenta[]
+  descuento: number
+  motivoDescuento: string
+  cliente: { nombre: string; ruc: string; direccion: string }
+  conCliente: boolean
+}
+export const claveBorradorVenta = (usuarioId: string, punto: PuntoCaja) => `chipa-tia-venta:${usuarioId}:${punto}`
+
+export function leerBorradorVenta(clave: string): BorradorVenta | null {
+  try {
+    const b = JSON.parse(localStorage.getItem(clave) ?? 'null') as Partial<BorradorVenta> | null
+    if (!b || !Array.isArray(b.carrito) || !Array.isArray(b.platos)) return null
+    const carrito = b.carrito.filter((x): x is [string, number] => Array.isArray(x) && typeof x[0] === 'string' && Number.isInteger(x[1]) && x[1] > 0)
+    const platos = b.platos.filter((x) => x && [x.clave, x.bruto, x.neto, x.monto].every((n) => typeof n === 'number'))
+    if (!carrito.length && !platos.length) return null
+    const c = b.cliente
+    return {
+      carrito, platos,
+      descuento: typeof b.descuento === 'number' && b.descuento > 0 ? b.descuento : 0,
+      motivoDescuento: typeof b.motivoDescuento === 'string' ? b.motivoDescuento : '',
+      cliente: { nombre: String(c?.nombre ?? ''), ruc: String(c?.ruc ?? ''), direccion: String(c?.direccion ?? '') },
+      conCliente: b.conCliente === true,
+    }
+  } catch {
+    return null
+  }
+}
+
+export function guardarBorradorVenta(clave: string, b: BorradorVenta | null) {
+  try {
+    if (b) localStorage.setItem(clave, JSON.stringify(b))
+    else localStorage.removeItem(clave)
+  } catch {
+    // sin almacenamiento: la venta en curso dura lo que la pantalla
+  }
+}
+

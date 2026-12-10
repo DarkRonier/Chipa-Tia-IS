@@ -21,7 +21,7 @@ import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
 import { requiere, soloSuper } from '../sesion'
 import { booleano, cuerpo, texto, textoOpcional } from '../validar'
 import {
-  cajaAbierta, cajaCerradaError, controlarVendible, esCajaCerrada, guardarTara, leerCliente, leerCobro, leerTara, medioPrincipal, pesoNeto,
+  cajaAbierta, cajaCerradaError, controlarCajaDelDia, controlarVendible, esDeOtroDia, esCajaCerrada, guardarTara, leerCliente, leerCobro, leerTara, medioPrincipal, pesoNeto,
   productosDeVenta, sentenciasVenta, unaVenta, type LineaVenta,
 } from './caja'
 
@@ -243,6 +243,7 @@ rutasMesas.post('/mesas/:id/items', operar, async (c) => {
   if (!mesa.activa) throw conflicto('mesa_inactiva', `La ${mesa.nombre} está desactivada.`)
   const caja = await cajaAbierta(db, 'comedor')
   if (!caja) throw cajaCerradaError()
+  controlarCajaDelDia(caja, 'cargar las mesas de hoy')
   const comensal = leerComensal(b.comensal)
   const porPeso = b.pesoGramos !== undefined && b.pesoGramos !== null
   const productoId = porPeso ? PRODUCTO_KILO : texto(b.productoId, 'el producto', { max: 100 })
@@ -358,7 +359,10 @@ rutasMesas.post('/mesas/:id/pagos', operar, async (c) => {
   if (debe <= 0) throw invalido(comensal ? `${comensal} ya pagó lo suyo.` : 'La mesa ya está paga.')
   const { partes, recibido } = leerCobro(b, debe)
   const registro = nuevoId()
-  const { fecha, dia } = ahora()
+  // Una mesa que quedó abierta en la caja de ayer se cobra igual (para poder cerrarla), y la venta va al día de esa caja:
+  // así «Cajas» y «Ventas» de ese día coinciden (evaluación ronda 4, hallazgo 1).
+  const { fecha, dia: hoy } = ahora()
+  const dia = esDeOtroDia(caja) ? caja.dia : hoy
   const sentencias: SentenciaD1[] = partes.map((x, i) => sentencia(
     db,
     `INSERT INTO mesa_pagos (id, cuenta_id, registro, orden, comensal, medio, importe, banco, cheque_numero, recibido, usuario_id, fecha)

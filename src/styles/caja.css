@@ -110,3 +110,11 @@
 .lista-mesas > li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; padding: 0.4rem 0; border-bottom: 1px solid var(--borde); }
 .lista-mesas > li.apagado strong { color: var(--suave); }
 .acciones-mesa { display: inline-flex; gap: 0.3rem; flex-wrap: wrap; }
+
+/* Caja abierta desde otro día (evaluación ronda 4): arriba de Vender, Mesas y Caja y cierre, con el botón al cierre.
+   Y el aviso de la venta recuperada (borrador local) con su botón para descartarla. */
+.tarjeta.caja-otro-dia { background: var(--aviso); border-left: 4px solid var(--marca); }
+.tarjeta.caja-otro-dia, .tarjeta.recuperada { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; }
+.caja-otro-dia > p, .recuperada > .ok { margin: 0; flex: 1 1 18rem; }
+.caja-otro-dia > button, .recuperada > button { width: auto; flex: 0 0 auto; }
+@media (max-width: 600px) { .caja-otro-dia > button, .recuperada > button { width: 100%; } }
