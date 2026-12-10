@@ -33,7 +33,10 @@ export async function todasLasAlertas(db: BaseD1, sector: SectorId | null, rol: 
     ve('maquinas.ver') ? alertasIncidencias(db, sector) : nada,
     ve('maquinas.ver') ? alertasTemperatura(db, sector) : nada,
   ])
-  return [...caja, ...fijos, ...compras, ...temperaturas, ...incidencias, ...lotes, ...limpieza]
+  const todos = [...caja, ...fijos, ...compras, ...temperaturas, ...incidencias, ...lotes, ...limpieza]
+  // En la vista de un sector (también el administrador mirando un sector), solo los avisos de ese sector: nada de
+  // gastos fijos, caja ni pagos a proveedores (revisión 2026-11-30, M3).
+  return sector ? todos.filter((a) => a.sector === sector) : todos
 }
 
 rutasAlertas.get('/alertas', async (c) => {

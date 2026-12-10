@@ -120,6 +120,9 @@ div.compra-cabeza { cursor: default; }
 .renglon-acciones { grid-area: acc; width: 40px; display: flex; justify-content: center; }
 .renglon-lote { grid-area: lote; display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; font-size: 0.85rem; color: var(--suave); }
 .renglon-lote .campo { margin: 0; }
+.renglon-deposito { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; }
+.renglon-deposito .segmentado { margin: 0; }
+.renglon-deposito .segmentado button { flex: none; min-height: 40px; padding: 0.3rem 0.8rem; white-space: nowrap; }
 .renglon.vacio .renglon-cantidad, .renglon.vacio .renglon-precio { opacity: 0.45; }
 .renglon input { min-height: 44px; }
 .renglon-cantidad input, .renglon-precio input { text-align: right; font-variant-numeric: tabular-nums; }
@@ -188,10 +191,21 @@ div.compra-cabeza { cursor: default; }
 .tabla-tarjetas > tbody > tr.se-abre { cursor: pointer; }
 .tabla-tarjetas > tbody > tr.se-abre:hover > td { background: var(--marca-claro); }
 .tabla-tarjetas .sin-cortar { white-space: nowrap; }
-.tabla-tarjetas .texto-largo { max-width: 18rem; overflow-wrap: anywhere; }
+.tabla-tarjetas .texto-largo { max-width: 18rem; overflow-wrap: break-word; }
 .tabla-tarjetas .positivo { color: var(--ok); }
 .tabla-tarjetas .negativo { color: var(--error); }
 .prov-buscar { max-width: 420px; margin-bottom: 0.75rem; }
+/* Tableta y compu chica (con el menú al costado): los botones con palabra bajan de renglón dentro de su celda antes que
+   ensanchar la tabla y la página. Desde 1280 px entran en fila. */
+@media (min-width: 721px) and (max-width: 1279px) {
+  .tabla-tarjetas td .acciones-icono { flex-wrap: wrap; }
+}
+/* Lista de compras (muchas columnas): en tableta se desliza de costado dentro de su marco, sin ensanchar la página. En
+   el celular el marco no hace nada (cada compra es una tarjeta). */
+@media (min-width: 721px) {
+  .tabla-marco { position: relative; overflow-x: auto; border-radius: 12px; box-shadow: var(--sombra); }
+  .tabla-marco > .tabla { box-shadow: none; }
+}
 @media (max-width: 720px) {
   .tabla.tabla-tarjetas, .tabla-tarjetas > tbody { display: block; background: none; box-shadow: none; border-radius: 0; overflow: visible; }
   .tabla-tarjetas > thead { display: none; }
@@ -212,6 +226,10 @@ div.compra-cabeza { cursor: default; }
   .tabla-tarjetas > tbody > tr.fila-detalle { display: block; border: 1px solid var(--borde); border-top: none; border-radius: 0 0 12px 12px; background: var(--fondo); }
   .tabla-tarjetas > tbody > tr.fila-detalle > td { display: block; }
   .tabla-tarjetas .texto-largo { max-width: none; }
+  /* Botones con palabra («Editar · Desactivar · Cuenta»): no entran al lado del nombre, van en un renglón propio al pie
+     de la tarjeta y bajan de renglón si hace falta. */
+  .tabla-tarjetas > tbody > tr > td.acciones:has(.con-palabra) { grid-column: 1 / -1; grid-row: auto; margin-top: 0.45rem; }
+  .tabla-tarjetas td .acciones-icono { flex-wrap: wrap; }
 }
 
 /* Marcar todo en limpieza: el símbolo de la marca como botón chico. */
@@ -223,11 +241,12 @@ div.compra-cabeza { cursor: default; }
 .parte-pago { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6rem; align-items: end; }
 .partes-pago.venta .parte-pago { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .parte-pago input, .parte-pago select { min-width: 0; width: 100%; }
+/* Con varias partes: un renglón de arriba propio para «Parte N» y «Quitar», así el botón no tapa el título de ningún campo. */
 .parte-pago.con-borde {
-  position: relative; padding: 1.5rem 3.4rem 0.7rem 0.7rem; border: 1px solid var(--borde); border-radius: 10px;
+  position: relative; padding: 3.1rem 0.7rem 0.7rem; border: 1px solid var(--borde); border-radius: 10px;
 }
-.parte-titulo { position: absolute; top: 0.35rem; left: 0.7rem; font-size: 0.78rem; font-weight: 700; color: var(--suave); }
-.parte-pago .parte-quitar { position: absolute; top: 0.5rem; right: 0.5rem; }
+.parte-titulo { position: absolute; top: 1rem; left: 0.7rem; font-size: 0.78rem; font-weight: 700; color: var(--suave); }
+.parte-pago .parte-quitar { position: absolute; top: 0.4rem; right: 0.4rem; }
 .parte-resto {
   display: flex; align-items: center; gap: 0.3rem; min-height: 44px; padding: 0 0.7rem; border-radius: 8px;
   background: var(--neutro); font-weight: 700;
@@ -264,3 +283,21 @@ div.compra-cabeza { cursor: default; }
   .prov-cifras .cifra strong { font-size: 1.35rem; }
   .prov-pagar > .btn-primario.btn-accion { width: 100%; }
 }
+
+/* I16 (revisión del 30/11): cada renglón cargado tiene su botón «Quitar» (además del clic derecho). */
+.renglon { grid-template-columns: 1fr 1fr; grid-template-areas: "prod prod" "cant precio" "acc sub" "lote lote"; }
+.renglon-acciones { width: auto; justify-content: flex-start; }
+.renglon.con-menu .btn-quitar-renglon { color: #fff; background: var(--error); border-color: var(--error); }
+@media (min-width: 720px) {
+  .renglon { grid-template-columns: minmax(0, 1fr) 120px 150px 120px 104px; grid-template-areas: "prod cant precio sub acc" "lote lote lote lote lote"; }
+  .renglon-acciones { justify-content: flex-end; }
+}
+.modal .btn-secundario.peligro { color: var(--error); border-color: var(--error); }
+
+/* Compra recuperada (borrador local, Mati 10/12): el aviso y el botón para descartarla, en una fila. */
+.tarjeta.compra-recuperada { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; }
+.compra-recuperada > .ok { margin: 0; flex: 1 1 18rem; }
+.compra-recuperada > button { width: auto; flex: 0 0 auto; }
+@media (max-width: 600px) { .compra-recuperada > button { width: 100%; } }
+.compra-recuperada > a { flex: 0 0 auto; }
+@media (max-width: 600px) { .compra-recuperada > a { width: 100%; text-align: center; } }

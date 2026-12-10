@@ -1,13 +1,18 @@
 // C03–C04: el administrador revisa los registros de producción del sector elegido en la pantalla y corrige
 // cantidades. La diferencia de lo guardado ajusta el stock y queda anotado quién corrigió y cuándo.
+// La misma pantalla, en /sector/registros, es «Mis cargas» de cada sector: ve lo suyo y corrige solo lo que cargó él
+// mismo, el mismo día y dentro de las 2 horas (ver `puedeCorregirPropia` en src/shared/permisos.ts).
+import { cifra } from '../../shared/dinero'
 import { useState } from 'react'
 import { patch } from '../../cliente/api'
+import { useCategorias, useDepositos } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
-import { usePuede } from '../../cliente/sesion'
+import { usePuede, useUsuario } from '../../cliente/sesion'
+import { MINUTOS_CORRECCION_PROPIA, puedeCorregirPropia } from '../../shared/permisos'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { SelectorSector, useSectorActivo } from '../../components/Layout'
 import { diaPY, fechaHoraPY, inicioDeMes, sumarDias } from '../../shared/hora'
-import { cantidadConUnidad, textoUsoMP, type Produccion, type Producto, type Turno } from '../../shared/tipos'
+import { cantidadConUnidad, textoNoRecibeEnCorreccion, textoUsoMP, type Produccion, type Producto, type Turno } from '../../shared/tipos'
 import '../../styles/produccion.css'
 import BotonIcono from '../../components/BotonIcono'
 
@@ -31,6 +36,18 @@ export default function Registros() {
   const rangoMal = !!desde && !!hasta && desde > hasta
   const consulta = useConsulta<Produccion[]>(rangoMal ? null : '/producciones', { sector: sector.id, desde, hasta })
   const productos = useConsulta<Producto[]>('/productos', { sector: sector.id })
+  const depositos = useDepositos()
+  const categorias = useCategorias()
+  // Ronda 3: lo que se agrega al horno en una corrección tiene que entrar en el depósito de venta de la carga, que no se
+  // cambia. Si no entra, la fila lo dice antes de guardar, con lo que sí se puede hacer (el servidor dice lo mismo).
+  const otros = categorias.lista.find((c) => c.sistema)?.id ?? ''
+  const noRecibe: NoRecibe = (ventaId, producto) => {
+    const venta = depositos.venta.find((d) => d.id === ventaId)
+    if (!venta || !categorias.datos || producto.sinStock || venta.categorias.includes(producto.categoriaId ?? otros)) return null
+    const cat = producto.categoriaId ?? otros
+    const otra = depositos.venta.find((d) => d.id !== venta.id && d.categorias.includes(cat))
+    return textoNoRecibeEnCorreccion(venta.nombre, categorias.nombre(cat) || 'Otros', 1, otra?.nombre ?? null, sector.conLotes)
+  }
   const [colCocinado, colGuardado] = columnas(sector.conLotes)
 
   const elegido = (['hoy', 'semana', 'mes'] as Rango[]).find((r) => {
@@ -75,12 +92,12 @@ export default function Registros() {
             ) : (
               <>
                 <p className="suave chico">
-                  {lista.length} {lista.length === 1 ? 'registro' : 'registros'} ·{' '}
-                  {lista.reduce((s, p) => s + p.items.reduce((a, i) => a + i.cocinado, 0), 0)} {colCocinado.toLowerCase()} ·{' '}
-                  {lista.reduce((s, p) => s + p.items.reduce((a, i) => a + i.guardado, 0), 0)} {colGuardado.toLowerCase()}
+                  {cifra(lista.length)} {lista.length === 1 ? 'registro' : 'registros'} ·{' '}
+                  {cifra(lista.reduce((s, p) => s + p.items.reduce((a, i) => a + i.cocinado, 0), 0))} {colCocinado.toLowerCase()} ·{' '}
+                  {cifra(lista.reduce((s, p) => s + p.items.reduce((a, i) => a + i.guardado, 0), 0))} {colGuardado.toLowerCase()}
                 </p>
                 {lista.map((p) => (
-                  <Tarjeta key={p.id} p={p} productos={productos.datos ?? []} conLotes={sector.conLotes} />
+                  <Tarjeta key={p.id} p={p} productos={productos.datos ?? []} conLotes={sector.conLotes} noRecibe={noRecibe} nombreDeposito={depositos.nombre} />
                 ))}
               </>
             )
@@ -90,6 +107,9 @@ export default function Registros() {
     </>
   )
 }
+
+/** Texto de por qué el depósito de venta no recibe ese producto en una corrección, o null si lo recibe. */
+type NoRecibe = (ventaId: string, producto: Producto) => string | null
 
 interface Fila {
   productoId: string
@@ -108,7 +128,9 @@ function leer(v: string): number | null {
 
 const conSigno = (n: number) => (n > 0 ? `+${n}` : `−${-n}`)
 
-function Tarjeta({ p, productos, conLotes }: { p: Produccion; productos: Producto[]; conLotes: boolean }) {
+function Tarjeta({ p, productos, conLotes, noRecibe, nombreDeposito }: {
+  p: Produccion; productos: Producto[]; conLotes: boolean; noRecibe: NoRecibe; nombreDeposito: (id: string) => string
+}) {
   const [filas, setFilas] = useState<Fila[] | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const [hecho, setHecho] = useState(false)
@@ -116,7 +138,10 @@ function Tarjeta({ p, productos, conLotes }: { p: Produccion; productos: Product
     patch<Produccion>(`/producciones/${p.id}`, { items }))
   const [colCocinado, colGuardado] = columnas(conLotes)
   const editando = filas !== null
-  const puedeCorregir = usePuede()('produccion.corregir')
+  const puede = usePuede()
+  const usuario = useUsuario()
+  const propia = puede('produccion.corregir_propia')
+  const puedeCorregir = puede('produccion.corregir') || (propia && puedeCorregirPropia(p, usuario.id))
 
   const empezar = () => {
     setHecho(false)
@@ -139,13 +164,23 @@ function Tarjeta({ p, productos, conLotes }: { p: Produccion; productos: Product
     return igual ? [] : [{ productoId: f.productoId, productoNombre: f.productoNombre, cocinado, guardado, difCocinado: cocinado - (antes?.cocinado ?? 0), diferencia: guardado - (antes?.guardado ?? 0) }]
   })
   const invalidas = (filas ?? []).filter((f) => leer(f.cocinado) === null || leer(f.guardado) === null)
-  const efecto = cambios.filter((c) => c.diferencia !== 0 || c.difCocinado !== 0)
-  const paraAgregar = productos.filter((x) => x.activo && !(filas ?? []).some((f) => f.productoId === x.id))
+  /** Lo que pasa al horno (antes no tenía cocinado) y el depósito de venta de la carga no recibe: el texto, por producto. */
+  const problemaFila = (f: Fila): string | null => {
+    const cocinado = leer(f.cocinado)
+    if (!cocinado || p.items.find((i) => i.productoId === f.productoId)?.cocinado) return null
+    const x = productos.find((pr) => pr.id === f.productoId)
+    return x ? noRecibe(p.depositoVentaId, x) : null
+  }
+  const conProblema = (filas ?? []).map((f) => [f, problemaFila(f)] as const).filter((x): x is readonly [Fila, string] => x[1] !== null)
+  const efecto = cambios.filter((c) => (c.diferencia !== 0 || c.difCocinado !== 0) && !conProblema.some(([f]) => f.productoId === c.productoId))
+  // Solo lo que el sector elabora (I4, ronda 2): la materia prima y lo comprado no se producen.
+  const paraAgregar = productos.filter((x) => x.activo && x.tipo === 'elaborado' && x.sector === p.sector && !(filas ?? []).some((f) => f.productoId === x.id))
 
   const guardar = async () => {
     setAviso(null)
     if (invalidas.length) return setAviso(`Revisá ${invalidas[0].productoNombre}: las cantidades son números enteros, sin negativos.`)
     if (!cambios.length) return setAviso('No cambiaste ninguna cantidad.')
+    if (conProblema.length) return setAviso(`${conProblema[0][0].productoNombre}: ${conProblema[0][1]}`)
     const r = await corregir.ejecutar(cambios.map(({ productoId, cocinado, guardado }) => ({ productoId, cocinado, guardado })))
     if (r) {
       setFilas(null)
@@ -162,8 +197,11 @@ function Tarjeta({ p, productos, conLotes }: { p: Produccion; productos: Product
         <strong>{fechaHoraPY(p.fecha)} · {NOMBRE_TURNO[p.turno]}</strong>
         <span className="suave chico">{p.usuarioNombre}</span>
         {p.lote && <span className="chip">{p.lote.codigo}</span>}
-        {!editando && puedeCorregir && <BotonIcono icono="editar" texto="Corregir esta carga" onClick={empezar} />}
+        {!editando && puedeCorregir && <BotonIcono icono="editar" texto="Corregir esta carga" palabra="Corregir" onClick={empezar} />}
       </div>
+      {!editando && propia && !puedeCorregir && p.usuarioId === usuario.id && (
+        <span className="suave chico">Ya pasó el plazo para corregirla ({MINUTOS_CORRECCION_PROPIA / 60} horas, el mismo día). Si hay un error, avisale al administrador.</span>
+      )}
       {p.lote && p.lote.lotesMP.length > 0 && (
         <span className="suave chico">Materia prima: {p.lote.lotesMP.map(textoUsoMP).join(' · ')}</span>
       )}
@@ -178,8 +216,10 @@ function Tarjeta({ p, productos, conLotes }: { p: Produccion; productos: Product
         <thead><tr><th>Producto</th><th className="num">{colCocinado}</th><th className="num">{colGuardado}</th></tr></thead>
         <tbody>
           {editando
-            ? filas.map((f, idx) => (
-                <tr key={f.productoId}>
+            ? filas.map((f, idx) => {
+                const problema = problemaFila(f)
+                return [
+                <tr key={f.productoId} className={problema ? 'prod-fila-no-va' : undefined}>
                   <td>{f.productoNombre}</td>
                   {(['cocinado', 'guardado'] as const).map((campo) => (
                     <td className="num" key={campo}>
@@ -195,13 +235,19 @@ function Tarjeta({ p, productos, conLotes }: { p: Produccion; productos: Product
                       />
                     </td>
                   ))}
-                </tr>
-              ))
+                </tr>,
+                problema && (
+                  <tr key={`${f.productoId}-no-va`} className="prod-no-va-fila">
+                    <td colSpan={3}><span className="error chico" role="alert">{problema}</span></td>
+                  </tr>
+                ),
+              ]
+              })
             : (items as Produccion['items']).map((i) => (
                 <tr key={i.productoId}>
                   <td>{i.productoNombre}</td>
-                  <td className="num">{i.cocinado}</td>
-                  <td className="num">{i.guardado}</td>
+                  <td className="num">{cifra(i.cocinado)}</td>
+                  <td className="num">{cifra(i.guardado)}</td>
                 </tr>
               ))}
           {!editando && p.items.length > 1 && (
@@ -232,7 +278,7 @@ function Tarjeta({ p, productos, conLotes }: { p: Produccion; productos: Product
               <ul>{efecto.map((c) => (
                 <li key={c.productoId}>
                   {c.productoNombre}:{' '}
-                  {[c.difCocinado !== 0 && `${conSigno(c.difCocinado)} en ${p.depositoVentaId === 'comedor' ? 'Venta comedor' : 'Venta frente'}`, c.diferencia !== 0 && `${conSigno(c.diferencia)} en lo guardado`].filter(Boolean).join(' · ')}
+                  {[c.difCocinado !== 0 && `${conSigno(c.difCocinado)} en ${nombreDeposito(p.depositoVentaId)}`, c.diferencia !== 0 && `${conSigno(c.diferencia)} en lo guardado`].filter(Boolean).join(' · ')}
                 </li>
               ))}</ul>
             </div>
@@ -242,7 +288,7 @@ function Tarjeta({ p, productos, conLotes }: { p: Produccion; productos: Product
             <button className="btn-primario" onClick={() => void guardar()} disabled={corregir.enviando || (!cambios.length && !invalidas.length)}>
               {corregir.enviando ? 'Guardando…' : 'Guardar corrección'}
             </button>
-            <BotonIcono icono="cancelar" texto="Cancelar" onClick={() => setFilas(null)} disabled={corregir.enviando} />
+            <BotonIcono icono="cancelar" texto="Cancelar" palabra="Cancelar" onClick={() => setFilas(null)} disabled={corregir.enviando} />
           </div>
         </>
       )}

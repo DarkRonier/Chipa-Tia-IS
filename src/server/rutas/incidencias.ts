@@ -1,7 +1,8 @@
 // Fallas e incidencias de máquinas. El supervisor (y el administrador) recorre los sectores y reporta lo que ve
 // en una máquina: no carga estado ni temperatura, que siguen siendo las lecturas del sector (F01–F05).
-// Cada incidencia queda abierta, como aviso, hasta que el supervisor o el administrador la marca como resuelta.
-// Los sectores ven las de sus máquinas.
+// Desde la revisión del 30/11 los sectores también reportan fallas e incidencias de las máquinas de SU sector (son
+// quienes las usan). Cada incidencia queda abierta, como aviso, hasta que el supervisor o el administrador la marca
+// como resuelta. Los sectores ven las de sus máquinas.
 import { Hono } from 'hono'
 import type { Alerta } from '../../shared/alertas'
 import { NOMBRE_TIPO_INCIDENCIA, type Incidencia, type SectorId, type TipoIncidencia } from '../../shared/tipos'
@@ -15,7 +16,8 @@ import { cuerpo, diaOpcional, opcion, texto, textoOpcional } from '../validar'
 export const rutasIncidencias = new Hono<Entorno>()
 
 const TIPOS: TipoIncidencia[] = ['falla', 'incidencia']
-const SOLO_SUPERVISOR = 'Las fallas e incidencias las reportan el supervisor o el administrador.'
+const NO_REPORTA = 'No tenés permiso para reportar fallas de máquinas.'
+const SOLO_SUPERVISOR = 'Las fallas e incidencias las marcan como resueltas el supervisor o el administrador.'
 
 interface FilaIncidencia {
   id: string
@@ -118,7 +120,7 @@ rutasIncidencias.get('/incidencias', requiere('maquinas.ver'), async (c) => {
   }))
 })
 
-rutasIncidencias.post('/incidencias', requiere('maquinas.incidencia', SOLO_SUPERVISOR), async (c) => {
+rutasIncidencias.post('/incidencias', requiere('maquinas.reportar', NO_REPORTA), async (c) => {
   const b = await cuerpo(c)
   const u = c.get('usuario')
   const db = c.env.DB
@@ -127,6 +129,7 @@ rutasIncidencias.post('/incidencias', requiere('maquinas.incidencia', SOLO_SUPER
     db, 'SELECT id, sector, activo FROM maquinas WHERE id = ?', maquinaId,
   )
   if (!maquina) throw noEncontrado('No se encontró esa máquina.')
+  if (u.sector && u.sector !== maquina.sector) throw prohibido('Solo podés reportar fallas de las máquinas de tu sector.')
   if (!maquina.activo) throw invalido('Esa máquina está dada de baja. Elegí otra.')
   const tipo = opcion(b.tipo, TIPOS, 'El tipo (falla o incidencia)')
   const descripcion = texto(b.descripcion, 'qué pasó', { max: 500 })

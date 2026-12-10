@@ -181,7 +181,8 @@ const RUTAS_ADMIN: [string, string, unknown?][] = [
   ['PATCH', '/tareas/tarea-cocina-01', { activo: false }],
   ['POST', '/sucursales', { nombre: 'Nueva' }],
   ['PATCH', '/sucursales/suc-centro', { activo: false }],
-  ['PATCH', '/producciones/cualquiera', { items: [] }],
+  // Corregir producción ya no es solo del administrador: cada sector corrige lo propio y reciente
+  // (tests/revision-control.test.ts).
   ['POST', '/ajustes', { tipo: 'stock_inicial', productoId: EMPANADA, cantidad: 100, motivo: 'regalo' }],
   ['POST', '/limpiezas/cualquiera/control'],
   ['GET', '/reportes'],
@@ -219,6 +220,7 @@ describe('rutas del administrador', () => {
       ['GET', '/sectores'], ['GET', '/productos'], ['GET', '/stock?sector=cocina'], ['POST', '/salidas', {}],
       ['GET', '/lotes-mp'], ['GET', '/lecturas/x/foto'], ['POST', '/limpiezas', {}], ['GET', '/auth/yo'],
       ['POST', '/auth/logout'], ['POST', '/auth/clave', { actual: '1234', nueva: 'otra123' }], ['GET', '/no-existe'],
+      ['PATCH', '/producciones/cualquiera', { items: [] }],
     ]
     for (const token of [null, 'x', 'a'.repeat(64)]) {
       for (const [metodo, ruta, cuerpo] of rutas) {

@@ -58,10 +58,10 @@ export function FilaEditable({ titulo, prefijo, detalle, activo = true, campos, 
       </div>
       {!editando && (
         <div className="acciones-cat con-botones">
-          <BotonIcono icono="editar" texto={`${textoEditar} ${titulo}`} onClick={abrir} />
+          <BotonIcono icono="editar" texto={`${textoEditar} ${titulo}`} palabra={textoEditar} onClick={abrir} />
           {cambiarActivo && (
             <BotonIcono
-              icono={activo ? 'desactivar' : 'activar'} texto={`${activo ? 'Desactivar' : 'Activar'} ${titulo}`} tono={activo ? 'peligro' : 'positivo'}
+              icono={activo ? 'desactivar' : 'activar'} texto={`${activo ? 'Desactivar' : 'Activar'} ${titulo}`} palabra={activo ? 'Desactivar' : 'Activar'} tono={activo ? 'peligro' : 'positivo'}
               disabled={accion.enviando} onClick={() => void accion.ejecutar(() => cambiarActivo(!activo))}
             />
           )}

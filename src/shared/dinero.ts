@@ -6,6 +6,14 @@ export function miles(n: number): string {
   return n < 0 ? `−${s}` : s
 }
 
+/** Cantidades (no plata), con punto de miles y hasta 3 decimales con coma: 2939 → "2.939"; 10.5 → "10,5" (M2). */
+export function cifra(n: number): string {
+  const r = Math.round(Math.abs(n) * 1000) / 1000
+  const [entera, dec] = r.toFixed(3).replace(/0+$/, '').replace(/\.$/, '').split('.')
+  const s = entera.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (dec ? `,${dec}` : '')
+  return n < 0 && r !== 0 ? `−${s}` : s
+}
+
 /** 120000 → "Gs. 120.000". */
 export const gs = (n: number) => `Gs. ${miles(n)}`
 

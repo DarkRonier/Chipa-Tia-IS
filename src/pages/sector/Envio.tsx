@@ -1,4 +1,5 @@
-// D03, D04, E05: un envío a una sucursal con varios productos (y en Chipería, el lote de cada uno).
+// D03, D04, E05: un envío a una sucursal con varios productos (y en Chipería, el lote de cada uno; si el lote no
+// alcanza, sigue con el siguiente, el más viejo primero: M1).
 // Sale de un almacén (por defecto, el primero con algo). Las sucursales no tienen stock en el sistema: solo queda
 // registrado lo que se les envió. Se confirma una sola vez y se registra todo junto: si una línea no alcanza, no se
 // registra nada.
@@ -13,7 +14,9 @@ import Numero from '../../components/Numero'
 import { IconoEnvio } from '../../components/Iconos'
 import Volver from '../../components/Volver'
 import { fechaHoraPY } from '../../shared/hora'
-import { DEPOSITO, type Deposito, type PedidoEnvio, type RespuestaEnvio, type StockFila, type Sucursal } from '../../shared/tipos'
+import { cifra } from '../../shared/dinero'
+import { DEPOSITO, type Deposito, type ParteLote, type PedidoEnvio, type RespuestaEnvio, type StockFila, type Sucursal } from '../../shared/tipos'
+import { planLotes, textoPartes } from './Salida'
 import { useStock } from './Stock'
 import '../../styles/stock.css'
 import BotonIcono from '../../components/BotonIcono'
@@ -66,6 +69,26 @@ function Formulario() {
     return x ? paraEnviar(x) : 0
   }
   const listaParaHay = (l: Linea) => !!l.productoId && (!conLotes || !!l.lote)
+  /**
+   * M1: en Chipería, las líneas que piden más de lo que tiene su lote siguen con los siguientes (el más viejo primero),
+   * con lo que dejan las otras líneas. Igual que el servidor: primero se apartan las líneas que entran en su lote.
+   * Por línea: de qué lotes sale (vacío si no alcanza); null si entra en su lote.
+   */
+  const planes = new Map<number, ParteLote[] | null>()
+  if (conLotes) {
+    const tomado = new Map<string, number>()
+    const sumar = (clave: string, n: number) => tomado.set(clave, (tomado.get(clave) ?? 0) + n)
+    const siguen = lineas.filter((l) => listaParaHay(l) && l.cantidad > hay(l))
+    for (const l of lineas) if (listaParaHay(l) && l.cantidad > 0 && l.cantidad <= hay(l)) sumar(`${l.productoId}|${l.lote}`, l.cantidad)
+    for (const l of siguen) {
+      const lotes = (filaDe(l.productoId)?.lotes ?? []).map((x) => ({ lote: x.lote, hay: paraEnviar(x) - (tomado.get(`${l.productoId}|${x.lote}`) ?? 0) }))
+      const plan = planLotes(lotes, l.lote, l.cantidad)
+      for (const p of plan) sumar(`${l.productoId}|${p.lote}`, p.cantidad)
+      planes.set(l.clave, plan)
+    }
+  }
+  /** La línea pide más de lo que se puede mandar (en Chipería, ni siguiendo con los otros lotes). */
+  const noAlcanza = (l: Linea) => listaParaHay(l) && l.cantidad > hay(l) && !(planes.get(l.clave)?.length)
   const conCantidad = lineas.filter((l) => l.productoId && l.cantidad > 0)
   const unidades = conCantidad.reduce((s, l) => s + l.cantidad, 0)
 
@@ -106,7 +129,7 @@ function Formulario() {
     for (const l of conCantidad) {
       const nombre = filaDe(l.productoId)?.productoNombre ?? 'un producto'
       if (conLotes && !l.lote) return setAviso(`Elegí el lote de ${nombre}.`)
-      if (l.cantidad > hay(l)) return setAviso(`No alcanza ${nombre}${conLotes ? ` del lote ${l.lote}` : ''}: hay ${hay(l)}.`)
+      if (noAlcanza(l)) return setAviso(`No alcanza ${nombre}: hay ${cifra(hay(l))}${conLotes ? ' en ese lote y no queda más en los otros' : ''}.`)
     }
     setConfirmando(true)
   }
@@ -116,7 +139,9 @@ function Formulario() {
       sector,
       sucursalId,
       desde: origen?.id,
-      items: conCantidad.map((l) => ({ productoId: l.productoId, lote: conLotes ? l.lote : null, cantidad: l.cantidad })),
+      items: conCantidad.map((l) => ({
+        productoId: l.productoId, lote: conLotes ? l.lote : null, cantidad: l.cantidad, ...(planes.get(l.clave)?.length ? { seguir: true } : {}),
+      })),
     })
     setConfirmando(false)
     if (r) {
@@ -153,7 +178,7 @@ function Formulario() {
           <span>{fechaHoraPY(listo.movimientos[0]?.fecha ?? new Date().toISOString())} · {listo.movimientos[0]?.usuarioNombre}</span>
           <ul>
             {listo.movimientos.map((m) => (
-              <li key={m.id}>{-m.cantidad} × {m.productoNombre}{m.lote ? ` · lote ${m.lote}` : ''}</li>
+              <li key={m.id}>{cifra(-m.cantidad)} × {m.productoNombre}{m.lote ? ` · lote ${m.lote}` : ''}</li>
             ))}
           </ul>
           <div className="fila-acciones">
@@ -193,14 +218,15 @@ function Formulario() {
             </div>
             {lineas.map((l, i) => {
               const f = filaDe(l.productoId)
-              const pasa = listaParaHay(l) && l.cantidad > hay(l)
+              const pasa = noAlcanza(l)
+              const plan = planes.get(l.clave)
               return (
                 <div className={`tarjeta stk-linea${pasa ? ' stk-linea-mal' : ''}`} key={l.clave}>
                   <div className="stk-linea-cabeza">
                     <strong>Producto {i + 1}</strong>
                     {lineas.length > 1 && (
                       <BotonIcono
-                        icono="basurero" texto={`Quitar el producto ${i + 1}`} tono="peligro"
+                        icono="basurero" texto={`Quitar el producto ${i + 1}`} palabra="Quitar" tono="peligro"
                         onClick={() => { limpiarMensajes(); setLineas((ls) => ls.filter((x) => x.clave !== l.clave)) }}
                       />
                     )}
@@ -209,7 +235,7 @@ function Formulario() {
                     <span>Producto</span>
                     <select value={l.productoId} onChange={(e) => elegirProducto(l, e.target.value)}>
                       <option value="">Elegí un producto</option>
-                      {opciones(l).map((o) => <option key={o.productoId} value={o.productoId}>{o.productoNombre} ({paraEnviar(o)})</option>)}
+                      {opciones(l).map((o) => <option key={o.productoId} value={o.productoId}>{o.productoNombre} ({cifra(paraEnviar(o))})</option>)}
                     </select>
                   </label>
                   {conLotes && f && (
@@ -217,16 +243,17 @@ function Formulario() {
                       <span>Lote</span>
                       <select value={l.lote} onChange={(e) => cambiar(l.clave, { lote: e.target.value })}>
                         <option value="">Elegí un lote</option>
-                        {lotesLibres(l).map((x) => <option key={x.lote} value={x.lote}>{x.lote} ({paraEnviar(x)})</option>)}
+                        {lotesLibres(l).map((x) => <option key={x.lote} value={x.lote}>{x.lote} ({cifra(paraEnviar(x))})</option>)}
                       </select>
                     </label>
                   )}
                   <Numero
-                    etiqueta={listaParaHay(l) ? `Cantidad (hay ${hay(l)})` : 'Cantidad'}
+                    etiqueta={listaParaHay(l) ? `Cantidad (hay ${cifra(hay(l))}${conLotes ? ' en ese lote' : ''})` : 'Cantidad'}
                     valor={l.cantidad}
                     onChange={(n) => cambiar(l.clave, { cantidad: n })}
                   />
-                  {pasa && <p className="error">No alcanza: hay {hay(l)}.</p>}
+                  {pasa && <p className="error">No alcanza: hay {cifra(hay(l))}{conLotes ? ' en ese lote y no queda más en los otros' : ''}.</p>}
+                  {!!plan?.length && <p className="aviso-lotes" role="status">{textoPartes(plan)}: el lote elegido no alcanza y sigue con el siguiente.</p>}
                 </div>
               )
             })}
@@ -243,7 +270,7 @@ function Formulario() {
             {confirmando && sucursal ? (
               <div className="stk-confirmar" role="group" aria-label="Confirmar envío">
                 <p>
-                  ¿Registrar el envío de <strong>{unidades}</strong> {unidades === 1 ? 'unidad' : 'unidades'}
+                  ¿Registrar el envío de <strong>{cifra(unidades)}</strong> {unidades === 1 ? 'unidad' : 'unidades'}
                   {conCantidad.length > 1 && ` (${conCantidad.length} productos)`} a <strong>{sucursal.nombre}</strong>?
                 </p>
                 <div className="stk-botones">
@@ -255,7 +282,7 @@ function Formulario() {
               </div>
             ) : (
               <button className="btn-primario" onClick={revisar}>
-                {unidades > 0 ? `Registrar envío (${unidades})` : 'Registrar envío'}
+                {unidades > 0 ? `Registrar envío (${cifra(unidades)})` : 'Registrar envío'}
               </button>
             )}
           </div>

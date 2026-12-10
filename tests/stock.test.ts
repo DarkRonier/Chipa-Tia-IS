@@ -1,7 +1,7 @@
 // D01–D07 y E05: stock por depósito, sacar para la venta, envíos a sucursales, mermas, ajustes e historial.
 import { describe, expect, it } from 'vitest'
 import { diaPY } from '../src/shared/hora'
-import type { Movimiento, StockFila } from '../src/shared/tipos'
+import type { Movimiento, RespuestaSalida, StockFila } from '../src/shared/tipos'
 import { nuevaPrueba, type Prueba } from './ayuda'
 
 const EMPANADA = 'prod-cocina-10' // Empanada frita (carne)
@@ -87,7 +87,8 @@ describe('planilla de comprobación D01–D07', () => {
     expect(diez.status).toBe(409)
     expect(diez.body.error.codigo).toBe('stock_insuficiente')
     expect(diez.body.error.mensaje).toBe(
-      'No hay stock suficiente en «Cámara 2»: de Empanada frita (carne) hay 1 y querés sacar 10. En «Venta frente» hay 3 y en «Cámara 1» hay 2: pasalo con «Transferir» en Depósitos si querés usarlo.',
+      // Solo sugiere los fríos: lo de «Venta frente» no se transfiere (I6, ronda 2).
+      'No hay stock suficiente en «Cámara 2»: de Empanada frita (carne) hay 1 y querés sacar 10. En «Cámara 1» hay 2: pasalo con «Transferir» en Depósitos si querés usarlo.',
     )
     expect(await fueraDeVenta()).toBe(3)
 
@@ -248,6 +249,55 @@ describe('POST /salidas (D02, D04)', () => {
       { lote: 'CH-261008-1', cantidad: 10, porDeposito: { venta: 10 } },
       { lote: 'CH-261009-1', cantidad: 300, porDeposito: { frio: 300 } },
     ])
+  })
+
+  it('con «seguir», si el lote no alcanza sigue con el siguiente, el más viejo primero, en una sola operación (M1)', async () => {
+    const p = await nuevaPrueba()
+    const t = await p.entrar('chiperia')
+    await loteChipa(p, 'CH-261118-1', '2026-11-18', 1, 50)
+    await loteChipa(p, 'CH-261117-1', '2026-11-17', 1, 65)
+    await loteChipa(p, 'CH-261117-2', '2026-11-17', 2, 10, CHIPA, 'venta') // ya está en la venta: no cuenta
+    const r = await p.pedir<RespuestaSalida>(t, 'POST', '/salidas', { productoId: CHIPA, lote: 'CH-261117-1', cantidad: 100, seguir: true })
+    expect(r.status).toBe(200)
+    expect(r.body.partes).toEqual([{ lote: 'CH-261117-1', cantidad: 65 }, { lote: 'CH-261118-1', cantidad: 35 }])
+    expect(r.body).toMatchObject({ lote: 'CH-261117-1', cantidad: -65, tipo: 'salida_venta' })
+    expect((await stockDe(p, t, CHIPA))?.lotes).toEqual([
+      { lote: 'CH-261117-1', cantidad: 65, porDeposito: { venta: 65 } },
+      { lote: 'CH-261117-2', cantidad: 10, porDeposito: { venta: 10 } },
+      { lote: 'CH-261118-1', cantidad: 50, porDeposito: { frio: 15, venta: 35 } },
+    ])
+    // Sin lote arranca del más viejo; si entre todos no alcanza, no mueve nada y dice cuánto hay.
+    const pasa = await p.pedir(t, 'POST', '/salidas', { productoId: CHIPA, cantidad: 1016, seguir: true })
+    expect(pasa.status).toBe(409)
+    expect(pasa.body.error.mensaje).toBe('No hay stock suficiente en «Cámara 1»: de Chipa tradicional hay 15 sumando todos los lotes y querés sacar 1.016.')
+    const resto = await p.pedir<RespuestaSalida>(t, 'POST', '/salidas', { productoId: CHIPA, cantidad: 15, seguir: true })
+    expect(resto.body.partes).toEqual([{ lote: 'CH-261118-1', cantidad: 15 }])
+    // Sin «seguir» todo sigue como antes: lote obligatorio y un solo lote.
+    expect((await p.pedir(t, 'POST', '/salidas', { productoId: CHIPA, cantidad: 1 })).body.error.mensaje).toBe('Elegí de qué lote sale.')
+  })
+
+  it('en un envío, «seguir» reparte entre lotes lo que dejan las líneas con lote fijo (M1)', async () => {
+    const p = await nuevaPrueba()
+    const t = await p.entrar('chiperia')
+    await loteChipa(p, 'CH-261117-1', '2026-11-17', 1, 65)
+    await loteChipa(p, 'CH-261118-1', '2026-11-18', 1, 50)
+    await mov(p, { sector: 'chiperia', producto: QUESU, lote: 'CH-261117-1', cantidad: 20, dia: '2026-11-17', usuario: 'usr-chiperia' })
+    const r = await p.pedir(t, 'POST', '/envios', {
+      sucursalId: 'suc-centro',
+      items: [
+        { productoId: CHIPA, cantidad: 100, seguir: true },
+        { productoId: CHIPA, lote: 'CH-261118-1', cantidad: 10 },
+        { productoId: QUESU, lote: 'CH-261117-1', cantidad: 5, seguir: true },
+      ],
+    })
+    expect(r.status).toBe(200)
+    expect(r.body.movimientos.map((m: Movimiento) => [m.productoId, m.lote, m.cantidad])).toEqual([
+      [CHIPA, 'CH-261117-1', -65], [CHIPA, 'CH-261118-1', -35], [CHIPA, 'CH-261118-1', -10], [QUESU, 'CH-261117-1', -5],
+    ])
+    expect((await stockDe(p, t, CHIPA))?.lotes).toEqual([{ lote: 'CH-261118-1', cantidad: 5, porDeposito: { frio: 5 } }])
+    const otra = await p.pedir(t, 'POST', '/envios', { sucursalId: 'suc-centro', items: [{ productoId: CHIPA, cantidad: 6, seguir: true }] })
+    expect(otra.status).toBe(409)
+    expect((await p.sql("SELECT COUNT(*) AS n FROM movimientos WHERE tipo = 'envio'"))[0].n).toBe(4)
   })
 
   it('normaliza el lote en salidas y envíos: espacios y minúsculas no cambian el stock del lote (E05)', async () => {
@@ -421,6 +471,18 @@ describe('POST /ajustes (D06, D07) · solo admin', () => {
     expect(r.body.error.mensaje).toBe('No hay stock suficiente en «Cámara 1»: de Empanada frita (carne) hay 2 y querés sacar 3.')
     expect((await p.sql('SELECT COUNT(*) AS n FROM auditoria'))[0].n).toBe(0)
     expect((await stockDe(p, admin, EMPANADA, 'cocina'))?.total).toBe(2)
+  })
+
+  it('si falta en un depósito de venta, sugiere sacar a la venta lo de los fríos, nunca lo de otra venta (I6, ronda 2)', async () => {
+    const p = await nuevaPrueba()
+    const admin = await p.entrar('admin')
+    await mov(p, { cantidad: 2, deposito: 'venta' })
+    await mov(p, { cantidad: 4, deposito: 'comedor' })
+    await mov(p, { cantidad: 5 })
+    const r = await p.pedir(admin, 'POST', '/ajustes', { sector: 'cocina', productoId: EMPANADA, tipo: 'merma', cantidad: 3, motivo: 'Rotas', depositoId: 'venta' })
+    expect(r.status).toBe(409)
+    expect(r.body.error.mensaje).toBe(
+      'No hay stock suficiente en «Venta frente»: de Empanada frita (carne) hay 2 y querés sacar 3. En «Cámara 1» hay 5: pasalo a la venta con «Sacar para la venta» si querés usarlo.')
   })
 
   it('en Chipería pide el lote; el stock inicial puede traer un lote anterior al sistema', async () => {

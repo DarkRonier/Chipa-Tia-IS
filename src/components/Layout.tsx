@@ -7,6 +7,7 @@ import { Icono } from './Iconos'
 import { NOMBRE_ROL_GENERAL, sectorDeRol, veTodosLosSectores } from '../shared/permisos'
 import { SECTOR_IDS, type Sector, type SectorId } from '../shared/tipos'
 import '../styles/lateral.css'
+import EtiquetaSuper from './EtiquetaSuper'
 
 const SectorActivo = createContext<Sector>({ id: 'chiperia', nombre: 'Chipería', conLotes: true })
 const ElegirSector = createContext<(s: SectorId) => void>(() => undefined)
@@ -229,6 +230,7 @@ export default function Layout() {
         </aside>
 
         <main className="contenido" inert={abierto}>
+          <EtiquetaSuper />
           <Outlet />
         </main>
       </div>

@@ -47,7 +47,11 @@ async function cargarGaseosas(e: Escenario, n: number) {
 
 describe('permisos de caja, ventas y finanzas', () => {
   it('cajero: caja, ventas y facturas; admin todo menos vender; supervisor solo egresos a proveedores; sectores nada', () => {
-    for (const x of ['caja.operar', 'ventas.registrar', 'ventas.anular', 'facturas.generar'] as const) {
+    // Anular cualquier venta es solo del administrador; el cajero, solo su última durante 15 minutos (Mati, 10/12).
+    expect(puede('cajero', 'ventas.anular')).toBe(false)
+    expect(puede('cajero', 'ventas.anular_propia')).toBe(true)
+    expect(puede('admin', 'ventas.anular')).toBe(true)
+    for (const x of ['caja.operar', 'ventas.registrar', 'facturas.generar'] as const) {
       expect(puede('cajero', x)).toBe(true)
       expect(puede('admin', x)).toBe(x !== 'ventas.registrar')
       expect(puede('supervisor', x)).toBe(false)
@@ -90,10 +94,11 @@ describe('caja', () => {
   })
 
   it('venta–cobro–arqueo–cierre: el esperado suma fondo, ventas e ingresos y resta retiros; la diferencia queda', async () => {
-    const { p, cajero } = await escenario()
+    const e = await escenario()
+    const { p, cajero } = e
     await p.pedir(cajero, 'POST', '/caja/abrir', { fondoInicial: 50_000 })
     const v1 = await p.pedir<Venta>(cajero, 'POST', '/ventas', {
-      items: [{ productoId: CHIPA, cantidad: 10 }, { productoId: COCIDO, cantidad: 2 }], descuento: 4000, medio: 'efectivo', recibido: 50_000,
+      items: [{ productoId: CHIPA, cantidad: 10 }, { productoId: COCIDO, cantidad: 2 }], descuento: 4000, motivoDescuento: 'Cliente de siempre', medio: 'efectivo', recibido: 50_000,
       clienteNombre: 'Juan Pérez', clienteRuc: '1234567-8',
     })
     expect(v1.status).toBe(200)
@@ -111,7 +116,7 @@ describe('caja', () => {
     caja = (await p.pedir<Caja>(cajero, 'POST', '/caja/cerrar', { contado: 76_500 })).body
     expect(caja).toMatchObject({ abierta: false, esperadoEfectivo: 76_000, contadoEfectivo: 76_500, diferencia: 500 })
     expect((await p.pedir(cajero, 'POST', '/ventas', { items: [{ productoId: CHIPA, cantidad: 1 }], medio: 'efectivo' })).status).toBe(409)
-    expect((await p.pedir(cajero, 'POST', `/ventas/${v1.body.id}/anular`, { motivo: 'x' })).status).toBe(409)
+    expect((await p.pedir(e.admin, 'POST', `/ventas/${v1.body.id}/anular`, { motivo: 'x' })).status).toBe(409)
     expect((await p.pedir(cajero, 'POST', '/caja/cerrar', { contado: 0 })).status).toBe(409)
   })
 
@@ -167,7 +172,7 @@ describe('caja', () => {
     expect((await vender({ items: [{ productoId: EMPANADA, cantidad: 1 }] })).status).toBe(400)
     expect((await vender({ items: [{ productoId: CHIPA, cantidad: 0.5 }] })).status).toBe(400)
     expect((await vender({ items: [] })).status).toBe(400)
-    expect((await vender({ descuento: 7000 })).status).toBe(400)
+    expect((await vender({ descuento: 7000, motivoDescuento: 'x' })).status).toBe(400)
     expect((await vender({ recibido: 5000 })).status).toBe(400)
     expect((await vender({ medio: 'fiado' })).status).toBe(400)
     // Dos líneas del mismo producto se juntan.
@@ -261,8 +266,9 @@ describe('stock de la venta: todo sale de «Directo a Venta»', () => {
     await p.pedir(cajero, 'POST', '/caja/abrir', { fondoInicial: 0 })
     const v = (await p.pedir<Venta>(cajero, 'POST', '/ventas', { items: [{ productoId: gaseosa.id, cantidad: 4 }], medio: 'tarjeta' })).body
     await p.pedir(cajero, 'POST', `/ventas/${v.id}/factura`)
-    expect((await p.pedir(cajero, 'POST', `/ventas/${v.id}/anular`, {})).status).toBe(400)
-    const a = await p.pedir<Venta>(cajero, 'POST', `/ventas/${v.id}/anular`, { motivo: 'Se arrepintió' })
+    // La anula el administrador (el cajero anula solo su última venta durante 15 minutos: tests/anular-propia.test.ts).
+    expect((await p.pedir(admin, 'POST', `/ventas/${v.id}/anular`, {})).status).toBe(400)
+    const a = await p.pedir<Venta>(admin, 'POST', `/ventas/${v.id}/anular`, { motivo: 'Se arrepintió' })
     expect(a.body).toMatchObject({ anulada: true, motivoAnulacion: 'Se arrepintió' })
     expect(a.body.factura?.anulada).toBe(true)
     expect(await stockDe(p, admin, 'cocina', gaseosa.id)).toBe(10)
@@ -504,11 +510,11 @@ describe('reporte detallado y avisos', () => {
     const alquiler = (await p.pedir<GastoFijo>(admin, 'POST', '/gastos-fijos', { nombre: 'Alquiler', categoria: 'Alquiler', importe: 1_000_000, diaDelMes: 5 })).body
     await p.pedir(admin, 'POST', `/gastos-fijos/${alquiler.id}/pagar`, { medio: 'transferencia' })
     await p.pedir(cajero, 'POST', '/caja/abrir', { fondoInicial: 0 })
-    const v = (await p.pedir<Venta>(cajero, 'POST', '/ventas', { items: [{ productoId: CHIPA, cantidad: 10 }], medio: 'efectivo', descuento: 1000 })).body
+    const v = (await p.pedir<Venta>(cajero, 'POST', '/ventas', { items: [{ productoId: CHIPA, cantidad: 10 }], medio: 'efectivo', descuento: 1000, motivoDescuento: 'Redondeo' })).body
     await p.pedir(cajero, 'POST', '/ventas', { items: [{ productoId: COCIDO, cantidad: 1 }], medio: 'tarjeta' })
     await p.pedir(cajero, 'POST', `/ventas/${v.id}/factura`)
     const anulada = (await p.pedir<Venta>(cajero, 'POST', '/ventas', { items: [{ productoId: CHIPA, cantidad: 1 }], medio: 'efectivo' })).body
-    await p.pedir(cajero, 'POST', `/ventas/${anulada.id}/anular`, { motivo: 'x' })
+    await p.pedir(admin, 'POST', `/ventas/${anulada.id}/anular`, { motivo: 'x' })
     await p.pedir(cajero, 'POST', '/caja/cerrar', { contado: 28_000 })
     const r = await p.pedir<ReporteDetallado>(admin, 'GET', `/reportes/detallado?desde=${hoy}&hasta=${hoy}`)
     expect(r.status).toBe(200)
@@ -550,5 +556,67 @@ describe('total en letras de la factura', async () => {
     expect(enLetras(1_001_001)).toBe('un millón mil uno')
     expect(enLetras(31_500_045)).toBe('treinta y un millones quinientos mil cuarenta y cinco')
     expect(gs(1234567)).toBe('Gs. 1.234.567')
+  })
+})
+
+describe('arreglos de la revisión del 30/11 en la caja', () => {
+  it('I9: no deja retirar más efectivo del que hay', async () => {
+    const { p, cajero } = await escenario()
+    await p.pedir(cajero, 'POST', '/caja/abrir', { fondoInicial: 24_000 })
+    const r = await p.pedir(cajero, 'POST', '/caja/movimientos', { tipo: 'retiro', importe: 500_000, concepto: 'Banco', medio: 'efectivo' })
+    expect(r.status).toBe(400)
+    expect(r.body.error.mensaje).toBe('En la caja hay Gs. 24.000. No se pueden retirar Gs. 500.000. Revisá el importe.')
+    expect((await p.pedir(cajero, 'POST', '/caja/movimientos', { tipo: 'retiro', importe: 24_000, concepto: 'Banco', medio: 'efectivo' })).status).toBe(200)
+    // Un retiro que no es en efectivo no se compara con el efectivo.
+    expect((await p.pedir(cajero, 'POST', '/caja/movimientos', { tipo: 'retiro', importe: 1000, concepto: 'Ajuste', medio: 'transferencia' })).status).toBe(200)
+  })
+
+  it('I10: anular un movimiento pide motivo; un arqueo sin importe no se guarda', async () => {
+    const { p, cajero } = await escenario()
+    await p.pedir(cajero, 'POST', '/caja/abrir', { fondoInicial: 10_000 })
+    const caja = (await p.pedir<Caja>(cajero, 'POST', '/caja/movimientos', { tipo: 'ingreso', importe: 5000, concepto: 'Cambio' })).body
+    const id = caja.movimientos![0].id
+    expect((await p.pedir(cajero, 'POST', `/caja/movimientos/${id}/anular`, {})).status).toBe(400)
+    const anulado = (await p.pedir<Caja>(cajero, 'POST', `/caja/movimientos/${id}/anular`, { motivo: 'Cargado dos veces' })).body
+    expect(anulado.movimientos![0]).toMatchObject({ anulado: true, motivoAnulacion: 'Cargado dos veces' })
+    const vacio = await p.pedir(cajero, 'POST', '/caja/arqueos', { contado: null })
+    expect(vacio.status).toBe(400)
+    expect(vacio.body.error.mensaje).toBe('Cargá cuánto efectivo contaste.')
+    expect((await p.pedir<Caja>(cajero, 'GET', '/caja')).body.arqueos).toEqual([])
+    expect((await p.pedir(cajero, 'POST', '/caja/arqueos', { contado: 0 })).status).toBe(200)
+  })
+
+  it('I12 y M7: el descuento pide motivo; una venta de Gs. 0 también, y no cuenta como venta en ningún lado', async () => {
+    const { p, admin, cajero, gaseosa } = await escenario()
+    await p.pedir(cajero, 'POST', '/caja/abrir', { fondoInicial: 0 })
+    const vender = (extra: object) => p.pedir(cajero, 'POST', '/ventas', { items: [{ productoId: gaseosa.id, cantidad: 1 }], medio: 'efectivo', ...extra })
+    expect((await vender({ descuento: 1000 })).body.error?.mensaje).toBe('Escribí el motivo del descuento.')
+    expect((await vender({ descuento: 7000 })).body.error?.mensaje).toContain('Gs. 0 necesita un motivo')
+    expect((await vender({ descuento: 1000, motivoDescuento: 'Cliente de siempre' })).body).toMatchObject({ total: 6000, motivoDescuento: 'Cliente de siempre' })
+    const cero = await vender({ descuento: 7000, motivoDescuento: 'Cortesía de la casa' })
+    expect(cero.status).toBe(200)
+    expect(cero.body.total).toBe(0)
+    const caja = (await p.pedir<Caja>(cajero, 'GET', '/caja')).body
+    expect(caja).toMatchObject({ cantidadVentas: 1, ventasSinCobro: 1, totalVentas: 6000 })
+    const hoy = diaPY()
+    const rep = (await p.pedir<ReporteDetallado>(admin, 'GET', `/reportes/detallado?desde=${hoy}&hasta=${hoy}`)).body
+    expect(rep.ventas).toMatchObject({ cantidad: 1, total: 6000, ticketPromedio: 6000 })
+    expect(rep.ventas.porDia).toEqual([{ dia: hoy, cantidad: 1, importe: 6000 }])
+    const ie = (await p.pedir<ResumenIE>(admin, 'GET', `/ie?desde=${hoy}&hasta=${hoy}`)).body
+    expect(ie.movimientos.filter((m) => m.origen === 'venta').map((m) => m.concepto)).toEqual(['Ventas del día (1 venta)'])
+  })
+
+  it('M8: ver la factura no la marca; queda «facturada» recién al confirmar la impresión', async () => {
+    const { p, cajero } = await escenario()
+    await p.pedir(cajero, 'POST', '/caja/abrir', { fondoInicial: 0 })
+    const v = (await p.pedir<Venta>(cajero, 'POST', '/ventas', { items: [{ productoId: CHIPA, cantidad: 2 }], medio: 'efectivo' })).body
+    const vista = await p.pedir<{ venta: Venta; config: ConfigFactura }>(cajero, 'GET', `/ventas/${v.id}/factura`)
+    expect(vista.status).toBe(200)
+    expect(vista.body.config.talonario).toBe('frente')
+    expect(vista.body.venta.factura).toBeNull()
+    expect((await p.pedir<Venta>(cajero, 'GET', `/ventas/${v.id}`)).body.factura).toBeNull()
+    const f = await p.pedir<{ venta: Venta }>(cajero, 'POST', `/ventas/${v.id}/factura`)
+    expect(f.body.venta.factura).toMatchObject({ talonario: 'frente', impresiones: 1 })
+    expect((await p.pedir<{ venta: Venta }>(cajero, 'GET', `/ventas/${v.id}/factura`)).body.venta.factura?.impresiones).toBe(1)
   })
 })

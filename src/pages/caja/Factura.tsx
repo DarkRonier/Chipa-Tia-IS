@@ -5,8 +5,8 @@
 // El formato se calibra en Caja → Factura, dato por dato y al milímetro, con una hoja de prueba.
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { post, put } from '../../cliente/api'
-import { useAccion, useConsulta } from '../../cliente/consultas'
+import { api, post, put } from '../../cliente/api'
+import { mensajeDe, useAccion, useConsulta } from '../../cliente/consultas'
 import { Aviso, ConDatos } from '../../components/Estado'
 import Modal from '../../components/Modal'
 import { enLetras, miles } from '../../shared/dinero'
@@ -143,9 +143,18 @@ function Imprimir({ venta, config, alTerminar, regla = false }: { venta: Venta; 
  * Imprime la factura: primero una ventana corta (qué hoja poner), después el diálogo de impresión del navegador. Sin
  * número de hoja: la numeración la lleva el talonario, no el sistema.
  */
-export function ImprimirFactura({ venta, config, alTerminar, prueba = false }: { venta: Venta; config: ConfigFactura; alTerminar: () => void; prueba?: boolean }) {
+export function ImprimirFactura({ venta, config, alTerminar, prueba = false, alConfirmar, error, enviando }: {
+  venta: Venta; config: ConfigFactura; alTerminar: () => void; prueba?: boolean
+  /** Deja la factura registrada al tocar «Imprimir» (M8: recién ahí queda «facturada»). false = no se pudo. */
+  alConfirmar?: () => Promise<boolean>
+  error?: string | null
+  enviando?: boolean
+}) {
   const [listo, setListo] = useState(false)
   if (listo) return <Imprimir venta={venta} config={config} alTerminar={alTerminar} regla={prueba} />
+  const imprimir = async () => {
+    if (!alConfirmar || (await alConfirmar())) setListo(true)
+  }
   return (
     <Modal titulo={prueba ? 'Imprimir hoja de prueba' : 'Imprimir factura'} alCerrar={alTerminar}>
       <div className="aviso-hoja">
@@ -154,9 +163,11 @@ export function ImprimirFactura({ venta, config, alTerminar, prueba = false }: {
             ? <>Poné en la impresora una hoja oficio común (216 × 330 mm).</>
             : <>Poné en la impresora una hoja de factura <strong>{NOMBRE_TALONARIO[config.talonario]}</strong>, con el original arriba.</>}
         </p>
+        {venta.mesa && <p className="suave chico">Factura de la {venta.mesa}: va cada plato con su peso.</p>}
         <ConsejoImpresora />
+        <Aviso>{error}</Aviso>
         <div className="botones-par">
-          <button type="button" className="btn-primario" autoFocus onClick={() => setListo(true)}>Imprimir</button>
+          <button type="button" className="btn-primario" autoFocus disabled={enviando} onClick={() => void imprimir()}>{enviando ? 'Preparando…' : 'Imprimir'}</button>
           <button type="button" className="btn-secundario" onClick={alTerminar}>Cancelar</button>
         </div>
       </div>
@@ -183,18 +194,43 @@ function ConsejoImpresora() {
 }
 
 /**
- * Pide la factura (la deja registrada la primera vez) a `ruta` (`/ventas/:id/factura` o `/envios/:id/factura`) y abre la
- * impresión. `vista` va en la página.
+ * Factura de `ruta` (`/ventas/:id/factura` o `/envios/:id/factura`): primero la pide sin registrar nada (GET) y abre la
+ * ventana; recién al tocar «Imprimir» la deja registrada (POST) y abre el diálogo de impresión. Así una venta no
+ * queda «facturada» si se cancela (revisión 2026-11-30, M8). `vista` va en la página; `ultima` es la última venta o
+ * envío cuya impresión se confirmó.
  */
 export function useFactura() {
-  const [imprimiendo, setImprimiendo] = useState<{ venta: Venta; config: ConfigFactura } | null>(null)
-  const hacer = useAccion((ruta: string) => post<{ venta: Venta; config: ConfigFactura }>(ruta))
+  const [imprimiendo, setImprimiendo] = useState<{ ruta: string; venta: Venta; config: ConfigFactura } | null>(null)
+  const [ultima, setUltima] = useState<Venta | undefined>(undefined)
+  const [pidiendo, setPidiendo] = useState(false)
+  const [errorVer, setErrorVer] = useState<string | null>(null)
+  const confirmar = useAccion((ruta: string) => post<{ venta: Venta; config: ConfigFactura }>(ruta))
   const imprimir = async (ruta: string) => {
-    const r = await hacer.ejecutar(ruta)
-    if (r) setImprimiendo(r)
+    setErrorVer(null)
+    setPidiendo(true)
+    try {
+      const r = await api<{ venta: Venta; config: ConfigFactura }>(ruta)
+      confirmar.limpiarError()
+      setImprimiendo({ ruta, ...r })
+    } catch (e) {
+      setErrorVer(mensajeDe(e))
+    } finally {
+      setPidiendo(false)
+    }
   }
-  const vista = imprimiendo && <ImprimirFactura venta={imprimiendo.venta} config={imprimiendo.config} alTerminar={() => setImprimiendo(null)} />
-  return { imprimir, vista, error: hacer.error, enviando: hacer.enviando, ultima: imprimiendo?.venta }
+  const alConfirmar = async () => {
+    if (!imprimiendo) return false
+    const r = await confirmar.ejecutar(imprimiendo.ruta)
+    if (!r) return false
+    setImprimiendo({ ruta: imprimiendo.ruta, ...r })
+    setUltima(r.venta)
+    return true
+  }
+  const vista = imprimiendo && (
+    <ImprimirFactura venta={imprimiendo.venta} config={imprimiendo.config} alTerminar={() => setImprimiendo(null)}
+      alConfirmar={alConfirmar} error={confirmar.error} enviando={confirmar.enviando} />
+  )
+  return { imprimir, vista, error: errorVer, enviando: pidiendo || confirmar.enviando, ultima }
 }
 
 // ---------- Formato y calibración (administrador) ----------

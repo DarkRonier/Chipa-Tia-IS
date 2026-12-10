@@ -5,7 +5,9 @@ import { Hono, type Context } from 'hono'
 import type {
   AreaLimpieza, Categoria, Deposito, Maquina, Producto, Sector, SectorId, Sucursal, TareaLimpieza, TipoDeposito, TipoMaquina,
 } from '../../shared/tipos'
-import { CATEGORIA_MATERIA_PRIMA, IVAS, NOMBRE_TIPO_MAQUINA, SECTOR_IDS, TIPOS_PRODUCTO, type Iva, type TipoProducto } from '../../shared/tipos'
+import {
+  CATEGORIA_MATERIA_PRIMA, IVAS, NOMBRE_TIPO_MAQUINA, SECTOR_IDS, TIPOS_MAQUINA_DEPOSITO_FRIO, TIPOS_PRODUCTO, type Iva, type TipoProducto,
+} from '../../shared/tipos'
 import { sentenciaAuditoria } from '../auditoria'
 import { leerDepositos } from '../consultas'
 import { nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
@@ -592,7 +594,7 @@ rutasCatalogos.patch('/sucursales/:id', soloAdmin, async (c) => {
   if (b.activo !== undefined) despues.activo = booleano(b.activo, 'activo')
   // Dar de baja o volver a activar una sucursal es como borrarla o crearla: solo el super-administrador.
   if (despues.activo !== antes.activo && !c.get('usuario').superHasta) {
-    throw prohibido('Esto lo hace solo el super-administrador. Activalo en Configuración → Ajustes avanzados.')
+    throw prohibido('Esto lo hace solo el super-administrador.')
   }
   if (despues.nombre !== antes.nombre) await sucursalSinRepetir(db, despues.nombre, antes.id)
   await db.batch([
@@ -639,12 +641,17 @@ async function depositoVigente(db: BaseD1, id: string): Promise<Deposito> {
 }
 
 /** Máquina para vincular a un depósito frío: `null` la desvincula. */
-async function leerMaquinaDeposito(db: BaseD1, v: unknown): Promise<string | null> {
+/** La máquina de un depósito frío: activa y heladera, freezer o cámara (M13). `actual` (la que ya tenía) se acepta igual. */
+async function leerMaquinaDeposito(db: BaseD1, v: unknown, actual: string | null = null): Promise<string | null> {
   if (v === null || v === '') return null
   const id = texto(v, 'la máquina', { max: 100 })
-  const m = await una<{ id: string; activo: number; nombre: string }>(db, 'SELECT id, activo, nombre FROM maquinas WHERE id = ?', id)
+  const m = await una<{ id: string; activo: number; nombre: string; tipo: TipoMaquina }>(db, 'SELECT id, activo, nombre, tipo FROM maquinas WHERE id = ?', id)
   if (!m) throw invalido('Esa máquina no existe. Recargá la página y probá de nuevo.')
+  if (m.id === actual) return m.id
   if (!m.activo) throw invalido(`La máquina ${m.nombre} está desactivada. Elegí otra.`)
+  if (!TIPOS_MAQUINA_DEPOSITO_FRIO.includes(m.tipo)) {
+    throw invalido(`${m.nombre} no guarda mercadería en frío. Elegí una heladera, un freezer o una cámara.`)
+  }
   return m.id
 }
 
@@ -697,7 +704,7 @@ rutasCatalogos.patch('/depositos/:id', soloAdmin, async (c) => {
   if (b.descripcion !== undefined) descripcion = textoOpcional(b.descripcion, 'La descripción', 200) ?? ''
   if (b.maquinaId !== undefined) {
     if (antes.tipo !== 'almacen') throw invalido('Solo a un depósito frío se le vincula una máquina.')
-    maquinaId = await leerMaquinaDeposito(db, b.maquinaId)
+    maquinaId = await leerMaquinaDeposito(db, b.maquinaId, antes.maquina?.id ?? null)
   }
   if (b.categorias !== undefined) {
     if (antes.tipo !== 'venta') throw invalido('Las categorías se eligen solo en los depósitos de venta directa.')

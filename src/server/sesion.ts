@@ -88,17 +88,18 @@ export const conClavePropia: MiddlewareHandler<Entorno> = async (c, next) => {
 
 export const esAdmin = (u: UsuarioSesion) => u.rol === 'admin'
 
-/** Minutos que dura el modo super-administrador después de activarlo. */
-export const MINUTOS_SUPER = 30
+/** Minutos que dura el modo super-administrador después de activarlo (vive en shared: la etiqueta lo usa). */
+export { MINUTOS_SUPER } from '../shared/permisos'
 
 /**
- * Solo el super-administrador (Mati, 2026-11-17): un administrador con el modo activado en Configuración → Ajustes
- * avanzados. Por ahora: crear y borrar almacenes.
+ * Solo el super-administrador (Mati, 2026-11-17): un administrador con el modo activado (Configuración, ajustes
+ * avanzados, que solo aparecen con /configuracion?avanzado). Crear y borrar depósitos fríos y sucursales, agregar,
+ * desactivar y reactivar máquinas, crear mesas. El mensaje de error no dice cómo activarlo (revisión 2026-11-30, I8).
  */
 export const soloSuper: MiddlewareHandler<Entorno> = async (c, next) => {
   const u = c.get('usuario')
   if (u.rol !== 'admin' || !u.superHasta) {
-    throw prohibido('Esto lo hace solo el super-administrador. Activalo en Configuración → Ajustes avanzados.')
+    throw prohibido('Esto lo hace solo el super-administrador.')
   }
   await next()
 }

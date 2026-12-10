@@ -6,6 +6,7 @@ import { useSearchParams } from 'react-router-dom'
 import { ErrorDeApi, post } from '../../cliente/api'
 import { useSectores } from '../../cliente/catalogo'
 import { invalidar, useAccion, useConsulta } from '../../cliente/consultas'
+import { usePuede } from '../../cliente/sesion'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { SelectorSector, useSectorActivo } from '../../components/Layout'
 import { diaPY, fechaHoraPY, inicioDeMes, sumarDias } from '../../shared/hora'
@@ -111,6 +112,8 @@ export default function Controles() {
 function ControlLimpiezas({ filtro, nombreSector }: { filtro: FiltroControles; nombreSector: (s: SectorId) => string }) {
   const [soloPendientes, setSoloPendientes] = useState(true)
   const [hecho, setHecho] = useState<string | null>(null)
+  // El visto bueno, solo con `limpieza.controlar` (revisión 2026-11-30, I6): sin él no se ofrece el botón.
+  const controla = usePuede()('limpieza.controlar')
   const consulta = useConsulta<Limpieza[]>('/limpiezas', { ...filtro })
   const alControlar = (l: Limpieza) =>
     setHecho(`Controlaste ${l.areaNombre} (${nombreSector(l.sector)}) del ${fechaHoraPY(l.fecha)}.`)
@@ -132,7 +135,7 @@ function ControlLimpiezas({ filtro, nombreSector }: { filtro: FiltroControles; n
               </button>
             </div>
             <Aviso tipo="ok">{hecho}</Aviso>
-            {soloPendientes && pendientes.length > 1 && (
+            {controla && soloPendientes && pendientes.length > 1 && (
               <ControlarTodas
                 lista={pendientes}
                 alTerminar={(n) => setHecho(n === 1 ? 'Controlaste 1 limpieza.' : `Controlaste ${n} limpiezas.`)}
@@ -154,7 +157,7 @@ function ControlLimpiezas({ filtro, nombreSector }: { filtro: FiltroControles; n
                 {lista.map((l) => (
                   <TarjetaLimpieza
                     key={l.id} l={l} nombreSector={nombreSector(l.sector)}
-                    accion={l.controladoPor ? undefined : <BotonControlar l={l} alControlar={alControlar} />}
+                    accion={l.controladoPor || !controla ? undefined : <BotonControlar l={l} alControlar={alControlar} />}
                   />
                 ))}
               </>
@@ -219,7 +222,7 @@ function ControlarTodas({ lista, alTerminar }: { lista: Limpieza[]; alTerminar: 
   if (!confirmar) {
     return (
       <div className="fila-acciones">
-        <BotonIcono icono="checkTodo" texto={`Controlar las ${n} de la lista`} tono="positivo" onClick={() => setConfirmar(true)} />
+        <BotonIcono icono="checkTodo" texto={`Controlar las ${n} de la lista`} palabra="Controlar todas" tono="positivo" onClick={() => setConfirmar(true)} />
       </div>
     )
   }
@@ -242,7 +245,7 @@ function ControlarTodas({ lista, alTerminar }: { lista: Limpieza[]; alTerminar: 
         >
           {controlar.enviando ? 'Guardando…' : `Sí, controlar las ${n}`}
         </button>
-        <BotonIcono icono="cancelar" texto="Cancelar" disabled={controlar.enviando} onClick={() => setConfirmar(false)} />
+        <BotonIcono icono="cancelar" texto="Cancelar" palabra="Cancelar" disabled={controlar.enviando} onClick={() => setConfirmar(false)} />
       </div>
     </div>
   )

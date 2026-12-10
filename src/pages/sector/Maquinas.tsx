@@ -89,7 +89,7 @@ function Pantalla({ sector }: { sector: SectorId }) {
           <h1>N° {maquina.numero} · {maquina.nombre}</h1>
         </div>
         {puede('maquinas.lectura') && <Formulario key={maquina.id} maquina={maquina} deHoy={recientes.datos ? deHoy : null} />}
-        <Incidencias key={`inc-${maquina.id}`} maquina={maquina} reportar={puede('maquinas.incidencia')} />
+        <Incidencias key={`inc-${maquina.id}`} maquina={maquina} reportar={puede('maquinas.reportar')} resolver={puede('maquinas.incidencia')} />
         <Historial maquina={maquina} />
       </>
     )
@@ -316,7 +316,7 @@ function Formulario({ maquina, deHoy }: { maquina: Maquina; deHoy: Lectura[] | n
         listo.fueraDeRango ? (
           <p className="ctl-guardado-rojo" role="status">
             Guardado. Quedó marcado en rojo: {listo.temperatura !== null ? grados(listo.temperatura) : ''} está fuera de rango
-            ({textoRango(maquina)}). Avisá al encargado.
+            ({textoRango(maquina)}). Avisá al supervisor.
           </p>
         ) : (
           <p className="ok" role="status">
@@ -335,8 +335,11 @@ function Formulario({ maquina, deHoy }: { maquina: Maquina; deHoy: Lectura[] | n
 
 const TIPOS_INCIDENCIA: TipoIncidencia[] = ['falla', 'incidencia']
 
-/** Las fallas e incidencias de la máquina (abiertas primero) y, para el supervisor y el administrador, el formulario. */
-function Incidencias({ maquina, reportar }: { maquina: Maquina; reportar: boolean }) {
+/**
+ * Las fallas e incidencias de la máquina (abiertas primero) y el formulario para reportar una (supervisor,
+ * administrador y el sector de la máquina). Marcarlas como resueltas, solo el supervisor y el administrador.
+ */
+function Incidencias({ maquina, reportar, resolver: puedeResolver }: { maquina: Maquina; reportar: boolean; resolver: boolean }) {
   const lista = useConsulta<Incidencia[]>('/incidencias', { sector: maquina.sector, maquina: maquina.id })
   const [tipo, setTipo] = useState<TipoIncidencia>('falla')
   const [descripcion, setDescripcion] = useState('')
@@ -378,6 +381,7 @@ function Incidencias({ maquina, reportar }: { maquina: Maquina; reportar: boolea
               </button>
             ))}
           </div>
+          <p className="suave chico">Falla: la máquina no anda bien. Incidencia: pasó algo, pero la máquina sigue andando.</p>
           <label className="campo">
             <span>Qué pasó</span>
             <textarea value={descripcion} maxLength={500} rows={3} onChange={(e) => setDescripcion(e.target.value)}
@@ -405,7 +409,7 @@ function Incidencias({ maquina, reportar }: { maquina: Maquina; reportar: boolea
                     Resuelta el {fechaHoraPY(i.resueltaEn)} por {i.resueltaPorNombre}{i.resolucion ? `: ${i.resolucion}` : ''}
                   </div>
                 )}
-                {reportar && !i.resueltaEn && (resolviendo === i.id ? (
+                {puedeResolver && !i.resueltaEn && (resolviendo === i.id ? (
                   <>
                     <label className="campo">
                       <span>Qué se hizo (opcional)</span>
@@ -415,10 +419,10 @@ function Incidencias({ maquina, reportar }: { maquina: Maquina; reportar: boolea
                     <button className="btn-primario" onClick={() => void marcarResuelta(i.id)} disabled={resolver.enviando}>
                       {resolver.enviando ? 'Guardando…' : 'Marcar como resuelta'}
                     </button>
-                    <BotonIcono icono="cancelar" texto="Cancelar" onClick={() => setResolviendo(null)} />
+                    <BotonIcono icono="cancelar" texto="Cancelar" palabra="Cancelar" onClick={() => setResolviendo(null)} />
                   </>
                 ) : (
-                  <BotonIcono icono="check" texto="Marcar como resuelta" tono="positivo" onClick={() => { resolver.limpiarError(); setResolucion(''); setResolviendo(i.id) }} />
+                  <BotonIcono icono="check" texto="Marcar como resuelta" palabra="Resuelta" tono="positivo" onClick={() => { resolver.limpiarError(); setResolucion(''); setResolviendo(i.id) }} />
                 ))}
               </div>
             ))}
@@ -446,7 +450,7 @@ function Historial({ maquina }: { maquina: Maquina }) {
             ) : (
               <TablaLecturas lecturas={lista} />
             )}
-            <BotonIcono icono="historial" texto="Ver lecturas más viejas" onClick={() => setDias((d) => d + 60)} />
+            <BotonIcono icono="historial" texto="Ver lecturas más viejas" palabra="Ver más viejas" onClick={() => setDias((d) => d + 60)} />
           </>
         )}
       </ConDatos>

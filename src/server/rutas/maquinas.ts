@@ -79,6 +79,8 @@ export interface FiltroLecturas {
   fueraDeRango?: boolean
   /** Con fallas o fuera de servicio. */
   conFallas?: boolean
+  /** Fuera de rango O con fallas (el reporte las separa después: así es una sola consulta). */
+  paraReporte?: boolean
   limite?: number
 }
 
@@ -103,6 +105,7 @@ export async function leerLecturas(db: BaseD1, filtro: FiltroLecturas = {}): Pro
   si(filtro.hasta, 'l.dia <= ?', filtro.hasta ?? null)
   si(filtro.fueraDeRango, 'l.fuera_de_rango = 1')
   si(filtro.conFallas, "l.estado IN ('con_fallas', 'fuera_de_servicio')")
+  si(filtro.paraReporte, "(l.fuera_de_rango = 1 OR l.estado IN ('con_fallas', 'fuera_de_servicio'))")
   const where = partes.length ? `WHERE ${partes.join(' AND ')}` : ''
   const filas = await todas<FilaLectura>(
     db, `${COLUMNAS} ${where} ORDER BY l.fecha DESC, l.id LIMIT ?`, ...params, filtro.limite ?? 2000,

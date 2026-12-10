@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useSectores } from '../../cliente/catalogo'
 import Avisos from '../../components/Avisos'
+import { maquinasConAvisoDeTemperatura, type Alerta } from '../../shared/alertas'
 import { useConsulta } from '../../cliente/consultas'
 import { usePuede } from '../../cliente/sesion'
 import type { Permiso } from '../../shared/permisos'
@@ -37,6 +38,8 @@ export default function Resumen() {
   const hoy = diaPY()
   const reporte = useConsulta<Reporte>('/reportes', { desde: hoy, hasta: hoy })
   const pendientes = useConsulta<Limpieza[]>('/limpiezas', { sinControlar: true })
+  // Los mismos avisos que muestra <Avisos> (misma consulta): para no repetir abajo una temperatura que ya está arriba.
+  const avisos = useConsulta<Alerta[]>('/alertas', {})
   const sectores = useSectores()
   const puede = usePuede()
 
@@ -59,7 +62,7 @@ export default function Resumen() {
 
             <h2>Para revisar</h2>
             <Avisos nombreSector={sectores.nombre} />
-            <Alertas r={r} pendientes={pendientes} nombre={sectores.nombre} />
+            <Alertas r={r} pendientes={pendientes} nombre={sectores.nombre} conAviso={maquinasConAvisoDeTemperatura(avisos.datos)} hayAvisos={(avisos.datos?.length ?? 0) > 0} />
 
             <h2>Producción de hoy por sector</h2>
             <table className="tabla rep-tabla" aria-label="Producción de hoy por sector">
@@ -100,13 +103,18 @@ function Cifra({ n, texto, alerta = false }: { n: number; texto: string; alerta?
   return <div className={alerta ? 'cifra alerta' : 'cifra'}><strong>{num(n)}</strong><span>{texto}</span></div>
 }
 
-function Alertas({ r, pendientes, nombre }: {
+function Alertas({ r, pendientes, nombre, conAviso, hayAvisos }: {
   r: Reporte
   pendientes: { datos: Limpieza[] | undefined; error: string | null }
   nombre: (s: SectorId) => string
+  /** Máquinas cuya temperatura ya figura en los avisos de arriba; null mientras se buscan. */
+  conAviso: Set<string> | null
+  /** Si arriba hay algún aviso: entonces no se dice «Todo en orden». */
+  hayAvisos: boolean
 }) {
   const items: ReactNode[] = []
-  for (const l of r.temperaturasFueraDeRango) {
+  // Cada temperatura fuera de rango una sola vez: si la máquina ya tiene el aviso de arriba, acá no se repite.
+  for (const l of conAviso ? r.temperaturasFueraDeRango.filter((x) => !conAviso.has(x.maquinaId)) : []) {
     items.push(
       <Link key={l.id} to="/admin/controles?ver=temperaturas" className="item alerta">
         <strong>{grados(l.temperatura)} en N° {l.maquinaNumero} · {l.maquinaNombre}</strong>
@@ -146,7 +154,7 @@ function Alertas({ r, pendientes, nombre }: {
       {items}
       {pendientes.error && <Aviso>{pendientes.error}</Aviso>}
       {!pendientes.error && lista === undefined && <Cargando texto="Buscando limpiezas sin controlar…" />}
-      {items.length === 0 && lista !== undefined && (
+      {items.length === 0 && lista !== undefined && !hayAvisos && (
         <p className="ok" role="status">Todo en orden: sin temperaturas fuera de rango, máquinas con fallas ni limpiezas por controlar.</p>
       )}
     </div>

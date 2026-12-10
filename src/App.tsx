@@ -1,7 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import type { ReactElement } from 'react'
 import { useSesion } from './cliente/sesion'
-import { inicioDe, puede, type Permiso } from './shared/permisos'
+import { inicioDe, puede, veAdministracion, type Permiso } from './shared/permisos'
 import { Cargando } from './components/Estado'
 import Layout from './components/Layout'
 import Login from './pages/Login'
@@ -27,6 +27,7 @@ import Controles from './pages/admin/Controles'
 import Reportes, { RecordarEnlaceReporte } from './pages/admin/Reportes'
 import Datos from './pages/admin/Datos'
 import Caja from './pages/caja/Caja'
+import StockCaja from './pages/caja/StockCaja'
 import Finanzas from './pages/finanzas/Finanzas'
 import Compras, { NuevaCompra, PaginaCuentaProveedor, PaginaProveedores } from './pages/compras/Compras'
 
@@ -49,6 +50,9 @@ export default function App() {
   // Cada pantalla se monta solo si el rol tiene el permiso (src/shared/permisos.ts); si no, vuelve a su inicio.
   const ruta = (path: string, permiso: Permiso | Permiso[], element: ReactElement) =>
     ([] as Permiso[]).concat(permiso).every(p) ? <Route key={path} path={path} element={element} /> : null
+  // Pantallas de administración: además del permiso, solo administrador y supervisor (revisión 2026-11-30, I6). Los
+  // sectores ven lo suyo por /sector/…; las cajas, solo la caja.
+  const admin = (path: string, permiso: Permiso, element: ReactElement) => (veAdministracion(usuario.rol) ? ruta(path, permiso, element) : null)
   return (
     <Routes>
       <Route element={<Layout />}>
@@ -57,13 +61,16 @@ export default function App() {
             Registrar producción, solo los sectores (Mati, 2026-11-30). */}
         {ruta('sector', 'stock.mover', <InicioSector />)}
         {ruta('sector/produccion', 'produccion.cargar', <Produccion />)}
-        {ruta('depositos', 'stock.ver', <Depositos />)}
+        {/* Las cajas (Mati, 10/12) ven en /depositos solo el stock de su depósito, en solo lectura. */}
+        {p('stock.ver') ? ruta('depositos', 'stock.ver', <Depositos />) : ruta('depositos', 'stock.ver_caja', <StockCaja />)}
         {/* Las pantallas de stock de antes ahora son Depósitos. */}
         <Route path="sector/stock" element={<Navigate to="/depositos" replace />} />
         <Route path="admin/stock" element={<Navigate to="/depositos" replace />} />
         {ruta('sector/salida', 'stock.mover', <Salida />)}
         {ruta('sector/envio', 'stock.mover', <Envio />)}
-        {ruta('sector/historial', 'stock.ver', <Historial />)}
+        {ruta('sector/historial', 'historial.ver', <Historial />)}
+        {/* «Mis cargas»: lo que cargó el sector, con la corrección de lo propio y reciente. */}
+        {ruta('sector/registros', 'produccion.corregir_propia', <Registros />)}
         {ruta('sector/maquinas', 'maquinas.ver', <Maquinas />)}
         {ruta('sector/limpieza', 'limpieza.cargar', <LimpiezaPage />)}
         {ruta('sector/lotes', 'lotes.ver', <Lotes />)}
@@ -75,9 +82,9 @@ export default function App() {
         {ruta('admin/productos', 'productos.editar', <PaginaProductos />)}
         {ruta('admin/catalogos', 'catalogos.editar', <Catalogos />)}
         {ruta('admin/mantenimiento', 'catalogos.editar', <Mantenimiento />)}
-        {ruta('admin/registros', 'produccion.ver', <Registros />)}
-        {ruta('admin/controles', 'limpieza.ver', <Controles />)}
-        {ruta('admin/historial', 'stock.ver', <Historial />)}
+        {admin('admin/registros', 'produccion.ver', <Registros />)}
+        {admin('admin/controles', 'limpieza.controlar', <Controles />)}
+        {admin('admin/historial', 'historial.ver', <Historial />)}
         {ruta('admin/reportes', 'reportes.ver', <Reportes />)}
         {ruta('admin/datos', 'datos.gestionar', <Datos />)}
         {ruta('compras', 'compras.registrar', <Compras />)}

@@ -5,13 +5,14 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { post } from '../../cliente/api'
-import { useDepositos } from '../../cliente/catalogo'
+import { useCategorias, useDepositos } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { Aviso, Cargando, ConDatos } from '../../components/Estado'
 import { useSector, useSectorActivo } from '../../components/Layout'
 import Numero from '../../components/Numero'
 import { IconoProduccion } from '../../components/Iconos'
 import Volver from '../../components/Volver'
+import { cifra } from '../../shared/dinero'
 import { diaPY, fechaHoraPY, turnoActual } from '../../shared/hora'
 import { cantidadConUnidad, DEPOSITO, textoUsoMP, type LoteMP, type PedidoProduccion, type Produccion as Registro, type Producto, type StockFila, type Turno } from '../../shared/tipos'
 import { leerCantidad } from './Lotes'
@@ -46,8 +47,10 @@ function Formulario() {
   // Adónde puede ir lo guardado: los almacenes (menos Materia prima). Lo cocinado va a un depósito de venta.
   const destinos = depositos.almacenes.filter((d) => d.id !== DEPOSITO.materiaPrima)
   const porDefecto = destinos.find((d) => d.id === DEPOSITO.frio)?.id ?? destinos[0]?.id ?? DEPOSITO.frio
-  // Cocina y buffet vende sobre todo en el comedor; los demás, en el frente. Se puede cambiar.
-  const [ventaId, setVentaId] = useState<string>(sector === 'cocina' ? DEPOSITO.comedor : DEPOSITO.venta)
+  const categorias = useCategorias()
+  // I4: cada depósito de venta recibe solo sus categorías. Se ofrecen los que reciben algo de lo que produce el sector
+  // (a Chipería no le sirve Venta comedor) y, si no se elige, el que recibe más de sus productos.
+  const [ventaPedida, setVentaId] = useState<string>('')
 
   const [turno, setTurno] = useState<Turno>(() => turnoActual())
   const [cant, setCant] = useState<Cantidades>({})
@@ -63,6 +66,24 @@ function Formulario() {
 
   const et = etiquetas(conLotes)
   const activos = (productos.datos ?? []).filter((p) => p.activo && p.tipo === 'elaborado')
+  const otros = categorias.lista.find((c) => c.sistema)?.id ?? ''
+  const recibe = (d: { categorias: string[] } | undefined, p: Producto) => p.sinStock || !d || d.categorias.includes(p.categoriaId ?? otros)
+  const cuantos = (d: { categorias: string[] }) => activos.filter((p) => !p.sinStock && recibe(d, p)).length
+  const ventasUtiles = depositos.venta.filter((d) => !activos.length || !categorias.datos || cuantos(d) > 0)
+  const ventas = ventasUtiles.length ? ventasUtiles : depositos.venta
+  const ventaId = ventas.find((d) => d.id === ventaPedida)?.id
+    ?? [...ventas].sort((a, b) => cuantos(b) - cuantos(a))[0]?.id ?? DEPOSITO.venta
+  const ventaElegida = depositos.venta.find((d) => d.id === ventaId)
+  /** «Venta comedor no recibe Chipas y bocaditos. Elegí Venta frente.» si algo de lo del horno no va ahí; si no, null. */
+  const problemaVenta = (lista: { productoId: string; cocinado: number }[]): string | null => {
+    const fuera = lista.map((i) => activos.find((p) => p.id === i.productoId)).filter((p): p is Producto => !!p && !recibe(ventaElegida, p))
+      .filter((p) => (lista.find((i) => i.productoId === p.id)?.cocinado ?? 0) > 0)
+    if (!fuera.length || !ventaElegida) return null
+    const cats = [...new Set(fuera.map((p) => categorias.nombre(p.categoriaId ?? otros) || 'Otros'))]
+    const otro = depositos.venta.find((d) => d.id !== ventaElegida.id && fuera.every((p) => recibe(d, p)))
+    const texto = cats.length > 1 ? `${cats.slice(0, -1).join(', ')} ni ${cats[cats.length - 1]}` : cats[0]
+    return `${ventaElegida.nombre} no recibe ${texto}. ${otro ? `Elegí ${otro.nombre}.` : 'Pedile al administrador que sume la categoría a un depósito de venta.'}`
+  }
   const materiasPrimas = conLotes ? [] : (productos.datos ?? []).filter((p) => p.activo && p.tipo === 'materia_prima')
   const hayMP = (id: string) => stock.datos?.find((f) => f.productoId === id)?.porDeposito[DEPOSITO.materiaPrima] ?? 0
   const mpUsadas = materiasPrimas
@@ -103,6 +124,8 @@ function Formulario() {
     setListo(null)
     guardarProduccion.limpiarError()
     if (!items.length) return setAviso('Cargá al menos una cantidad.')
+    const malVenta = problemaVenta(items)
+    if (malVenta) return setAviso(malVenta)
     if (conLotes && !elegidos.length) return setAviso('Elegí los lotes de materia prima usados.')
     const mala = conLotes ? lotesElegidos.find((l) => problemaCantidad(l)) : undefined
     if (mala) return setAviso(problemaCantidad(mala))
@@ -148,7 +171,7 @@ function Formulario() {
           <ul>
             {listo.items.map((i) => (
               <li key={i.productoId}>
-                {i.productoNombre}: {i.cocinado} {et.cocinadoCorto}, {i.guardado} {et.guardadoCorto}
+                {i.productoNombre}: {cifra(i.cocinado)} {et.cocinadoCorto}, {cifra(i.guardado)} {et.guardadoCorto}
                 {i.guardado > 0 && <> (a {depositos.nombre(i.depositoId)})</>}
               </li>
             ))}
@@ -278,6 +301,7 @@ function Formulario() {
             {' '}
             <BotonIcono
               icono="abajo" className="en-texto" texto={`Ver ${deHoy.datos.length === 1 ? 'la carga' : `las ${deHoy.datos.length} cargas`} de hoy`}
+              palabra={deHoy.datos.length === 1 ? 'Ver la carga de hoy' : 'Ver cargas de hoy'}
               onClick={() => document.getElementById('registros-hoy')?.scrollIntoView({ behavior: 'smooth' })}
             />
           </>
@@ -299,11 +323,11 @@ function Formulario() {
                   onChange={(e) => setBuscar(e.target.value)}
                 />
               )}
-              {depositos.venta.length > 1 && (
+              {ventas.length > 1 && (
                 <div className="campo">
                   <span>{conLotes ? 'Lo del horno va a' : 'Lo cocinado va a'}</span>
                   <div className="segmentado" role="group" aria-label="Depósito de venta de lo cocinado">
-                    {depositos.venta.map((d) => (
+                    {ventas.map((d) => (
                       <button key={d.id} type="button" className={ventaId === d.id ? 'activo' : ''} aria-pressed={ventaId === d.id} onClick={() => { setAviso(null); setVentaId(d.id) }}>
                         {d.nombre}
                       </button>
@@ -320,6 +344,9 @@ function Formulario() {
                   <div key={p.id} className={conValor(p.id) ? 'fila-producto con-valor' : 'fila-producto'}>
                     <span className="nombre">{p.nombre}</span>
                     <Numero etiqueta={et.cocinado} valor={valor(p.id).cocinado} onChange={(n) => setValor(p.id, 'cocinado', n)} />
+                    {valor(p.id).cocinado > 0 && !recibe(ventaElegida, p) && (
+                      <span className="error chico prod-no-va">{problemaVenta([{ productoId: p.id, cocinado: 1 }])}</span>
+                    )}
                     <Numero etiqueta={et.guardado} valor={valor(p.id).guardado} onChange={(n) => setValor(p.id, 'guardado', n)} />
                     {valor(p.id).guardado > 0 && destinos.length > 1 && (destinos.length <= 3 ? (
                       <div className="segmentado chico finalidad" role="group" aria-label={`Depósito de lo guardado de ${p.nombre}`}>
@@ -384,7 +411,7 @@ function RegistrosDeHoy({ consulta, conLotes, nombreDeposito }: {
           <ul>
             {p.items.map((i) => (
               <li key={i.productoId}>
-                {i.productoNombre}: {i.cocinado} {et.cocinadoCorto} · {i.guardado} {et.guardadoCorto}
+                {i.productoNombre}: {cifra(i.cocinado)} {et.cocinadoCorto} · {cifra(i.guardado)} {et.guardadoCorto}
                 {i.guardado > 0 && <span className="suave chico"> · {nombreDeposito(i.depositoId)}</span>}
               </li>
             ))}
