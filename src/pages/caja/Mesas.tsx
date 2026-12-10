@@ -3,22 +3,24 @@
 //   (el monto sale al instante), sumar productos por unidad, decir de quién es cada cosa, quitar un renglón (con
 //   confirmación) y cobrar: todo junto o cada uno lo suyo, cada pago con su medio. Al completar el total queda UNA venta
 //   y se ofrece imprimir UNA factura de la mesa con cada plato.
-// - El peso se escribe a mano (no hay conexión con la balanza): lo que marca la balanza, en gramos (452) o en kilos
-//   (0,452); se resta el plato vacío.
-// - El administrador mira el tablero (no vende) y pone el peso del plato vacío; las mesas se crean en Ajustes avanzados
-//   (super-administrador): `GestionMesas`.
+// - Se pesan tres cosas, cada una con su precio del kilo (Mati, 10/12): Buffet general, Buffet Asados y Ensaladas. El
+//   cajero elige cuál (queda elegido el último usado) y escribe a mano lo que marca la balanza (no hay conexión), en
+//   gramos (452) o en kilos (0,452). La balanza ya descuenta el plato (el cajero pone en tara el tipo de plato antes de
+//   pesar), así que el sistema no resta nada: el peso escrito es el final.
+// - El administrador mira el tablero (no vende) y ve los precios del kilo (se cambian en Productos); las mesas se crean
+//   en Ajustes avanzados (super-administrador): `GestionMesas`.
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { patch, post, put } from '../../cliente/api'
+import { patch, post } from '../../cliente/api'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
-import { usePuede } from '../../cliente/sesion'
+import { usePuede, useUsuario } from '../../cliente/sesion'
 import PartesPago, { faltaEnPartes, importesFinales, parteNueva, type ParteForm } from '../../components/PartesPago'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { gs, leerImporte, miles } from '../../shared/dinero'
 import { fechaHoraPY } from '../../shared/hora'
 import {
-  leerPeso, montoPlato, problemaPeso, PRODUCTO_KILO, textoPeso,
-  type ConfigComedor, type CuentaMesa, type ItemMesa, type Mesa, type PagoMesa, type PedidoPagoMesa, type ResultadoPagoMesa,
+  leerPeso, montoPlato, problemaPeso, textoPlato,
+  type ConfigComedor, type ProductoKilo, type CuentaMesa, type ItemMesa, type Mesa, type PagoMesa, type PedidoPagoMesa, type ResultadoPagoMesa,
 } from '../../shared/mesas'
 import { describirParte, type ProductoVenta, type Venta } from '../../shared/tipos'
 import { useFactura } from './Factura'
@@ -38,53 +40,78 @@ const textoMinutos = (n: number) => (n < 1 ? 'recién' : n < 60 ? `hace ${n} min
 
 // ---------- Pesar un plato ----------
 
+/** El último producto por kilo que usó este usuario en este navegador: queda elegido para el plato siguiente. */
+const claveUltimoKilo = (usuarioId: string) => `chipa-tia-kilo:${usuarioId}`
+function leerUltimoKilo(usuarioId: string): string | null {
+  try { return localStorage.getItem(claveUltimoKilo(usuarioId)) } catch { return null }
+}
+function guardarUltimoKilo(usuarioId: string, id: string) {
+  try { localStorage.setItem(claveUltimoKilo(usuarioId), id) } catch { /* sin almacenamiento: dura lo que la pantalla */ }
+}
+
 /**
- * Campo del peso con el monto al instante. `alAgregar` recibe lo que marca la balanza (gramos, con el plato); el
- * servidor resta el plato vacío igual que acá.
+ * Elegir qué se pesa (Buffet general, Buffet Asados o Ensaladas: botones grandes) y escribir el peso, con el monto al
+ * instante. El peso es el que marca la balanza, que ya descuenta el plato. `alAgregar` recibe el producto y los gramos.
  */
 export function PesarPlato({ config, alAgregar, enviando, texto = 'Agregar plato' }: {
   config: ConfigComedor
-  alAgregar: (brutoGramos: number) => Promise<boolean>
+  alAgregar: (producto: ProductoKilo, gramos: number) => Promise<boolean>
   enviando?: boolean
   texto?: string
 }) {
+  const { id: usuarioId } = useUsuario()
   const [peso, setPeso] = useState('')
   const campo = useRef<HTMLInputElement>(null)
-  const precio = config.producto?.precioKilo ?? null
-  if (!config.producto || !config.producto.activo || precio === null) {
+  const tipos = config.productos.filter((p) => p.activo)
+  const [elegidoId, setElegidoId] = useState(() => leerUltimoKilo(usuarioId))
+  const conPrecio = tipos.filter((p) => p.precioKilo !== null)
+  if (!conPrecio.length) {
     return (
       <Aviso>
-        Falta el precio del kilo del buffet: pedile al administrador que lo cargue en Productos («Buffet por kilo»).
+        Falta el precio del kilo del buffet: pedile al administrador que lo cargue en Productos (Buffet general, Buffet Asados, Ensaladas).
       </Aviso>
     )
   }
-  const bruto = leerPeso(peso)
-  const neto = bruto === null ? null : bruto - config.taraGramos
-  const problema = problemaPeso(peso, config.taraGramos)
+  const elegido = conPrecio.find((p) => p.id === elegidoId) ?? conPrecio[0]
+  const precio = elegido.precioKilo!
+  const gramos = leerPeso(peso)
+  const problema = problemaPeso(peso)
+  const elegir = (p: ProductoKilo) => {
+    setElegidoId(p.id)
+    guardarUltimoKilo(usuarioId, p.id)
+    campo.current?.focus()
+  }
   const enviar = async (e: FormEvent) => {
     e.preventDefault()
-    if (bruto === null || problema) return
-    if (await alAgregar(bruto)) {
+    if (gramos === null || problema) return
+    guardarUltimoKilo(usuarioId, elegido.id)
+    if (await alAgregar(elegido, gramos)) {
       setPeso('')
       campo.current?.focus()
     }
   }
   return (
     <form className="pesar" onSubmit={(e) => void enviar(e)}>
+      <div className="tipos-kilo" role="group" aria-label="Qué se pesa">
+        {tipos.map((p) => (
+          <button key={p.id} type="button" className={`tipo-kilo${p.id === elegido.id ? ' activo' : ''}`} aria-pressed={p.id === elegido.id}
+            disabled={p.precioKilo === null} onClick={() => elegir(p)}>
+            <strong>{p.nombre}</strong>
+            <span className="chico">{p.precioKilo === null ? 'Sin precio' : `${gs(p.precioKilo)} el kilo`}</span>
+          </button>
+        ))}
+      </div>
       <label className="campo">
-        <span>Peso en la balanza{config.taraGramos > 0 ? ' (con el plato)' : ''}</span>
+        <span>Peso de {elegido.nombre}</span>
         <input ref={campo} inputMode="decimal" autoComplete="off" placeholder="Ej.: 452 o 0,452" value={peso} onChange={(e) => setPeso(e.target.value)} />
       </label>
       <div className="pesar-cuenta" aria-live="polite">
-        {neto !== null && neto > 0 && !problema ? (
-          <>
-            {config.taraGramos > 0 && <span className="suave chico">{textoPeso(bruto!)} − plato {config.taraGramos} g = </span>}
-            <span>{textoPeso(neto)}</span> → <strong>{gs(montoPlato(neto, precio))}</strong>
-          </>
-        ) : <span className="suave chico">El kilo está a {gs(precio)}.{config.taraGramos > 0 && ` Se resta el plato (${config.taraGramos} g).`}</span>}
+        {gramos !== null && gramos > 0 && !problema ? (
+          <><span>{textoPlato(gramos, elegido.nombre)}</span> → <strong>{gs(montoPlato(gramos, precio))}</strong></>
+        ) : <span className="suave chico">El kilo está a {gs(precio)}. Escribí lo que marca la balanza (con el plato en tara).</span>}
       </div>
       {problema && <p className="chico diferencia-negativa">{problema}</p>}
-      <button type="submit" className="btn-primario" disabled={enviando || bruto === null || !!problema}>{texto}</button>
+      <button type="submit" className="btn-primario" disabled={enviando || gramos === null || !!problema}>{texto}</button>
     </form>
   )
 }
@@ -171,8 +198,10 @@ function TarjetaMesa({ mesa, elegida, alElegir }: { mesa: Mesa; elegida: boolean
 const LA_MESA = ''
 const nombreComensal = (c: string) => c || 'La mesa'
 
+/** «0,452 kg Buffet Asados (Ana)» o «2 × Gaseosa (Ana)». */
 function descripcion(i: ItemMesa) {
-  return i.pesoGramos !== null ? `Plato de ${textoPeso(i.pesoGramos)}` : `${i.cantidad} × ${i.nombre}`
+  const persona = i.comensal ? ` (${i.comensal})` : ''
+  return i.pesoGramos !== null ? textoPlato(i.pesoGramos, i.nombre, i.comensal) : `${i.cantidad} × ${i.nombre}${persona}`
 }
 
 function CuentaDeMesa({ mesa, config, opera, soloCobrar, alVolver, alCobrar }: {
@@ -192,7 +221,7 @@ function CuentaDeMesa({ mesa, config, opera, soloCobrar, alVolver, alCobrar }: {
   const cuenta = consulta.datos ?? null
   const comensales = [...new Set([...(cuenta?.comensales ?? []), ...extras])]
   const minutos = useMinutos(cuenta?.abiertaEn ?? null)
-  const unidades = (productos.datos ?? []).filter((p) => p.id !== PRODUCTO_KILO)
+  const unidades = (productos.datos ?? []).filter((p) => !p.porKilo)
 
   const agregarPersona = () => {
     const nombre = (nombreNuevo ?? '').trim().replace(/\s+/g, ' ') || `Persona ${comensales.length + 1}`
@@ -241,7 +270,7 @@ function CuentaDeMesa({ mesa, config, opera, soloCobrar, alVolver, alCobrar }: {
           </div>
           <PesarPlato config={config} enviando={cargar.enviando}
             texto={para ? `Agregar plato de ${para}` : 'Agregar plato'}
-            alAgregar={async (bruto) => !!(await cargar.ejecutar({ pesoGramos: bruto, comensal: para }))} />
+            alAgregar={async (p, gramos) => !!(await cargar.ejecutar({ productoId: p.id, pesoGramos: gramos, comensal: para }))} />
           {unidades.length > 0 && (
             <details className="por-unidad">
               <summary>Bebidas, postres y otros por unidad</summary>
@@ -275,7 +304,7 @@ function CuentaDeMesa({ mesa, config, opera, soloCobrar, alVolver, alCobrar }: {
                         {descripcion(i)}
                         <span className="suave chico detalle">
                           {i.pesoGramos !== null ? `${gs(i.precioUnitario)} el kilo` : `${gs(i.precioUnitario)} c/u`}
-                          {!opera && ` · ${nombreComensal(i.comensal)}`}
+                          {!opera && !i.comensal && ' · La mesa'}
                         </span>
                       </span>
                       <strong>{miles(i.subtotal)}</strong>
@@ -293,7 +322,7 @@ function CuentaDeMesa({ mesa, config, opera, soloCobrar, alVolver, alCobrar }: {
                     )}
                     {quitando === i.id && (
                       <div className="confirmar-quitar">
-                        <span>¿Quitar {descripcion(i).toLowerCase()} ({gs(i.subtotal)})?</span>
+                        <span>¿Quitar {descripcion(i)} ({gs(i.subtotal)})?</span>
                         <button type="button" className="btn-primario" disabled={quitar.enviando} onClick={() => void quitar.ejecutar(i.id).then(() => setQuitando(null))}>Sí, quitar</button>
                         <button type="button" className="btn-secundario" onClick={() => setQuitando(null)}>No</button>
                       </div>
@@ -447,31 +476,22 @@ function FormCobro({ ruta, comensal, debe, completa, alCobrar }: {
   )
 }
 
-// ---------- Administrador: plato vacío ----------
+// ---------- Administrador: precios del kilo ----------
 
 function AjustesComedor({ config }: { config: ConfigComedor }) {
-  const [tara, setTara] = useState(String(config.taraGramos))
-  const [ok, setOk] = useState(false)
-  const guardar = useAccion(() => put<ConfigComedor>('/comedor/config', { taraGramos: Number(tara) }))
-  const valido = /^\d{1,4}$/.test(tara.trim()) && Number(tara) <= 2000
   return (
     <details className="tarjeta ajustes-comedor">
-      <summary>Precio del kilo y plato vacío</summary>
-      <p>
-        Precio del kilo: <strong>{config.producto?.precioKilo != null ? gs(config.producto.precioKilo) : 'sin cargar'}</strong>.
-        {' '}Es el precio de venta del producto «{config.producto?.nombre ?? 'Buffet por kilo'}».
-      </p>
-      <Link className="btn-discreto" to="/admin/productos">Cambiar el precio en Productos</Link>
-      <form className="filtros" onSubmit={(e) => { e.preventDefault(); if (valido) void guardar.ejecutar().then((r) => setOk(!!r)) }}>
-        <label className="campo">
-          <span>Peso del plato vacío (gramos)</span>
-          <input inputMode="numeric" value={tara} onChange={(e) => { setTara(e.target.value); setOk(false) }} />
-        </label>
-        <button type="submit" className="btn-primario" disabled={!valido || guardar.enviando}>Guardar</button>
-      </form>
-      <p className="suave chico">Se resta a lo que marca la balanza. Si la balanza ya descuenta el plato, poné 0.</p>
-      <Aviso>{guardar.error}</Aviso>
-      {ok && <Aviso tipo="ok">Guardado.</Aviso>}
+      <summary>Precios del kilo</summary>
+      <ul className="precios-kilo">
+        {config.productos.map((p) => (
+          <li key={p.id}>
+            <span>{p.nombre}{p.activo ? '' : <span className="suave chico"> · desactivado</span>}</span>
+            <strong>{p.precioKilo !== null ? gs(p.precioKilo) : 'sin cargar'}</strong>
+          </li>
+        ))}
+      </ul>
+      <p className="suave chico">Cada precio es el precio de venta del producto. El peso que escribe la caja es el final: la balanza ya descuenta el plato.</p>
+      <Link className="btn-discreto" to="/admin/productos">Cambiar los precios en Productos</Link>
     </details>
   )
 }

@@ -3,7 +3,7 @@
 // anula, opera la caja, configura la factura y ve el historial de cajas, pero no tiene la pestaña Vender. El cajero no
 // anula ventas (acordado con Mati): si se equivoca, se lo pide al administrador.
 // Hay dos cajas: la del frente (cajero) y la del comedor (Caja Comedor, que vende de Venta comedor). La del comedor
-// tiene además las mesas y el pesaje del buffet por kilo (./Mesas.tsx). El administrador elige cuál mira arriba.
+// tiene además las mesas y el pesaje de los productos por kilo (./Mesas.tsx). El administrador elige cuál mira arriba.
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ErrorDeApi, post } from '../../cliente/api'
@@ -17,7 +17,7 @@ import { Icono } from '../../components/Iconos'
 import Avisos from '../../components/Avisos'
 import { gs, leerImporte, miles } from '../../shared/dinero'
 import { diaLegible, fechaHoraPY } from '../../shared/hora'
-import { montoPlato, PRODUCTO_KILO, textoPeso, type ConfigComedor, type Mesa } from '../../shared/mesas'
+import { montoPlato, textoPlato, type ConfigComedor, type Mesa, type ProductoKilo } from '../../shared/mesas'
 import {
   MEDIOS_PAGO, NOMBRE_MEDIO_PAGO, NOMBRE_PUNTO_CAJA, PUNTOS_CAJA, describirParte, type PuntoCaja,
   type Caja as TipoCaja, type MedioPago, type MovimientoCaja, type PedidoVenta, type ProductoVenta, type Venta, type VentaItem,
@@ -58,7 +58,7 @@ export default function Caja() {
     setCerrada(null)
     setParams(pu === 'comedor' ? { ver: p, punto: pu } : { ver: p }, { replace: true })
   }
-  // El administrador mira las mesas y ajusta el precio del kilo y el plato vacío aunque la caja del comedor esté cerrada
+  // El administrador mira las mesas y los precios del kilo aunque la caja del comedor esté cerrada
   // (M10, ronda 2); la caja del comedor necesita la caja abierta para operarlas.
   const mesasSinCaja = pestana === 'mesas' && !puede('mesas.operar')
   const necesitaCaja = (pestana === 'mesas' && !mesasSinCaja) || pestana === 'vender' || pestana === 'ventas' || pestana === 'caja'
@@ -129,8 +129,8 @@ function detalleCobro(v: Pick<Venta, 'medio' | 'pagos'>): string {
   return v.pagos.map((x) => `${describirParte(x)} ${miles(x.importe)}`).join(' + ')
 }
 
-/** «2 Gaseosa» o, un plato pesado, «Buffet por kilo 452 g». */
-const textoItem = (i: VentaItem) => (i.pesoGramos ? `${i.nombre} ${textoPeso(i.pesoGramos)}` : `${i.cantidad} ${i.nombre}`)
+/** «2 Gaseosa» o, un plato pesado, «0,452 kg Buffet Asados (Ana)». */
+const textoItem = (i: VentaItem) => (i.pesoGramos ? textoPlato(i.pesoGramos, i.nombre, i.comensal) : `${i.cantidad} ${i.nombre}`)
 
 function CampoImporte({ etiqueta, valor, onChange, autoFocus }: { etiqueta: string; valor: number; onChange: (n: number) => void; autoFocus?: boolean }) {
   return (
@@ -217,8 +217,8 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
   const detalle = useRef<HTMLDivElement>(null)
 
   const todos = productos.datos ?? []
-  const lista = todos.filter((p) => p.id !== PRODUCTO_KILO)
-  const kilo = punto === 'comedor' ? todos.find((p) => p.id === PRODUCTO_KILO) : undefined
+  const lista = todos.filter((p) => !p.porKilo)
+  const conKilo = punto === 'comedor' && todos.some((p) => p.porKilo)
   const porId = useMemo(() => new Map(lista.map((p) => [p.id, p])), [lista])
   const filtrados = lista.filter((p) => !buscar.trim() || p.nombre.toLowerCase().includes(buscar.trim().toLowerCase()))
   const lineas = [...carrito.entries()].map(([id, n]) => ({ p: porId.get(id)!, n })).filter((l) => l.p)
@@ -247,13 +247,10 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
       return m
     })
   }
-  const agregarPlato = async (bruto: number) => {
-    const cfg = config.datos
-    const precio = cfg?.producto?.precioKilo
-    if (!cfg || !precio) return false
+  const agregarPlato = async (p: ProductoKilo, gramos: number) => {
+    if (p.precioKilo === null) return false
     setHecha(null)
-    const neto = bruto - cfg.taraGramos
-    setPlatos((x) => [...x, { clave: siguientePlato++, bruto, neto, monto: montoPlato(neto, precio) }])
+    setPlatos((x) => [...x, { clave: siguientePlato++, productoId: p.id, nombre: p.nombre, gramos, monto: montoPlato(gramos, p.precioKilo!) }])
     return true
   }
   const limpiar = () => {
@@ -271,7 +268,7 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
     const v = await vender.ejecutar({
       items: [
         ...lineas.map((l) => ({ productoId: l.p.id, cantidad: l.n })),
-        ...platos.map((x) => ({ productoId: PRODUCTO_KILO, pesoGramos: x.bruto })),
+        ...platos.map((x) => ({ productoId: x.productoId, pesoGramos: x.gramos })),
       ],
       descuento,
       motivoDescuento: pideMotivo ? motivoDescuento.trim() : undefined,
@@ -322,9 +319,9 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
       )}
       <div className={`pos${cantidad ? ' con-barra' : ''}`}>
       <div className="pos-productos">
-      {kilo && config.datos && (
+      {conKilo && config.datos && (
         <div className="tarjeta buffet-kilo">
-          <h2>Buffet por kilo</h2>
+          <h2>Pesar un plato</h2>
           <PesarPlato config={config.datos} alAgregar={agregarPlato} />
           <p className="suave chico">Para cobrar a una mesa (cada uno lo suyo o todo junto), usá la pestaña «Mesas».</p>
         </div>
@@ -369,7 +366,7 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
             ))}
             {platos.map((x) => (
               <div key={x.clave} className="linea-carrito">
-                <span>Plato de {textoPeso(x.neto)}<br /><span className="suave chico">buffet por kilo</span></span>
+                <span>{textoPlato(x.gramos, x.nombre)}<br /><span className="suave chico">plato pesado</span></span>
                 <button type="button" className="btn-discreto rojo chico" onClick={() => setPlatos((l) => l.filter((y) => y.clave !== x.clave))}>Quitar</button>
                 <strong>{miles(x.monto)}</strong>
               </div>

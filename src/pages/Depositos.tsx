@@ -460,7 +460,12 @@ function DepositoElegido({ deposito, stock, alBorrar }: {
                 </button>
               )}
               {puedeTransferir && <button type="button" className="btn-secundario stk-accion" onClick={() => abrir('transferir')}>Transferir</button>}
-              {puede('stock.ajustar') && <button type="button" className="btn-primario stk-accion" onClick={() => abrir('ajuste')}>Hacer ajuste</button>}
+              {/* El supervisor solo registra mermas y vencimientos (Mati, 10/12): para él el botón dice eso. */}
+              {puede('stock.merma') && (
+                <button type="button" className="btn-primario stk-accion" onClick={() => abrir('ajuste')}>
+                  {puede('stock.ajustar') ? 'Hacer ajuste' : 'Registrar merma'}
+                </button>
+              )}
             </>
           )
           return (
@@ -474,7 +479,7 @@ function DepositoElegido({ deposito, stock, alBorrar }: {
                     Lo que está en «{deposito.nombre}» ya está a la venta: de acá solo se vende o, si se perdió o venció, se registra como merma.
                   </p>
                 )}
-                {puede('stock.ajustar') && <UltimosAjustes deposito={deposito} />}
+                {puede('stock.merma') && <UltimosAjustes deposito={deposito} />}
               </div>
               {ventana === 'transferir' && (
                 <Modal titulo={`Transferir desde ${deposito.nombre}`} alCerrar={() => setVentana(null)}>
@@ -482,7 +487,7 @@ function DepositoElegido({ deposito, stock, alBorrar }: {
                 </Modal>
               )}
               {ventana === 'ajuste' && (
-                <Modal titulo={`Hacer ajuste en ${deposito.nombre}`} alCerrar={() => setVentana(null)}>
+                <Modal titulo={puede('stock.ajustar') ? `Hacer ajuste en ${deposito.nombre}` : `Registrar merma en ${deposito.nombre}`} alCerrar={() => setVentana(null)}>
                   <AjusteStock deposito={deposito} filas={filas} alGuardar={listo} />
                 </Modal>
               )}
@@ -819,10 +824,16 @@ const EJEMPLO_MOTIVO: Record<TipoVentana, string> = {
   vencimiento: 'Ej.: vencido el 08/10',
 }
 
-/** Ventana «Hacer ajuste»: el administrador registra un ajuste, una merma o un vencimiento en este depósito, siempre con motivo. */
+/**
+ * Ventana «Hacer ajuste»: el administrador registra un ajuste, una merma o un vencimiento en este depósito, siempre con
+ * motivo. El supervisor (Mati, 10/12) la ve como «Registrar merma»: solo merma y vencimiento (`stock.merma`); los ajustes
+ * libres siguen siendo del administrador (`stock.ajustar`).
+ */
 function AjusteStock({ deposito, filas, alGuardar }: { deposito: Deposito; filas: StockFila[]; alGuardar: (mensaje: string) => void }) {
   const sectores = useSectores()
-  const [tipo, setTipo] = useState<TipoVentana>('ajuste')
+  const puede = usePuede()
+  const tipos = puede('stock.ajustar') ? TIPOS : TIPOS.filter((t) => t !== 'ajuste')
+  const [tipo, setTipo] = useState<TipoVentana>(tipos[0])
   const [sentido, setSentido] = useState<1 | -1>(-1)
   const [productoId, setProductoId] = useState('')
   const [lote, setLote] = useState('')
@@ -871,7 +882,7 @@ function AjusteStock({ deposito, filas, alGuardar }: { deposito: Deposito; filas
   return (
     <form className="stk-ventana" onSubmit={(e) => { e.preventDefault(); void guardar() }}>
         <div className="segmentado stk-tipos" role="group" aria-label="Tipo">
-          {TIPOS.map((t) => (
+          {tipos.map((t) => (
             <button key={t} type="button" className={tipo === t ? 'activo' : ''} aria-pressed={tipo === t} onClick={() => elegirTipo(t)}>
               {NOMBRE_TIPO_MOVIMIENTO[t]}
             </button>

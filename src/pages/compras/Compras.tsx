@@ -2,9 +2,12 @@
 // Pestañas: «Pendientes de pago» (el supervisor y el administrador marcan pagos parciales o totales; los sectores solo
 // miran), «Todas las compras» y, para supervisor y administrador, «Resumen» (reporte simple con Excel).
 // Los proveedores tienen su propio menú (/proveedores).
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { get, patch, post } from '../../cliente/api'
+import {
+  claveBorradorCompra, guardarBorradorCompra, leerBorradorCompra, resumenBorradorCompra, type BorradorCompra, type RenglonCompra,
+} from '../../cliente/borrador-compra'
 import { useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { celdaDia, descargarExcel, negrita } from '../../cliente/excel'
@@ -30,7 +33,13 @@ type Pestana = 'pendientes' | 'lista' | 'resumen'
 
 export default function Compras() {
   const puede = usePuede()
+  const { id: usuarioId } = useUsuario()
   const [params, setParams] = useSearchParams()
+  // Una compra que quedó a medio cargar (sesión vencida, página recargada): se ofrece seguir con ella.
+  const [sinGuardar] = useState(() => {
+    const b = leerBorradorCompra(claveBorradorCompra(usuarioId))
+    return b ? resumenBorradorCompra(b) : null
+  })
   const pestanas: [Pestana, string][] = [
     ['pendientes', 'Pendientes de pago'],
     ['lista', 'Todas las compras'],
@@ -47,6 +56,14 @@ export default function Compras() {
     <>
       <Volver titulo="Compras" icono={<Icono nombre="compras" />}
         accion={<Link to="/compras/nueva" className="btn-primario btn-accion">+ Nueva compra</Link>} />
+      {sinGuardar && !nueva && (
+        <div className="tarjeta compra-recuperada">
+          <Aviso tipo="ok">
+            Tenés una compra sin guardar ({sinGuardar.renglones} {sinGuardar.renglones === 1 ? 'renglón' : 'renglones'} · {gs(sinGuardar.total)}).
+          </Aviso>
+          <Link to="/compras/nueva" className="btn-secundario">Seguir con esa compra</Link>
+        </div>
+      )}
       {anulada && <Aviso tipo="ok">Compra anulada: se descontó del stock.</Aviso>}
       {nueva && !anulada && pestana === 'pendientes' && (
         <Aviso tipo="ok">
@@ -89,20 +106,7 @@ export function EtiquetaEstado({ c }: { c: Pick<Compra, 'estado' | 'vencida'> })
 
 // ---------- Nueva compra (página propia: /compras/nueva) ----------
 
-interface RenglonForm {
-  clave: number
-  productoId: string
-  /** Renglón de texto libre (flete, servicio…), sin stock. */
-  libre: boolean
-  detalle: string
-  cantidad: string
-  precio: number
-  lote: string
-  /** Vencimiento del lote (materia prima de Chipería). */
-  vence: string
-  /** Venta directa: depósito de venta en el que entra (se elige solo si hay más de uno posible). */
-  deposito: string
-}
+type RenglonForm = RenglonCompra
 
 let siguienteClave = 1
 const renglonVacio = (): RenglonForm => ({ clave: siguienteClave++, productoId: '', libre: false, detalle: '', cantidad: '', precio: 0, lote: '', vence: '', deposito: '' })
@@ -125,6 +129,8 @@ const aCantidad = (s: string) => Number(s.replace(',', '.')) || 0
  * Carga de una compra. Proveedor y comprobante son opcionales (hay proveedores locales sin nombre ni factura, como el
  * del huevo o el queso). La compra se guarda siempre pendiente de pago y se pasa a «Pendientes de pago», donde el
  * supervisor o el administrador marcan el pago.
+ * Lo que se va cargando queda en un borrador local, por usuario (Mati, 10/12): si la sesión vence o se recarga la
+ * página, al volver acá se recupera. Se borra al guardar, al descartarla o al salir sin guardar.
  */
 export function NuevaCompra() {
   const u = useUsuario()
@@ -132,20 +138,56 @@ export function NuevaCompra() {
   const navegar = useNavigate()
   const libre = sectorDeRol(u.rol) === null
   const hoy = diaPY()
+  const claveBorrador = claveBorradorCompra(u.id)
+  const [borrador] = useState(() => {
+    const b = leerBorradorCompra(claveBorrador)
+    if (b) siguienteClave = Math.max(siguienteClave, ...b.renglones.map((r) => r.clave + 1))
+    return b
+  })
+  const [recuperada, setRecuperada] = useState(borrador !== null)
   const proveedores = useConsulta<Proveedor[]>('/proveedores')
   const productos = useConsulta<ProductoCompra[]>('/compras/productos')
-  const [proveedor, setProveedor] = useState<Proveedor | null>(null)
-  const [comprobante, setComprobante] = useState('')
-  const [diaCompra, setDiaCompra] = useState(hoy)
-  const [vencimiento, setVencimiento] = useState('')
-  const [nota, setNota] = useState('')
-  const [renglones, setRenglones] = useState<RenglonForm[]>([renglonVacio()])
+  const [proveedor, setProveedor] = useState<Proveedor | null>(borrador?.proveedor ?? null)
+  const [comprobante, setComprobante] = useState(borrador?.comprobante ?? '')
+  const [diaCompra, setDiaCompra] = useState(borrador?.diaCompra || hoy)
+  const [vencimiento, setVencimiento] = useState(borrador?.vencimiento ?? '')
+  const [nota, setNota] = useState(borrador?.nota ?? '')
+  const [renglones, setRenglones] = useState<RenglonForm[]>(() => {
+    const rs = borrador?.renglones ?? []
+    // Siempre queda una línea vacía al final para seguir cargando.
+    return rs.length && (rs[rs.length - 1].productoId || rs[rs.length - 1].libre) ? [...rs, renglonVacio()] : rs.length ? rs : [renglonVacio()]
+  })
   /** Renglón marcado para quitar (después de un clic derecho o de mantenerlo apretado): su «Quitar» queda resaltado. */
   const [menu, setMenu] = useState<number | null>(null)
   /** I16: adónde quería ir al salir con la compra a medio cargar (se confirma en pantalla). */
   const [saliendo, setSaliendo] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const guardar = useAccion((p: PedidoCompra) => post<Compra>('/compras', p))
+  /** La compra ya se guardó o se descartó al salir: no se vuelve a escribir el borrador. */
+  const terminada = useRef(false)
+
+  // Cada cambio queda en el borrador (sin nada cargado, se borra). Nada se registra en el servidor hasta «Guardar compra».
+  useEffect(() => {
+    if (terminada.current) return
+    const b: BorradorCompra = { proveedor, comprobante, diaCompra, vencimiento, nota, renglones }
+    guardarBorradorCompra(claveBorrador, b)
+  }, [claveBorrador, proveedor, comprobante, diaCompra, vencimiento, nota, renglones])
+  const olvidarBorrador = () => {
+    terminada.current = true
+    guardarBorradorCompra(claveBorrador, null)
+  }
+  const descartar = () => {
+    setRecuperada(false)
+    setProveedor(null)
+    setComprobante('')
+    setDiaCompra(hoy)
+    setVencimiento('')
+    setNota('')
+    setRenglones([renglonVacio()])
+    setAviso(null)
+    guardar.limpiarError()
+    guardarBorradorCompra(claveBorrador, null)
+  }
 
   // El basurero se esconde al tocar en otro lado o con Escape.
   useEffect(() => {
@@ -240,7 +282,10 @@ export function NuevaCompra() {
         depositoId: porId.get(x.productoId)?.tipo === 'reventa' ? x.deposito || null : null,
       })),
     })
-    if (r) navegar(`/compras?ver=pendientes&nueva=${r.id}`)
+    if (r) {
+      olvidarBorrador()
+      navegar(`/compras?ver=pendientes&nueva=${r.id}`)
+    }
   }
 
   const sinProductos = productos.datos && productos.datos.length === 0
@@ -272,6 +317,17 @@ export function NuevaCompra() {
   return (
     <>
       <Volver titulo="Nueva compra" icono={<Icono nombre="compras" />} a="/compras" />
+      {recuperada && borrador && (
+        <div className="tarjeta compra-recuperada">
+          <Aviso tipo="ok">
+            {(() => {
+              const { renglones: n, total: t } = resumenBorradorCompra(borrador)
+              return <>Recuperamos la compra que quedó sin guardar ({n} {n === 1 ? 'renglón' : 'renglones'} · {gs(t)}). Todavía no se guardó: revisala y guardala, o descartala.</>
+            })()}
+          </Aviso>
+          <button type="button" className="btn-secundario" onClick={descartar}>Descartar esa compra</button>
+        </div>
+      )}
       {sinProductos && (
         <Aviso>
           {libre
@@ -432,7 +488,7 @@ export function NuevaCompra() {
           </p>
           <div className="fila-acciones">
             <button type="button" className="btn-primario" autoFocus onClick={() => setSaliendo(null)}>Seguir cargando</button>
-            <button type="button" className="btn-secundario peligro" onClick={() => { const a = saliendo; setSaliendo(null); navegar(a) }}>
+            <button type="button" className="btn-secundario peligro" onClick={() => { const a = saliendo; setSaliendo(null); olvidarBorrador(); navegar(a) }}>
               Salir sin guardar
             </button>
           </div>

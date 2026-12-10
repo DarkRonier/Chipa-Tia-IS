@@ -17,7 +17,7 @@ const CLAVE_VERSION = 'version-ejemplo'
  * Versión de los datos de ejemplo (src/demo/historial.ts). Subila cuando cambien: los navegadores que guardaron
  * una base de una versión anterior la descartan y arman la nueva sola, sin que nadie tenga que borrar nada.
  */
-export const VERSION_EJEMPLO = 3
+export const VERSION_EJEMPLO = 4
 
 function abrirIdb(): Promise<IDBDatabase> {
   return new Promise((ok, mal) => {

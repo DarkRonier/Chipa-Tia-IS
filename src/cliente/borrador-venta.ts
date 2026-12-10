@@ -1,8 +1,11 @@
 // Borrador local de la venta en curso de la caja (evaluación ronda 4, hallazgo 2).
 import type { PuntoCaja } from '../shared/tipos'
 
-/** Un plato pesado en la venta rápida del comedor: lo que marcó la balanza y lo que se cobra. */
-export interface PlatoVenta { clave: number; bruto: number; neto: number; monto: number }
+/**
+ * Un plato pesado en la venta rápida del comedor: qué producto por kilo es (Buffet general, Buffet Asados, Ensaladas),
+ * lo que marcó la balanza (ya sin el plato) y lo que se cobra.
+ */
+export interface PlatoVenta { clave: number; productoId: string; nombre: string; gramos: number; monto: number }
 
 /**
  * Borrador de la venta en curso (evaluación ronda 4, hallazgo 2): lo cargado y todavía sin cobrar queda en este
@@ -24,7 +27,8 @@ export function leerBorradorVenta(clave: string): BorradorVenta | null {
     const b = JSON.parse(localStorage.getItem(clave) ?? 'null') as Partial<BorradorVenta> | null
     if (!b || !Array.isArray(b.carrito) || !Array.isArray(b.platos)) return null
     const carrito = b.carrito.filter((x): x is [string, number] => Array.isArray(x) && typeof x[0] === 'string' && Number.isInteger(x[1]) && x[1] > 0)
-    const platos = b.platos.filter((x) => x && [x.clave, x.bruto, x.neto, x.monto].every((n) => typeof n === 'number'))
+    const platos = b.platos.filter((x) => x && typeof x.productoId === 'string' && typeof x.nombre === 'string' &&
+      [x.clave, x.gramos, x.monto].every((n) => typeof n === 'number'))
     if (!carrito.length && !platos.length) return null
     const c = b.cliente
     return {

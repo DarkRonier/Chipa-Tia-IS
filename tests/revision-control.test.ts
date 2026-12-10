@@ -152,8 +152,9 @@ describe('los «a definir» del mapa de funciones', () => {
     expect((await p.pedir(await p.entrar('cajero'), 'POST', '/incidencias', { maquinaId: 'maq-cocina-1', tipo: 'falla', descripcion: 'x' })).status).toBe(403)
   })
 
-  it('b) la merma sigue siendo solo del administrador', async () => {
+  it('b) la merma la registran el administrador y el supervisor (Mati, 10/12); los ajustes libres, solo el administrador', async () => {
     for (const rol of ROLES) expect(puede(rol, 'stock.ajustar'), rol).toBe(rol === 'admin')
+    for (const rol of ROLES) expect(puede(rol, 'stock.merma'), rol).toBe(rol === 'admin' || rol === 'supervisor')
     const p = await nuevaPrueba()
     const merma = { sector: 'cocina', productoId: EMPANADA, tipo: 'merma', cantidad: 1, motivo: 'Se cayó' }
     expect((await p.pedir(await p.entrar('cocina'), 'POST', '/ajustes', merma)).status).toBe(403)

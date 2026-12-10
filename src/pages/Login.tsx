@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { destinoAlEntrar } from '../cliente/borrador-compra'
 import { mensajeDe } from '../cliente/consultas'
 import { useSesion } from '../cliente/sesion'
 
@@ -16,9 +17,11 @@ export default function Login() {
     setEnviando(true)
     setError(null)
     try {
-      await entrar(usuario, clave)
-      // Cada rol arranca en su pantalla de inicio, sin importar la URL anterior.
-      navigate('/', { replace: true })
+      const u = await entrar(usuario, clave)
+      // Cada rol arranca en su pantalla de inicio, sin importar la URL anterior. Si quedó una compra sin guardar (la
+      // sesión venció mientras la cargaba), vuelve a «Nueva compra» para recuperarla (Mati, 10/12). Una venta sin cobrar
+      // la recupera la caja, que es el inicio del cajero.
+      navigate(destinoAlEntrar(u), { replace: true })
     } catch (e) {
       setError(mensajeDe(e))
     } finally {

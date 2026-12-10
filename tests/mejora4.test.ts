@@ -21,7 +21,7 @@ async function escenario() {
   const p = await nuevaPrueba()
   const admin = await p.entrar('admin')
   await p.pedir(admin, 'PATCH', '/productos/prod-chiperia-01', { precioVenta: 3000 })
-  await p.pedir(admin, 'PATCH', '/productos/prod-buffet-kilo', { precioVenta: 60_000 })
+  await p.pedir(admin, 'PATCH', '/productos/prod-kilo-buffet', { precioVenta: 60_000 })
   // Dos mesas (las crea el administrador en modo super).
   await p.sql("UPDATE sesiones SET super_hasta = ? WHERE usuario_id = 'usr-admin'", new Date(Date.now() + 600_000).toISOString())
   for (const nombre of ['Mesa 1', 'Mesa 2']) expect((await p.pedir<Mesa>(admin, 'POST', '/mesas', { nombre })).status).toBe(200)
@@ -64,16 +64,16 @@ describe('caja abierta del día anterior (ronda 4, hallazgo 1)', () => {
     const { p, admin, comedor } = await escenario()
     expect((await p.pedir(comedor, 'POST', '/caja/abrir', { fondoInicial: 0 })).status).toBe(200)
     const [mesa, otra] = (await p.pedir<Mesa[]>(comedor, 'GET', '/mesas')).body
-    const plato = await p.pedir<CuentaMesa>(comedor, 'POST', `/mesas/${mesa.id}/items`, { pesoGramos: 700 })
+    const plato = await p.pedir<CuentaMesa>(comedor, 'POST', `/mesas/${mesa.id}/items`, { productoId: 'prod-kilo-buffet', pesoGramos: 700 })
     expect(plato.status, JSON.stringify(plato.body)).toBe(200)
-    await p.pedir(comedor, 'POST', `/mesas/${mesa.id}/items`, { pesoGramos: 600 })
+    await p.pedir(comedor, 'POST', `/mesas/${mesa.id}/items`, { productoId: 'prod-kilo-buffet', pesoGramos: 600 })
 
     vi.setSystemTime(MANANA)
-    const cargar = await p.pedir(comedor, 'POST', `/mesas/${otra.id}/items`, { pesoGramos: 500 })
+    const cargar = await p.pedir(comedor, 'POST', `/mesas/${otra.id}/items`, { productoId: 'prod-kilo-buffet', pesoGramos: 500 })
     expect(cargar.status).toBe(409)
     expect(cargar.body.error.mensaje).toBe('Esta caja se abrió el 10/12. Cerrala (contá el efectivo) y abrí una nueva para cargar las mesas de hoy.')
-    expect((await p.pedir(comedor, 'POST', `/mesas/${mesa.id}/items`, { pesoGramos: 500 })).status).toBe(409)
-    expect((await p.pedir(comedor, 'POST', '/ventas', { items: [{ productoId: 'prod-buffet-kilo', pesoGramos: 500 }], medio: 'efectivo' })).body.error?.codigo)
+    expect((await p.pedir(comedor, 'POST', `/mesas/${mesa.id}/items`, { productoId: 'prod-kilo-buffet', pesoGramos: 500 })).status).toBe(409)
+    expect((await p.pedir(comedor, 'POST', '/ventas', { items: [{ productoId: 'prod-kilo-buffet', pesoGramos: 500 }], medio: 'efectivo' })).body.error?.codigo)
       .toBe('caja_de_otro_dia')
     // Con la mesa abierta no cierra (regla de siempre); la mesa se corrige y se cobra igual.
     expect((await p.pedir(comedor, 'POST', '/caja/cerrar', { contado: 0 })).body.error.codigo).toBe('mesas_abiertas')
@@ -95,7 +95,7 @@ describe('caja abierta del día anterior (ronda 4, hallazgo 1)', () => {
     const { p, comedor } = await escenario()
     await p.pedir(comedor, 'POST', '/caja/abrir', { fondoInicial: 0 })
     const [mesa] = (await p.pedir<Mesa[]>(comedor, 'GET', '/mesas')).body
-    const cuenta = (await p.pedir<CuentaMesa>(comedor, 'POST', `/mesas/${mesa.id}/items`, { pesoGramos: 700 })).body
+    const cuenta = (await p.pedir<CuentaMesa>(comedor, 'POST', `/mesas/${mesa.id}/items`, { productoId: 'prod-kilo-buffet', pesoGramos: 700 })).body
     vi.setSystemTime(MANANA)
     expect((await p.pedir(comedor, 'POST', `/mesas/${mesa.id}/items/${cuenta.items[0].id}/quitar`)).status).toBe(200)
     expect((await p.pedir(comedor, 'POST', `/mesas/${mesa.id}/liberar`)).status).toBe(200)
@@ -124,7 +124,7 @@ describe('sesión vencida y venta en curso (ronda 4, hallazgo 2)', () => {
     expect(frente).not.toBe(claveBorradorVenta('u1', 'comedor'))
     expect(frente).not.toBe(claveBorradorVenta('u2', 'frente'))
     const b = {
-      carrito: [['prod-chiperia-01', 2]] as [string, number][], platos: [{ clave: 3, bruto: 700, neto: 450, monto: 22_500 }],
+      carrito: [['prod-chiperia-01', 2]] as [string, number][], platos: [{ clave: 3, productoId: 'prod-kilo-asados', nombre: 'Buffet Asados', gramos: 452, monto: 49_720 }],
       descuento: 1000, motivoDescuento: 'Cliente de siempre', cliente: { nombre: 'Ana', ruc: '123', direccion: '' }, conCliente: true,
     }
     guardarBorradorVenta(frente, b)
@@ -135,6 +135,9 @@ describe('sesión vencida y venta en curso (ronda 4, hallazgo 2)', () => {
     datos.set(frente, '{roto')
     expect(leerBorradorVenta(frente)).toBeNull()
     datos.set(frente, JSON.stringify({ carrito: [['x', -1], ['y', 'dos']], platos: [] }))
+    expect(leerBorradorVenta(frente)).toBeNull()
+    // Un plato guardado con la forma vieja (con tara: bruto y neto, sin el tipo) no se recupera.
+    datos.set(frente, JSON.stringify({ carrito: [], platos: [{ clave: 1, bruto: 700, neto: 450, monto: 22_500 }] }))
     expect(leerBorradorVenta(frente)).toBeNull()
   })
 })

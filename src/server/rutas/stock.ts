@@ -6,9 +6,9 @@
 // - La materia prima comprada no es un depósito (Mati, 2026-11-23): su stock vive en `materia_prima`, que no se lista
 //   ni se elige; solo lo mueven las compras (suman) y la producción (consume).
 // - Las sucursales no son un depósito: un envío sale de un almacén y solo queda registrado lo que se mandó.
-// Los productos «sin stock» (el buffet por kilo) no tienen movimientos: solo se registran sus ventas.
+// Los productos «sin stock» (los productos por kilo del buffet) no tienen movimientos: solo se registran sus ventas.
 // «Sacar para la venta» (`POST /salidas`) pasa unidades de un frío a un depósito de venta, y
-// `POST /transferencias` las pasa de un frío a otro. De la venta solo se vende o se da de baja (ajuste del admin). Los dos son un par de movimientos que no cambia el total.
+// `POST /transferencias` las pasa de un frío a otro. De la venta solo se vende o se da de baja (merma, del admin o el supervisor). Los dos son un par de movimientos que no cambia el total.
 // El trigger `movimientos_sin_stock_negativo` (D04) rechaza cualquier salida que deje negativo un producto o un lote en
 // un depósito (menos las ventas de caja), y un envío de varias líneas va en un solo `batch`: si una línea no alcanza,
 // no se registra ninguna.
@@ -18,6 +18,7 @@ import {
   type EnvioResumen, type Movimiento, type ParteLote, type RespuestaSalida, type VendidoFila, type RespuestaEnvio, type SectorId, type StockFila, type TipoAjuste, type TipoProducto, type TipoDeposito, type TipoMovimiento,
 } from '../../shared/tipos'
 import { cifra } from '../../shared/dinero'
+import { puede } from '../../shared/permisos'
 import { sentenciaAuditoria } from '../auditoria'
 import { leerMovimientos } from '../consultas'
 import { ahora, nuevoId, sentencia, todas, una } from '../db'
@@ -582,15 +583,25 @@ rutasStock.post('/envios', requiere('stock.mover'), async (c) => {
   return c.json<RespuestaEnvio>({ envioId, movimientos: await movimientosEnOrden(db, ids) })
 })
 
-// ---------- Mermas, vencimientos, ajustes y stock inicial (D06, D07) · admin ----------
+// ---------- Mermas, vencimientos, ajustes y stock inicial (D06, D07) ----------
+// Mermas y vencimientos (pérdidas): administrador y supervisor (`stock.merma`; Mati, 10/12). Ajustes libres y stock
+// inicial: solo el administrador (`stock.ajustar`).
 
-rutasStock.post('/ajustes', requiere('stock.ajustar', 'Solo el administrador puede hacer esto.'), async (c) => {
+rutasStock.post('/ajustes', async (c, next) => {
+  const rol = c.get('usuario').rol
+  if (!puede(rol, 'stock.merma') && !puede(rol, 'stock.ajustar')) throw prohibido('Las mermas las registran el administrador y el supervisor.')
+  await next()
+}, async (c) => {
   const db = c.env.DB
   const u = c.get('usuario')
   const b = await cuerpo(c)
   if (vacio(b.tipo)) throw invalido('Elegí si es merma, vencimiento, ajuste o stock inicial.')
   if (!(TIPOS_AJUSTE as readonly unknown[]).includes(b.tipo)) throw invalido('El tipo de ajuste no es válido.')
   const tipo = b.tipo as TipoAjuste
+  const esPerdida = tipo === 'merma' || tipo === 'vencimiento'
+  if (!puede(u.rol, esPerdida ? 'stock.merma' : 'stock.ajustar')) {
+    throw prohibido('Los ajustes y el stock inicial los hace el administrador. Vos podés registrar mermas y vencimientos.')
+  }
   const productoId = leerProductoId(b.productoId)
   const producto = productoParaMover(await leerProductos(db, [productoId], sectorQueMueve(u, b.sector)), productoId)
   const sector = producto.sector

@@ -11,7 +11,8 @@ interface Sesion {
   cargando: boolean
   /** Por qué se volvió a la entrada sin que el usuario saliera (sesión vencida): lo muestra la pantalla de entrada. */
   motivoSalida: string | null
-  entrar(usuario: string, clave: string): Promise<void>
+  /** Entra y devuelve el usuario (la pantalla de entrada decide adónde ir). */
+  entrar(usuario: string, clave: string): Promise<Usuario>
   salir(): Promise<void>
   cambiarClave(actual: string, nueva: string): Promise<void>
   /** Modo super-administrador (Ajustes avanzados): se activa con la contraseña, por un rato, en esta sesión. */
@@ -49,6 +50,7 @@ export function ProveedorSesion({ children }: { children: ReactNode }) {
     fijarToken(r.token)
     setMotivoSalida(null)
     setUsuario(r.usuario)
+    return r.usuario
   }, [])
 
   const salir = useCallback(async () => {

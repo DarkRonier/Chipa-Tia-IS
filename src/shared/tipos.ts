@@ -1000,6 +1000,8 @@ export interface ProductoVenta {
   stock: number
   /** Sin stock (el buffet): solo se registra la venta. */
   sinStock: boolean
+  /** Producto por kilo del comedor (Buffet general, Buffet Asados, Ensaladas): se cobra pesando el plato. */
+  porKilo: boolean
 }
 
 export interface VentaItem {
@@ -1011,7 +1013,7 @@ export interface VentaItem {
   iva: Iva
   /** Código del producto (columna COD de la factura); vacío si no tiene. */
   codigo: string
-  /** Plato pesado del buffet por kilo: peso neto en gramos (cantidad 1, precio unitario = precio del kilo). */
+  /** Plato pesado de un producto por kilo: peso en gramos (cantidad 1, precio unitario = precio del kilo). */
   pesoGramos?: number | null
   /** En una mesa del comedor: de quién era ('' = de la mesa). */
   comensal?: string
@@ -1087,7 +1089,7 @@ export interface Venta {
 }
 
 export interface PedidoVenta {
-  /** Por unidad (`cantidad`) o, el buffet por kilo, por peso (`pesoGramos`: lo que marca la balanza, con el plato). */
+  /** Por unidad (`cantidad`) o, un producto por kilo, por peso (`pesoGramos`: lo que marca la balanza, ya sin el plato). */
   items: { productoId: string; cantidad?: number; pesoGramos?: number }[]
   /** Descuento en guaraníes sobre el total. */
   descuento?: number

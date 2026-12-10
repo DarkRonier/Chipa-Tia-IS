@@ -293,3 +293,11 @@ div.compra-cabeza { cursor: default; }
   .renglon-acciones { justify-content: flex-end; }
 }
 .modal .btn-secundario.peligro { color: var(--error); border-color: var(--error); }
+
+/* Compra recuperada (borrador local, Mati 10/12): el aviso y el botón para descartarla, en una fila. */
+.tarjeta.compra-recuperada { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; }
+.compra-recuperada > .ok { margin: 0; flex: 1 1 18rem; }
+.compra-recuperada > button { width: auto; flex: 0 0 auto; }
+@media (max-width: 600px) { .compra-recuperada > button { width: 100%; } }
+.compra-recuperada > a { flex: 0 0 auto; }
+@media (max-width: 600px) { .compra-recuperada > a { width: 100%; text-align: center; } }

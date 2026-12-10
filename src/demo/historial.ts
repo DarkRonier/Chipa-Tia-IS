@@ -146,9 +146,8 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
     })
     deCompra.set(nombre, p.id)
   }
-  // Caja del comedor: el buffet por kilo a 65.000, plato vacío de 350 g, 8 mesas y bebidas en Venta comedor.
-  await pedir(t.admin, 'PATCH', '/productos/prod-buffet-kilo', { precioVenta: 65000 })
-  await pedir(t.admin, 'PUT', '/comedor/config', { taraGramos: 350 })
+  // Caja del comedor: 8 mesas y bebidas en Venta comedor. Los tres productos por kilo (Buffet general 75.000, Buffet
+  // Asados 110.000 y Ensaladas 40.000 el kilo) vienen de la migración 0028; no hay tara (la pone la balanza).
   for (let m = 1; m <= 8; m++) {
     sql("INSERT INTO mesas (id, nombre, orden, activa, creada_en) VALUES (?, ?, ?, 1, ?)", `mesa-demo-${m}`, `Mesa ${m}`, m, new Date().toISOString())
   }

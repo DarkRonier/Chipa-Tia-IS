@@ -11,12 +11,13 @@
 // - Factura preimpresa: tres talonarios (Chipa Tía frente, Comedor y ChipaSticks), cada uno con su numeración; una por
 //   venta o por envío a sucursal; se puede reimprimir con el mismo número. Queda «facturada» recién cuando se confirma
 //   la impresión (POST); antes se pide la vista (GET) sin registrar nada (revisión 2026-11-30, M8).
-// - El buffet por kilo se cobra pesando el plato (cantidad 1, precio del kilo y peso neto en el renglón); las mesas del
+// - Los productos por kilo del comedor (marca `por_kilo`: Buffet general, Buffet Asados, Ensaladas) se cobran pesando el
+//   plato (cantidad 1, precio del kilo y peso en el renglón; sin tara: la balanza ya la descuenta); las mesas del
 //   comedor están en ./mesas.ts y al cobrarse registran una venta con la misma `sentenciasVenta`.
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import type { Alerta } from '../../shared/alertas'
 import { diaLegible } from '../../shared/hora'
-import { MAX_PESO_PLATO, montoPlato, PRODUCTO_KILO } from '../../shared/mesas'
+import { MAX_PESO_PLATO, montoPlato } from '../../shared/mesas'
 import { puede } from '../../shared/permisos'
 import {
   DEPOSITO, MEDIO_CON_BANCO, MEDIOS_PAGO, NOMBRE_PUNTO_CAJA, PUNTOS_CAJA, TALONARIOS, USOS_FACTURA,
@@ -451,6 +452,8 @@ export interface FilaProductoVenta {
   activo: number
   con_lotes: number
   sin_stock: number
+  /** Producto por kilo del comedor: se cobra pesando el plato. */
+  por_kilo: number
   /** Depósito del que sale al venderlo: Venta frente (o Venta comedor), o Materia prima para la materia prima que se vende (la leche). */
   deposito_id: string
   /** La caja del comedor vende solo las categorías de Venta comedor. */
@@ -465,13 +468,13 @@ export interface FilaProductoVenta {
 const depositoDeVenta = (punto: PuntoCaja) =>
   `CASE p.tipo WHEN 'materia_prima' THEN '${DEPOSITO.materiaPrima}' ELSE '${punto === 'comedor' ? DEPOSITO.comedor : DEPOSITO.venta}' END`
 // La caja del comedor vende solo lo de las categorías que recibe Venta comedor (buffet, bebidas…); sin categoría
-// cuenta como «Otros». La del frente vende todo lo que tiene precio, menos el buffet por kilo (es del comedor).
-const sqlProductoVenta = (punto: PuntoCaja) => `SELECT p.id, p.nombre, p.sector, s.nombre AS sector_nombre, p.precio_venta, p.iva, p.activo, s.con_lotes, p.sin_stock,
+// cuenta como «Otros». La del frente vende todo lo que tiene precio, menos los productos por kilo (son del comedor).
+const sqlProductoVenta = (punto: PuntoCaja) => `SELECT p.id, p.nombre, p.sector, s.nombre AS sector_nombre, p.precio_venta, p.iva, p.activo, s.con_lotes, p.sin_stock, p.por_kilo,
     ${depositoDeVenta(punto)} AS deposito_id,
     ${punto === 'comedor'
       ? `EXISTS (SELECT 1 FROM deposito_categorias dc WHERE dc.deposito_id = '${DEPOSITO.comedor}'
            AND dc.categoria_id = COALESCE(p.categoria_id, (SELECT id FROM categorias WHERE sistema = 1 ORDER BY orden LIMIT 1)))`
-      : `p.id <> '${PRODUCTO_KILO}'`} AS en_esta_caja,
+      : 'p.por_kilo = 0'} AS en_esta_caja,
     (SELECT nombre FROM categorias WHERE id = p.categoria_id) AS categoria,
     COALESCE((SELECT SUM(m.cantidad) FROM movimientos m WHERE m.sector = p.sector AND m.producto_id = p.id AND m.deposito_id = ${depositoDeVenta(punto)}), 0) AS stock
   FROM productos p JOIN sectores s ON s.id = p.sector`
@@ -486,43 +489,24 @@ export function controlarVendible(p: FilaProductoVenta, punto: PuntoCaja) {
   if (!p.activo) throw invalido(`${p.nombre} está desactivado.`)
   if (p.precio_venta === null) throw invalido(`${p.nombre} no tiene precio de venta. Pedile al administrador que lo cargue.`)
   if (!p.en_esta_caja) {
-    if (p.id === PRODUCTO_KILO) throw invalido('El buffet por kilo se cobra en la caja del comedor.')
+    if (p.por_kilo) throw invalido(`${p.nombre} se cobra por kilo en la caja del comedor.`)
     throw invalido(`La caja del comedor no vende ${p.categoria ?? 'Otros'}, así que ${p.nombre} no va acá. ` +
       'Lo vende la caja del frente, o el administrador suma esa categoría a «Venta comedor» en Depósitos.')
   }
-  if (punto === 'frente' && p.id === PRODUCTO_KILO) throw invalido('El buffet por kilo se cobra en la caja del comedor.')
-}
-
-const CLAVE_TARA = 'comedor:tara'
-
-/** Peso del plato vacío (gramos) que se resta a lo que marca la balanza. Lo pone el administrador; sin cargar, 0. */
-export async function leerTara(db: BaseD1): Promise<number> {
-  const f = await una<{ valor: string }>(db, 'SELECT valor FROM configuracion WHERE clave = ?', CLAVE_TARA)
-  const n = f ? Number(f.valor) : 0
-  return Number.isInteger(n) && n >= 0 ? n : 0
-}
-
-export async function guardarTara(db: BaseD1, gramos: number, usuarioId: string) {
-  const antes = await leerTara(db)
-  await db.batch([
-    sentencia(db, 'INSERT INTO configuracion (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor', CLAVE_TARA, String(gramos)),
-    sentenciaAuditoria(db, { tabla: 'configuracion', registroId: CLAVE_TARA, accion: 'editar', usuarioId, antes: { taraGramos: antes }, despues: { taraGramos: gramos } }),
-  ])
+  if (punto === 'frente' && p.por_kilo) throw invalido(`${p.nombre} se cobra por kilo en la caja del comedor.`)
 }
 
 /**
- * Peso neto de un plato: lo que marca la balanza (`bruto`, gramos, con el plato) menos el plato vacío. No hay
- * integración con la balanza: el cajero escribe lo que marca.
+ * Peso de un plato, en gramos: lo que marca la balanza, que ya descuenta el plato (el cajero pone en tara el tipo de
+ * plato antes de pesar; Mati, 10/12). El sistema no resta nada. No hay integración con la balanza: se escribe a mano.
  */
-export function pesoNeto(bruto: unknown, tara: number): number {
-  if (typeof bruto !== 'number' || !Number.isInteger(bruto) || bruto <= 0) throw invalido('Escribí el peso que marca la balanza, en gramos (por ejemplo 452) o en kilos (0,452).')
-  const neto = bruto - tara
-  if (neto <= 0) throw invalido(`La balanza marca ${bruto} g y el plato vacío pesa ${tara} g: no queda comida para cobrar. Revisá el peso.`)
-  if (neto > MAX_PESO_PLATO) throw invalido(`Un plato de ${(neto / 1000).toLocaleString('es-PY')} kg es demasiado. Revisá el peso (¿un cero de más?).`)
-  return neto
+export function pesoPlato(gramos: unknown): number {
+  if (typeof gramos !== 'number' || !Number.isInteger(gramos) || gramos <= 0) throw invalido('Escribí el peso que marca la balanza, en gramos (por ejemplo 452) o en kilos (0,452).')
+  if (gramos > MAX_PESO_PLATO) throw invalido(`Un plato de ${(gramos / 1000).toLocaleString('es-PY')} kg es demasiado. Revisá el peso (¿un cero de más?).`)
+  return gramos
 }
 
-/** Un renglón de una venta: por unidad (cantidad y precio) o un plato pesado (cantidad 1, precio del kilo y peso neto). */
+/** Un renglón de una venta: por unidad (cantidad y precio) o un plato pesado (cantidad 1, precio del kilo y peso). */
 export interface LineaVenta {
   p: FilaProductoVenta
   cantidad: number
@@ -632,6 +616,7 @@ rutasCaja.get('/ventas/productos', requiere('ventas.registrar'), async (c) => {
     id: f.id, nombre: f.nombre, sector: f.sector, sectorNombre: f.sector_nombre, precio: f.precio_venta!, iva: f.iva,
     stock: f.stock,
     sinStock: !!f.sin_stock,
+    porKilo: !!f.por_kilo,
   })))
 })
 
@@ -756,7 +741,6 @@ rutasCaja.post('/ventas', requiere('ventas.registrar'), async (c) => {
   const crudos = (b.items as unknown[]).map((x) => (x && typeof x === 'object' ? x : {}) as Record<string, unknown>)
   const ids = crudos.map((x) => texto(x.productoId, 'el producto', { max: 100 }))
   const productos = await productosDeVenta(db, punto, ids)
-  const tara = crudos.some((x) => !vacio(x.pesoGramos)) ? await leerTara(db) : 0
   // Un mismo producto en varias líneas se junta; cada plato pesado va en su renglón.
   const juntas = new Map<string, number>()
   const platos: LineaVenta[] = []
@@ -764,9 +748,9 @@ rutasCaja.post('/ventas', requiere('ventas.registrar'), async (c) => {
     const p = productos.get(ids[i])
     if (!p) throw invalido('Ese producto no existe. Recargá la página y probá de nuevo.')
     controlarVendible(p, punto)
-    if (p.id === PRODUCTO_KILO) {
-      const neto = pesoNeto(x.pesoGramos, tara)
-      platos.push({ p, cantidad: 1, precioUnitario: p.precio_venta!, subtotal: montoPlato(neto, p.precio_venta!), pesoGramos: neto, comensal: '' })
+    if (p.por_kilo) {
+      const gramos = pesoPlato(x.pesoGramos)
+      platos.push({ p, cantidad: 1, precioUnitario: p.precio_venta!, subtotal: montoPlato(gramos, p.precio_venta!), pesoGramos: gramos, comensal: '' })
       return
     }
     if (!vacio(x.pesoGramos)) throw invalido(`${p.nombre} se vende por unidad, no por peso.`)

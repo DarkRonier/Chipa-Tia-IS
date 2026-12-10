@@ -6,7 +6,8 @@
 //   anula ventas e imprime facturas.
 // - Supervisor: «admin liviano». Ve producción, stock, máquinas, limpieza, lotes, trazabilidad y reportes de
 //   producción de todos los sectores. Reporta fallas o incidencias de máquinas (no carga estado ni temperatura) y
-//   da el visto bueno de la limpieza. No carga producción ni mueve stock. Gestiona proveedores, registra compras de
+//   da el visto bueno de la limpieza. No carga producción ni mueve stock, pero registra mermas y vencimientos en
+//   cualquier depósito (`stock.merma`, Mati 10/12). Gestiona proveedores, registra compras de
 //   cualquier categoría, marca pagos y ve los reportes simples de compras y pagos. Ve, crea y edita productos.
 // - Cajero: abre, arquea y cierra la caja del frente, registra ventas e imprime facturas. Caja y nada más:
 //   nunca entra a las pantallas de administración ni al historial de salidas (revisión 2026-11-30, I6). No anula ventas
@@ -22,8 +23,10 @@
 // - Fallas de máquinas: los sectores también reportan fallas e incidencias de las máquinas de SU sector (son quienes
 //   las usan): `maquinas.reportar`. Marcarlas como resueltas sigue siendo del supervisor y del administrador
 //   (`maquinas.incidencia`).
-// - Pérdida o merma: solo el administrador (`stock.ajustar`). Regla acordada: desde la venta solo se vende o se da de
-//   baja como merma, y eso lo hace el administrador.
+// - Pérdida o merma: el administrador y el supervisor (`stock.merma`; Mati, 10/12: el supervisor también la reporta).
+//   El vencimiento es una pérdida del mismo tipo y va con el mismo permiso. Desde la venta solo se vende o se da de
+//   baja como merma. Los ajustes libres (suman o restan después de contar) y el stock inicial siguen siendo solo del
+//   administrador (`stock.ajustar`).
 // - Corregir producción: el administrador corrige cualquier carga (`produccion.corregir`). Cada sector corrige solo lo
 //   que cargó él mismo, el mismo día y dentro de las 2 horas de cargarlo (`produccion.corregir_propia`, ver
 //   `puedeCorregirPropia`); la corrección queda en el historial con quién y cuándo.
@@ -46,7 +49,9 @@ export type Permiso =
   | 'stock.ver'
   /** Sacar para la venta, envíos a sucursales y transferencias entre depósitos. */
   | 'stock.mover'
-  /** Mermas, vencimientos, ajustes y stock inicial. */
+  /** Mermas y vencimientos (pérdidas): administrador y supervisor. */
+  | 'stock.merma'
+  /** Ajustes libres (suman o restan) y stock inicial: solo el administrador. */
   | 'stock.ajustar'
   /** Historial de salidas (los movimientos del stock). Administrador, supervisor y sectores; nunca las cajas. */
   | 'historial.ver'
@@ -110,7 +115,7 @@ export type Permiso =
 
 export const PERMISOS: readonly Permiso[] = [
   'produccion.ver', 'produccion.cargar', 'produccion.corregir', 'produccion.corregir_propia',
-  'stock.ver', 'stock.mover', 'stock.ajustar', 'historial.ver',
+  'stock.ver', 'stock.mover', 'stock.merma', 'stock.ajustar', 'historial.ver',
   'maquinas.ver', 'maquinas.lectura', 'maquinas.reportar', 'maquinas.incidencia',
   'limpieza.ver', 'limpieza.cargar', 'limpieza.controlar',
   'lotes.ver', 'lotes.cargar', 'lotes.bloquear', 'trazabilidad.ver',
@@ -144,7 +149,8 @@ const TABLA: Record<Rol, readonly Permiso[]> = {
   admin: PERMISOS.filter((p) => p !== 'ventas.registrar' && p !== 'mesas.operar' && p !== 'produccion.cargar' && p !== 'produccion.corregir_propia'),
   supervisor: [
     'produccion.ver',
-    'stock.ver', 'historial.ver',
+    // Mati, 10/12: el supervisor también registra mermas y vencimientos (no ajustes libres ni stock inicial).
+    'stock.ver', 'stock.merma', 'historial.ver',
     'maquinas.ver', 'maquinas.reportar', 'maquinas.incidencia',
     'limpieza.ver', 'limpieza.controlar',
     'lotes.ver', 'trazabilidad.ver',

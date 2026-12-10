@@ -22,15 +22,16 @@ La planilla de comprobación del anexo está escrita como prueba en [`tests/anex
     registran solo el cajero y la caja del comedor.
   - **Supervisor**: ve producción, stock, salidas, máquinas, limpieza, lotes, trazabilidad y reportes de todos los
     sectores (indica `?sector` como el administrador). Reporta fallas o incidencias de máquinas
-    (`/incidencias`) y da el visto bueno de la limpieza. No carga producción ni lecturas, no mueve ni ajusta stock,
+    (`/incidencias`) y da el visto bueno de la limpieza. Registra mermas y vencimientos en cualquier depósito
+    (`stock.merma`, Mati 10/12). No carga producción ni lecturas, no mueve stock ni hace ajustes libres o stock inicial,
     no corrige y no entra a catálogos, usuarios, datos ni a la configuración del correo.
   - **Cajero**: caja del frente, ventas y facturas; `/alertas` le devuelve `[]`. Puede leer los catálogos. No anula
     ventas (`ventas.anular` es del administrador) ni ve Depósitos (`stock.ver`): el «Quedan N» de su depósito se lo da
     `/ventas/productos`.
   - **Caja Comedor** (`caja_comedor`, migración 0022): lo mismo que el cajero, en la caja del comedor; lo que vende sale
-    de «Venta comedor». Además maneja las mesas y el pesaje del buffet por kilo (`mesas.operar`, migración 0028).
+    de «Venta comedor». Además maneja las mesas y el pesaje de los productos por kilo (`mesas.operar`, migración 0028).
   - **Sectores**: lo de su sector; lotes y trazabilidad solo Chipería. Reportan fallas de sus máquinas y corrigen su
-    propia producción el mismo día (dentro de las 2 horas); la merma sigue siendo del administrador.
+    propia producción el mismo día (dentro de las 2 horas); la merma es del administrador y del supervisor.
   - Revisión 2026-11-30 (I6): el historial (`/movimientos`, permiso `historial.ver`) no es de las cajas.
 - **Errores.** `{ "error": { "codigo": "...", "mensaje": "..." } }`. El `mensaje` se muestra tal cual al usuario,
   en castellano rioplatense/paraguayo y sin jerga ("No hay stock suficiente para esa salida.").
@@ -216,7 +217,7 @@ acepta igual al editar.
 | GET | `/envios` | `?desde&hasta` | `EnvioResumen[]` (lo enviado por sucursal y producto) |
 | POST | `/salidas` | `PedidoSalida` (`desde?` almacén, por defecto Frío; `hacia?` depósito de venta, por defecto Venta frente; `seguir?`) | `RespuestaSalida`: el `Movimiento` (`salida_venta`, la mitad que sale, del primer lote) con `partes: [{ lote, cantidad }]` |
 | POST | `/envios` | `PedidoEnvio` (`desde?` almacén, por defecto Frío) | `RespuestaEnvio` (una línea por ítem, mismo `envioId`, todo o nada) |
-| POST | `/ajustes` | `PedidoAjuste` (`depositoId?`, por defecto `frio`) · admin | `Movimiento` |
+| POST | `/ajustes` | `PedidoAjuste` (`depositoId?`, por defecto `frio`) · `merma` y `vencimiento`: admin y supervisor (`stock.merma`); `ajuste` y `stock_inicial`: solo admin (`stock.ajustar`; el supervisor recibe `403`) | `Movimiento` |
 | POST | `/transferencias` | `PedidoTransferencia`: `{ sector?, productoId, lote?, cantidad, desde, hacia }` | `Movimiento[]` (par `transferencia`: −N en `desde`, +N en `hacia`) |
 | GET | `/movimientos` | `?sector&desde&hasta&sucursal&producto&tipo&lote&deposito&todos` · admin, supervisor y sectores (las cajas no: `403`) | `Movimiento[]` |
 
@@ -399,10 +400,10 @@ comedor no se cierra con mesas abiertas o con pagos parciales (`409 mesas_abiert
 | POST | `/caja/cerrar` | `{ contado, nota? }` | `Caja` cerrada con `diferencia` |
 | GET | `/cajas` | `?desde&hasta` · admin | `Caja[]` |
 | GET | `/cajas/:id` | — · admin | `Caja` |
-| GET | `/ventas/productos` | — | `ProductoVenta[]` (con precio y `stock` en el depósito de la caja: «Venta frente» o «Venta comedor»; la del comedor lista solo las categorías que recibe Venta comedor, con el «Buffet por kilo»; la del frente no lo lista). No pide `stock.ver` |
+| GET | `/ventas/productos` | — | `ProductoVenta[]` (con precio y `stock` en el depósito de la caja: «Venta frente» o «Venta comedor»; la del comedor lista solo las categorías que recibe Venta comedor, con los productos por kilo marcados `porKilo: true`; la del frente no los lista). No pide `stock.ver` |
 | GET | `/ventas` | `?caja&desde&hasta` (cada caja, por defecto la suya abierta) · cajero y admin | `Venta[]` |
 | GET | `/ventas/:id` | — | `Venta` |
-| POST | `/ventas` | `PedidoVenta`: `{ items: [{ productoId, cantidad } \| { productoId: 'prod-buffet-kilo', pesoGramos }], descuento?, motivoDescuento?, medio \| pagos: [{ medio, importe, banco?, chequeNumero? }], recibido?, clienteNombre?, clienteRuc? }` (`pagos`: cobro híbrido, las partes suman justo el total; `recibido` se compara con la parte en efectivo; `pesoGramos`: lo que marca la balanza, se resta el plato vacío y queda un renglón por plato con `pesoGramos` neto, cantidad 1 y el precio del kilo; solo en la caja del comedor) | `Venta` · solo cajero y caja comedor (`409 caja_de_otro_dia` si la caja abierta es de un día anterior: «Esta caja se abrió el 09/12. Cerrala (contá el efectivo) y abrí una nueva para vender hoy.») |
+| POST | `/ventas` | `PedidoVenta`: `{ items: [{ productoId, cantidad } \| { productoId: <producto por kilo>, pesoGramos }], descuento?, motivoDescuento?, medio \| pagos: [{ medio, importe, banco?, chequeNumero? }], recibido?, clienteNombre?, clienteRuc? }` (`pagos`: cobro híbrido, las partes suman justo el total; `recibido` se compara con la parte en efectivo; `pesoGramos`: lo que marca la balanza, que ya descuenta el plato (el sistema no resta tara); queda un renglón por plato con `pesoGramos`, cantidad 1 y el precio del kilo de ese producto; solo en la caja del comedor y solo para productos por kilo: `400` «… se vende por unidad, no por peso» si no lo es) | `Venta` · solo cajero y caja comedor (`409 caja_de_otro_dia` si la caja abierta es de un día anterior: «Esta caja se abrió el 09/12. Cerrala (contá el efectivo) y abrí una nueva para vender hoy.») |
 | POST | `/ventas/:id/anular` | `{ motivo }` (solo con la caja abierta; devuelve el stock al mismo depósito y lote y anula la factura) · solo admin (`403` «…la anula el administrador: pedíselo.») | `Venta` |
 | GET | `/factura/config?talonario=` | — (`frente`, `comedor` o `chipasticks`; sin decir, `comedor`) | `ConfigFactura` del talonario (timbrado, vigencia, prefijo, primer y último número y posiciones en mm; la hoja es siempre oficio 216 × 330 mm con original y duplicado) |
 | GET | `/factura/proxima?talonario=` | — · admin | `{ numero, numeroCompleto }`: la próxima factura que va a salir de ese talonario |
@@ -416,10 +417,12 @@ comedor no se cierra con mesas abiertas o con pagos parciales (`409 mesas_abiert
 
 ### Mesas y pesaje de la caja del comedor (migración 0028) · caja comedor (el admin mira)
 
-Buffet por kilo, autoservicio, sin mozos ni comandas. El precio del kilo es el `precioVenta` del producto
-`prod-buffet-kilo` («Buffet por kilo», Cocina y buffet, categoría Buffet, sin stock; lo crea la migración sin precio). El
-plato vacío (`taraGramos`) lo pone el administrador y se resta a lo que marca la balanza (no hay conexión con la
-balanza: se escribe el peso). Cada renglón de una mesa puede ser de un `comensal` (texto; vacío = de la mesa). Los
+Buffet por kilo, autoservicio, sin mozos ni comandas. Se pesan tres productos por kilo (Mati, 10/12), que la migración
+0028 crea con la marca `productos.por_kilo = 1` (Cocina y buffet, categoría Buffet, unidad kg, sin stock):
+`prod-kilo-buffet` «Buffet general» (Gs. 75.000 el kilo), `prod-kilo-asados` «Buffet Asados» (Gs. 110.000) y
+`prod-kilo-ensaladas` «Ensaladas» (Gs. 40.000). El precio del kilo es el `precioVenta` de cada uno (se cambia en
+Productos). No hay tara en el sistema: la balanza ya descuenta el plato (el cajero la pone antes de pesar) y el peso
+que se escribe es el final (no hay conexión con la balanza). Cada renglón de una mesa puede ser de un `comensal` (texto; vacío = de la mesa). Los
 pagos parciales quedan en la cuenta; al completar el total se registra **una** venta con todos los renglones (cada
 plato con `pesoGramos`, `comensal`) y todas las partes de cobro (`Venta.mesa` = nombre de la mesa), se descuenta de
 «Venta comedor» lo que va por unidad y la mesa queda libre. Todo pide la caja del comedor abierta (`409 caja_cerrada`).
@@ -430,13 +433,12 @@ Ver: `mesas.operar` (caja comedor) o el administrador; cargar y cobrar: solo `me
 
 | Método | Ruta | Cuerpo / consulta | Respuesta |
 |---|---|---|---|
-| GET | `/comedor/config` | — | `ConfigComedor` (`producto` con `precioKilo`, `taraGramos`) |
-| PUT | `/comedor/config` | `{ taraGramos }` (0 a 2.000) · admin | `ConfigComedor` |
+| GET | `/comedor/config` | — | `ConfigComedor`: `{ productos: [{ id, nombre, precioKilo, iva, activo }] }` (los productos por kilo, en su orden) |
 | GET | `/mesas` | `?todas=1` (también las desactivadas) | `Mesa[]` (con `cuenta` abierta: total, pagado, renglones, comensales, o `null` si está libre) |
 | POST | `/mesas` | `{ nombre }` · super-administrador | `Mesa` (`409 nombre_repetido`) |
 | PATCH | `/mesas/:id` | `{ nombre?, activa? }` · super-administrador | `Mesa` (`409 mesa_ocupada` si se desactiva con la cuenta abierta) |
 | GET | `/mesas/:id/cuenta` | — | `CuentaMesa \| null` (renglones, pagos, `porComensal` con lo que debe cada uno, `sinAsignar`, `falta`) |
-| POST | `/mesas/:id/items` | `{ pesoGramos, comensal? }` (plato: lo que marca la balanza) o `{ productoId, cantidad?, comensal? }` (por unidad) | `CuentaMesa` (abre la cuenta si la mesa estaba libre) |
+| POST | `/mesas/:id/items` | `{ productoId, pesoGramos, comensal? }` (plato: un producto por kilo y lo que marca la balanza, ya sin el plato; sin `productoId`: `400` «Elegí qué se pesa…») o `{ productoId, cantidad?, comensal? }` (por unidad; un producto por kilo sin peso: `400`) | `CuentaMesa` (abre la cuenta si la mesa estaba libre) |
 | PATCH | `/mesas/:id/items/:item` | `{ comensal }` | `CuentaMesa` (`409 ya_pagado` si ese comensal ya pagó lo suyo) |
 | POST | `/mesas/:id/items/:item/quitar` | — | `CuentaMesa` (queda en el registro de cambios; `409 ya_pagado` como arriba) |
 | POST | `/mesas/:id/liberar` | — (solo sin renglones ni pagos) | `Mesa` |

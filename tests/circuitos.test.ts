@@ -4,7 +4,7 @@
 // en Stock, Caja, Compras, Proveedores, Finanzas (I/E) y el reporte detallado, sin cargarlo dos veces.
 import { describe, expect, it } from 'vitest'
 import { diaPY } from '../src/shared/hora'
-import { PRODUCTO_KILO, type Mesa, type ResultadoPagoMesa } from '../src/shared/mesas'
+import { PRODUCTOS_KILO, type Mesa, type ResultadoPagoMesa } from '../src/shared/mesas'
 import type {
   Caja, Categoria, Compra, CuentaProveedor, Producto, Proveedor, ReporteCompras, ReporteDetallado, ResumenIE, StockFila, Venta,
 } from '../src/shared/tipos'
@@ -250,8 +250,9 @@ describe('circuito venta–cobro–factura–cierre de caja', () => {
 describe('caja del comedor junto a la del frente', () => {
   it('mesa con platos pesados y bebida, cada uno paga lo suyo: una venta, una factura, la bebida baja una vez; cada caja cierra por su lado y Finanzas suma las dos', async () => {
     const { p, admin, cajero, gaseosa } = await frente()
-    ok(await p.pedir(admin, 'PATCH', `/productos/${PRODUCTO_KILO}`, { precioVenta: 60_000 }))
-    ok(await p.pedir(admin, 'PUT', '/comedor/config', { taraGramos: 300 }))
+    // Buffet general y Buffet Asados a 60.000 el kilo (los precios se cambian en Productos); sin tara en el sistema.
+    const [BUFFET, ASADOS] = PRODUCTOS_KILO
+    for (const id of [BUFFET, ASADOS]) ok(await p.pedir(admin, 'PATCH', `/productos/${id}`, { precioVenta: 60_000 }))
     ok(await p.pedir(admin, 'POST', '/ajustes', { sector: 'cocina', tipo: 'stock_inicial', productoId: gaseosa.id, cantidad: 10, motivo: 'Inicial', depositoId: 'comedor' }))
     await p.sql("UPDATE sesiones SET super_hasta = ? WHERE usuario_id = 'usr-admin'", new Date(Date.now() + 600_000).toISOString())
     const mesa = ok(await p.pedir<Mesa>(admin, 'POST', '/mesas', { nombre: 'Mesa 1' }))
@@ -262,9 +263,9 @@ describe('caja del comedor junto a la del frente', () => {
     const vf = ok(await p.pedir<Venta>(cajero, 'POST', '/ventas', { items: [{ productoId: gaseosa.id, cantidad: 2 }], medio: 'efectivo' }))
     expect(vf.total).toBe(14_000)
 
-    // En el comedor: Ana 752 g (452 netos = 27.120), Beto 900 g (600 netos = 36.000) y una gaseosa (7.000).
-    ok(await p.pedir(comedor, 'POST', `/mesas/${mesa.id}/items`, { pesoGramos: 752, comensal: 'Ana' }))
-    ok(await p.pedir(comedor, 'POST', `/mesas/${mesa.id}/items`, { pesoGramos: 900, comensal: 'Beto' }))
+    // En el comedor: Ana 452 g de buffet (27.120), Beto 600 g de asados (36.000) y una gaseosa (7.000).
+    ok(await p.pedir(comedor, 'POST', `/mesas/${mesa.id}/items`, { productoId: BUFFET, pesoGramos: 452, comensal: 'Ana' }))
+    ok(await p.pedir(comedor, 'POST', `/mesas/${mesa.id}/items`, { productoId: ASADOS, pesoGramos: 600, comensal: 'Beto' }))
     ok(await p.pedir(comedor, 'POST', `/mesas/${mesa.id}/items`, { productoId: gaseosa.id, cantidad: 1, comensal: 'Beto' }))
     // Cargar a la mesa todavía no vende ni mueve stock.
     expect(await stock(p, admin, gaseosa.id, 'comedor')).toBe(10)
@@ -284,7 +285,7 @@ describe('caja del comedor junto a la del frente', () => {
     // La gaseosa salió una vez de Venta comedor; Venta frente solo bajó por la venta del frente; el buffet no mueve stock.
     expect(await stock(p, admin, gaseosa.id, 'comedor')).toBe(9)
     expect(await stock(p, admin, gaseosa.id, 'venta')).toBe(18)
-    expect(await contar(p, 'SELECT COUNT(*) AS n FROM movimientos WHERE producto_id = ?', PRODUCTO_KILO)).toBe(0)
+    expect(await contar(p, 'SELECT COUNT(*) AS n FROM movimientos WHERE producto_id IN (?, ?)', BUFFET, ASADOS)).toBe(0)
     expect(await contar(p, 'SELECT COUNT(*) AS n FROM movimientos WHERE venta_id = ?', vm.id)).toBe(1)
 
     // Una factura por mesa, del talonario del comedor; reimprimir no la duplica.
