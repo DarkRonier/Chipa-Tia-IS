@@ -155,3 +155,11 @@ supervisor ve el reporte de producción (que no tiene montos) y no el detallado.
 - Decisión: la venta en curso se guarda como borrador en localStorage con clave `chipa-tia-venta:<usuarioId>:<punto>` (por usuario y por caja frente/comedor, no por id de caja, así sobrevive al cierre y reapertura de la caja de ayer). Guarda productos, platos pesados, descuento y su motivo, datos del cliente; no guarda medios de pago ni «entregó». Se recupera sola al volver (recarga o nueva entrada) con el aviso «Recuperamos la venta que quedó sin cobrar (N productos · Gs. X)…» y el botón «Descartar esa venta»; se borra al cobrar, vaciar o descartar. No se registra nada en el servidor · Alternativas factibles: sessionStorage (se pierde al cerrar la pestaña); preguntar antes de restaurar; solo `beforeunload` como en Compras.
 - Decisión: las funciones del borrador van en un módulo propio (src/cliente/borrador-venta.ts) para poder probarlas sin la pantalla · Alternativas factibles: dejarlas dentro de Caja.tsx.
 - Decisión: al anular una compra desde Compras, se saca `nueva` de la dirección y se pone `anulada=<id>`; arriba aparece «Compra anulada: se descontó del stock.» en lugar del cartel verde de compra guardada. Desde el modal de la cuenta del proveedor no se toca la dirección (ahí el detalle ya muestra la compra anulada) · Alternativas factibles: estado local en Compras pasado por contexto/callback; un aviso dentro del detalle (en Pendientes desaparece con la fila).
+
+## Ronda 5 (evaluación final: OPERABLE)
+
+- Decisión: si al entrar a la caja hay una venta sin cobrar guardada (sesión vencida o recarga), la caja abre directo en
+  «Vender» / «Venta rápida» en vez de «Mesas», para que se vea. · Alternativas factibles: volver a la última pestaña
+  usada; mostrar un aviso en Mesas con un botón a la venta.
+- Pendiente menor (no hecho): si la sesión vence en medio de una Nueva compra, lo cargado se pierde (la venta sí se
+  recupera). · Alternativas factibles: guardar también un borrador de la compra; alargar la sesión mientras se carga.

@@ -33,7 +33,7 @@ type Pestana = 'mesas' | 'vender' | 'ventas' | 'caja' | 'factura' | 'historial'
 
 export default function Caja() {
   const puede = usePuede()
-  const { rol } = useUsuario()
+  const { rol, id: usuarioId } = useUsuario()
   const [params, setParams] = useSearchParams()
   // El cajero maneja la caja del frente y Caja Comedor la del comedor; el administrador elige.
   const eligePunto = rol !== 'cajero' && rol !== 'caja_comedor'
@@ -50,7 +50,10 @@ export default function Caja() {
     ...(puede('reportes.detallados') ? [['historial', 'Cajas anteriores'] as [Pestana, string]] : []),
   ]
   const pedida = params.get('ver')
-  const pestana: Pestana = pestanas.some(([p]) => p === pedida) ? (pedida as Pestana) : pestanas[0][0]
+  // Si quedó una venta sin cobrar (sesión vencida o recarga), se abre directo la pestaña de vender para verla (ronda 5).
+  const conBorrador = useMemo(() => leerBorradorVenta(claveBorradorVenta(usuarioId, punto)) !== null, [usuarioId, punto])
+  const inicial: Pestana = conBorrador && pestanas.some(([p]) => p === 'vender') ? 'vender' : pestanas[0][0]
+  const pestana: Pestana = pestanas.some(([p]) => p === pedida) ? (pedida as Pestana) : inicial
   const ir = (p: Pestana, pu: PuntoCaja = punto) => {
     setCerrada(null)
     setParams(pu === 'comedor' ? { ver: p, punto: pu } : { ver: p }, { replace: true })
