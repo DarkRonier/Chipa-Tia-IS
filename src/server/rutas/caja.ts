@@ -803,13 +803,19 @@ rutasCaja.post('/ventas/:id/anular', requiere('ventas.anular', 'Una venta mal he
   )
   const { fecha, dia } = ahora()
   await db.batch([
+    // Vuelve al stock lo que la venta había descontado (con el mismo tipo, en positivo), solo si la venta sigue sin
+    // anular: el UPDATE que la anula va después en el mismo batch. Con dos anulaciones a la vez (doble clic, reintento)
+    // las dos pasan el control de arriba, pero la segunda ya no devuelve el stock otra vez (M15).
+    ...movs.filter((m) => m.cantidad < 0).map((m) => sentencia(
+      db,
+      `INSERT INTO movimientos (id, sector, producto_id, deposito_id, lote, tipo, cantidad, motivo, venta_id, usuario_id, fecha, dia)
+       SELECT ?, ?, ?, ?, ?, 'venta', ?, ?, ?, ?, ?, ?
+        WHERE EXISTS (SELECT 1 FROM ventas WHERE id = ? AND anulada_en IS NULL)`,
+      nuevoId(), m.sector, m.producto_id, m.deposito_id, m.lote, -m.cantidad, `Anulación de la venta N° ${venta.numero}`, venta.id, u.id, fecha, dia,
+      venta.id,
+    )),
     sentencia(db, 'UPDATE ventas SET anulada_por = ?, anulada_en = ?, motivo_anulacion = ? WHERE id = ? AND anulada_en IS NULL', u.id, fecha, motivo, venta.id),
     sentencia(db, 'UPDATE facturas SET anulada_en = ? WHERE venta_id = ? AND anulada_en IS NULL', fecha, venta.id),
-    // Vuelve al stock lo que la venta había descontado (con el mismo tipo, en positivo).
-    ...movs.filter((m) => m.cantidad < 0).map((m) => sentenciaMovimiento(db, {
-      id: nuevoId(), sector: m.sector, productoId: m.producto_id, depositoId: m.deposito_id, lote: m.lote, tipo: 'venta', cantidad: -m.cantidad,
-      motivo: `Anulación de la venta N° ${venta.numero}`, ventaId: venta.id, usuarioId: u.id, fecha, dia,
-    })),
     sentenciaAuditoria(db, { tabla: 'ventas', registroId: venta.id, accion: 'anular', usuarioId: u.id, antes: venta, despues: { anulada: true, motivo } }),
   ])
   return c.json<Venta>(await unaVenta(db, venta.id))
@@ -1031,6 +1037,8 @@ async function emitirFactura(db: BaseD1, config: ConfigFactura, de: { ventaId: s
       return
     } catch (e) {
       if (intento < 2 && e instanceof Error && /UNIQUE/i.test(e.message) && !/venta_id|envio_id/.test(e.message)) continue
+      // Otro pedido (doble clic en «Imprimir») ya la registró recién: es la misma factura, no un error (M15).
+      if (e instanceof Error && /UNIQUE/i.test(e.message) && /venta_id|envio_id/.test(e.message)) return
       throw e
     }
   }

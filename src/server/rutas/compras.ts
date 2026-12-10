@@ -537,18 +537,22 @@ async function leerRenglones(base: BaseD1, u: UsuarioSesion, v: unknown, diaComp
   })
 }
 
-const sentenciaMovimientoCompra = (base: BaseD1, r: Renglon, compraId: string, cantidad: number, motivo: string, usuarioId: string, fecha: string, dia: string) =>
+const sentenciaMovimientoCompra = (base: BaseD1, r: Renglon, compraId: string, cantidad: number, motivo: string, usuarioId: string, fecha: string, dia: string,
+  alAnular = false) =>
   sentencia(
     base,
     // Depósito: lo de venta directa entra en Venta frente; la materia prima, en Materia prima. Al anular, sale del
-    // mismo depósito al que había entrado.
+    // mismo depósito al que había entrado, y solo si la compra sigue sin anular: el UPDATE que la anula va después en el
+    // mismo batch, así que con dos anulaciones a la vez (doble clic, reintento) la segunda no baja el stock otra vez (M15).
     `INSERT INTO movimientos (id, sector, producto_id, lote, tipo, cantidad, deposito_id, motivo, usuario_id, fecha, dia, compra_id)
-     VALUES (?, ?, ?, ?, 'compra', ?,
+     SELECT ?, ?, ?, ?, 'compra', ?,
              COALESCE(
                (SELECT m.deposito_id FROM movimientos m WHERE m.compra_id = ? AND m.producto_id = ? AND m.cantidad > 0 LIMIT 1),
                CASE (SELECT p.tipo FROM productos p WHERE p.id = ?) WHEN 'reventa' THEN '${DEPOSITO.venta}' ELSE '${DEPOSITO.materiaPrima}' END),
-             ?, ?, ?, ?, ?)`,
+             ?, ?, ?, ?, ?
+      WHERE ? = 0 OR EXISTS (SELECT 1 FROM compras WHERE id = ? AND anulada_en IS NULL)`,
     nuevoId(), r.sector, r.productoId, r.lote, cantidad, compraId, r.productoId, r.productoId, motivo, usuarioId, fecha, dia, compraId,
+    alAnular ? 1 : 0, compraId,
   )
 
 /** El proveedor de la compra; sin proveedor, queda como «Sin nombre». */
@@ -729,7 +733,7 @@ rutasCompras.post('/compras/:id/anular', requiere('compras.pagar', 'Las compras 
   }))
   try {
     await base.batch([
-      ...renglones.map((r) => sentenciaMovimientoCompra(base, r, compra.id, -r.cantidad, texto_, u.id, fecha, hoy)),
+      ...renglones.map((r) => sentenciaMovimientoCompra(base, r, compra.id, -r.cantidad, texto_, u.id, fecha, hoy, true)),
       sentencia(base, 'UPDATE compras SET anulada_por = ?, anulada_en = ?, motivo_anulacion = ? WHERE id = ? AND anulada_en IS NULL', u.id, fecha, motivo, compra.id),
       // Los lotes de materia prima que creó la compra (sin usar, controlado arriba) se van con ella.
       sentencia(base, 'DELETE FROM lotes_mp WHERE compra_id = ? AND NOT EXISTS (SELECT 1 FROM lote_chipa_mp r WHERE r.lote_mp_id = lotes_mp.id)', compra.id),
