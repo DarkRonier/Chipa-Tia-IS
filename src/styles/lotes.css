@@ -40,11 +40,13 @@
 .lot-tabla tr.lot-fila-lote td { border-bottom: none; padding-bottom: 0.3rem; }
 .lot-tabla tr.lot-fila-mp td { padding-top: 0; }
 .lot-codigo { font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; }
-.lot-fechas { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-bottom: 0.75rem; }
+.lot-fechas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; margin-bottom: 0.75rem; }
+.lot-fechas input { min-width: 0; width: 100%; }
 .lot-mas { margin-top: 0.5rem; }
 
 /* Trazabilidad: la cadena materia prima → lotes de chipa → sucursales. */
-.lot-cadena { display: grid; gap: 0; }
+.lot-cadena { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+.lot-cadena > *, .lot-grupo > * { min-width: 0; }
 .lot-paso { margin-bottom: 0; }
 .lot-paso.principal { border: 2px solid var(--acento); }
 .lot-flecha {
@@ -53,7 +55,7 @@
 }
 .lot-flecha::before { content: '↓'; font-size: 1.1rem; color: var(--marca-texto); margin-left: -1.65rem; background: var(--fondo); padding: 0 0.2rem; }
 .lot-flecha.arriba::before { content: '↑'; }
-.lot-grupo { display: grid; gap: 0.5rem; }
+.lot-grupo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
 .lot-cabeza { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.25rem 0.75rem; }
 .lot-cabeza h3 { margin: 0; font-size: 1.05rem; }
 .lot-cifras { display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; font-size: 0.9rem; color: var(--suave); }
@@ -89,3 +91,6 @@
 .lot-alertas li.vencido { border-color: var(--error); background: var(--error-fondo); color: var(--error); }
 .lot-alertas li strong { text-transform: uppercase; font-size: 0.78rem; letter-spacing: 0.04em; margin-right: 0.3rem; }
 .lot-lista-mp .cant { font-weight: 600; white-space: nowrap; }
+/* I3, ronda 2: el nombre del lote de materia prima («Queso Paraguay · Lácteos Tatiana · ingreso 26/11/2026») baja de
+   renglón en el celular en vez de estirar la página. */
+.lot-lista-mp .btn-discreto { white-space: normal; text-align: left; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }

@@ -209,7 +209,7 @@ acepta igual al editar.
 | Método | Ruta | Cuerpo / consulta | Respuesta |
 |---|---|---|---|
 | GET | `/stock` | `?sector` (sin sector o con `todos=1`: todos los productos) | `StockFila[]` (con `sector`, `categoriaId`, `subcategoria`, `unidad`) |
-| GET | `/stock/vendido` | `?desde&hasta` (por defecto hoy) | `VendidoFila[]` (incluye los «sin stock») |
+| GET | `/stock/vendido` | `?desde&hasta` (por defecto hoy) | `VendidoFila[]` por producto y depósito: lo de la caja del frente en `venta`, lo de la caja del comedor en `comedor` (incluye los «sin stock») |
 | GET | `/envios` | `?desde&hasta` | `EnvioResumen[]` (lo enviado por sucursal y producto) |
 | POST | `/salidas` | `PedidoSalida` (`desde?` almacén, por defecto Frío; `hacia?` depósito de venta, por defecto Venta frente; `seguir?`) | `RespuestaSalida`: el `Movimiento` (`salida_venta`, la mitad que sale, del primer lote) con `partes: [{ lote, cantidad }]` |
 | POST | `/envios` | `PedidoEnvio` (`desde?` almacén, por defecto Frío) | `RespuestaEnvio` (una línea por ítem, mismo `envioId`, todo o nada) |
@@ -354,10 +354,10 @@ Lo pagado nunca supera el total (trigger `pagos_proveedor_sin_exceso`). Importes
 | POST | `/proveedores` | `{ nombre, ruc?, telefono?, notas? }` · supervisor y admin | `Proveedor` |
 | PATCH | `/proveedores/:id` | `{ nombre?, ruc?, telefono?, notas?, activo? }` · supervisor y admin | `Proveedor` |
 | GET | `/proveedores/:id/cuenta` | — · supervisor y admin | `CuentaProveedor` (compras y pagos con el saldo después de cada uno) |
-| GET | `/compras/productos` | — | `ProductoCompra[]` (lo que ese usuario puede comprar) |
+| GET | `/compras/productos` | — | `ProductoCompra[]` (lo que ese usuario puede comprar; la venta directa trae `depositosVenta`: los depósitos de venta que reciben su categoría, Venta frente primero) |
 | GET | `/compras` | `?desde&hasta&proveedor&estado=pendiente,parcial,pagada,anulada&sector` | `Compra[]` |
 | GET | `/compras/:id` | — | `Compra` con `pagos` (si puede verlos) |
-| POST | `/compras` | `PedidoCompra`: `{ proveedorId?, comprobante?, diaCompra?, vencimiento?, nota?, items: [{ productoId? \| detalle?, cantidad, precioUnitario, lote?, vencimiento? }] }`. La materia prima de Chipería (`ProductoCompra.loteMP`) exige `vencimiento` (no anterior a la compra ni a hoy) y crea su lote de materia prima (`LoteMP.compraId`) con el lote, la cantidad y el proveedor del renglón. Sin `proveedorId` queda el proveedor fijo «Sin nombre» (`prov-sin-nombre`, no se lista ni se edita). Se guarda siempre pendiente: con `pago` da 400 | `Compra` |
+| POST | `/compras` | `PedidoCompra`: `{ proveedorId?, comprobante?, diaCompra?, vencimiento?, nota?, items: [{ productoId? \| detalle?, cantidad, precioUnitario, lote?, vencimiento?, depositoId? }] }`. La venta directa entra en `depositoId` (uno de `depositosVenta`; si no viene, Venta frente o el único que la recibe; otro da 400; la materia prima no lleva `depositoId`); el renglón devuelve `depositoVenta` (su nombre). La materia prima de Chipería (`ProductoCompra.loteMP`) exige `vencimiento` (no anterior a la compra ni a hoy) y crea su lote de materia prima (`LoteMP.compraId`) con el lote, la cantidad y el proveedor del renglón. Sin `proveedorId` queda el proveedor fijo «Sin nombre» (`prov-sin-nombre`, no se lista ni se edita). Se guarda siempre pendiente: con `pago` da 400 | `Compra` |
 | POST | `/compras/:id/pagos` | `{ partes: [{ medio, importe, banco?, chequeNumero? }], diaPago?, nota?, desdeCaja? }` (pago híbrido: varias partes de distintos medios en un mismo registro; el cheque lleva banco; `desdeCaja`: las partes en efectivo salen de la caja abierta). Forma corta de un solo medio: `{ importe \| total: true, medio, banco?, chequeNumero? }` · supervisor y admin | `Compra` (cada parte es un `PagoProveedor` con el mismo `registro`) |
 | POST | `/compras/:id/anular` | `{ motivo }` · supervisor y admin | `Compra` (`409 compra_con_pagos`; `409 lote_mp_usado` si una amasada ya usó su lote de materia prima; si no, ese lote se borra con la compra) |
 | POST | `/pagos-proveedor/:id/anular` | `{ motivo }` · supervisor y admin. Ya anulado (también si llegan dos pedidos a la vez): 409 `pago_anulado`, sin otra línea de auditoría | `Compra` |

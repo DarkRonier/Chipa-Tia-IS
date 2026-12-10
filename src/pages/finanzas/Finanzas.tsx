@@ -382,10 +382,12 @@ function Reporte({ desde, hasta }: { desde: string; hasta: string }) {
             </div>
             {d.ventas.porMedio.length > 0 && <p className="suave">Por medio: {d.ventas.porMedio.map((m) => `${NOMBRE_MEDIO_PAGO[m.medio]} ${gs(m.importe)} (${m.cantidad})`).join(' · ')}</p>}
             {d.ventas.porProducto.length > 0 && (
-              <table className="tabla tabla-caja">
-                <thead><tr><th>Producto</th><th>Cantidad</th><th>Importe</th></tr></thead>
-                <tbody>{d.ventas.porProducto.slice(0, 15).map((x) => <tr key={x.productoId}><td>{x.nombre}</td><td>{miles(x.cantidad)}</td><td>{miles(x.importe)}</td></tr>)}</tbody>
-              </table>
+              <div className="marco-desliza">
+                <table className="tabla tabla-caja">
+                  <thead><tr><th>Producto</th><th>Cantidad</th><th>Importe</th></tr></thead>
+                  <tbody>{d.ventas.porProducto.slice(0, 15).map((x) => <tr key={x.productoId}><td>{x.nombre}</td><td>{miles(x.cantidad)}</td><td>{miles(x.importe)}</td></tr>)}</tbody>
+                </table>
+              </div>
             )}
             <h2>Cajas</h2>
             {d.cajas.length ? (

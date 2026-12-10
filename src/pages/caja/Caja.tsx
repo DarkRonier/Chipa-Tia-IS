@@ -54,7 +54,10 @@ export default function Caja() {
     setCerrada(null)
     setParams(pu === 'comedor' ? { ver: p, punto: pu } : { ver: p }, { replace: true })
   }
-  const necesitaCaja = pestana === 'mesas' || pestana === 'vender' || pestana === 'ventas' || pestana === 'caja'
+  // El administrador mira las mesas y ajusta el precio del kilo y el plato vacío aunque la caja del comedor esté cerrada
+  // (M10, ronda 2); la caja del comedor necesita la caja abierta para operarlas.
+  const mesasSinCaja = pestana === 'mesas' && !puede('mesas.operar')
+  const necesitaCaja = (pestana === 'mesas' && !mesasSinCaja) || pestana === 'vender' || pestana === 'ventas' || pestana === 'caja'
   return (
     <>
       <div className="titulo"><span className="icono-titulo"><Icono nombre="caja" /></span><h1>{eligePunto || punto === 'frente' ? 'Caja' : NOMBRE_PUNTO_CAJA[punto]}</h1></div>
@@ -84,6 +87,17 @@ export default function Caja() {
             </>
           )}
         </ConDatos>
+      )}
+      {mesasSinCaja && (
+        <>
+          {caja.datos === null && (
+            <p className="suave">
+              La caja del comedor está cerrada: las mesas se cobran cuando la abran.{' '}
+              <button type="button" className="btn-discreto" onClick={() => ir('caja')}>Abrir la caja del comedor</button>
+            </p>
+          )}
+          <TableroMesas />
+        </>
       )}
       {pestana === 'factura' && <ConfigurarFactura />}
       {pestana === 'historial' && <Historial />}
@@ -436,17 +450,19 @@ function VentasDeLaCaja({ cajaId }: { cajaId: string }) {
 
 export function TablaTotales({ caja }: { caja: TipoCaja }) {
   return (
-    <table className="tabla tabla-caja">
-      <thead><tr><th>Medio</th><th>Ventas</th><th>Ingresos</th><th>Retiros</th><th>Esperado</th></tr></thead>
-      <tbody>
-        {caja.totales.map((t) => (
-          <tr key={t.medio}>
-            <td>{NOMBRE_MEDIO_PAGO[t.medio]}{t.medio === 'efectivo' && <span className="suave chico"> (con fondo {miles(caja.fondoInicial)})</span>}</td>
-            <td>{miles(t.ventas)}</td><td>{miles(t.ingresos)}</td><td>{miles(t.retiros)}</td><td><strong>{miles(t.esperado)}</strong></td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="marco-desliza">
+      <table className="tabla tabla-caja">
+        <thead><tr><th>Medio</th><th>Ventas</th><th>Ingresos</th><th>Retiros</th><th>Esperado</th></tr></thead>
+        <tbody>
+          {caja.totales.map((t) => (
+            <tr key={t.medio}>
+              <td>{NOMBRE_MEDIO_PAGO[t.medio]}{t.medio === 'efectivo' && <span className="suave chico"> (con fondo {miles(caja.fondoInicial)})</span>}</td>
+              <td>{miles(t.ventas)}</td><td>{miles(t.ingresos)}</td><td>{miles(t.retiros)}</td><td><strong>{miles(t.esperado)}</strong></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 

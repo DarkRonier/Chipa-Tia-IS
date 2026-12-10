@@ -87,7 +87,8 @@ describe('planilla de comprobación D01–D07', () => {
     expect(diez.status).toBe(409)
     expect(diez.body.error.codigo).toBe('stock_insuficiente')
     expect(diez.body.error.mensaje).toBe(
-      'No hay stock suficiente en «Cámara 2»: de Empanada frita (carne) hay 1 y querés sacar 10. En «Venta frente» hay 3 y en «Cámara 1» hay 2: pasalo con «Transferir» en Depósitos si querés usarlo.',
+      // Solo sugiere los fríos: lo de «Venta frente» no se transfiere (I6, ronda 2).
+      'No hay stock suficiente en «Cámara 2»: de Empanada frita (carne) hay 1 y querés sacar 10. En «Cámara 1» hay 2: pasalo con «Transferir» en Depósitos si querés usarlo.',
     )
     expect(await fueraDeVenta()).toBe(3)
 
@@ -470,6 +471,18 @@ describe('POST /ajustes (D06, D07) · solo admin', () => {
     expect(r.body.error.mensaje).toBe('No hay stock suficiente en «Cámara 1»: de Empanada frita (carne) hay 2 y querés sacar 3.')
     expect((await p.sql('SELECT COUNT(*) AS n FROM auditoria'))[0].n).toBe(0)
     expect((await stockDe(p, admin, EMPANADA, 'cocina'))?.total).toBe(2)
+  })
+
+  it('si falta en un depósito de venta, sugiere sacar a la venta lo de los fríos, nunca lo de otra venta (I6, ronda 2)', async () => {
+    const p = await nuevaPrueba()
+    const admin = await p.entrar('admin')
+    await mov(p, { cantidad: 2, deposito: 'venta' })
+    await mov(p, { cantidad: 4, deposito: 'comedor' })
+    await mov(p, { cantidad: 5 })
+    const r = await p.pedir(admin, 'POST', '/ajustes', { sector: 'cocina', productoId: EMPANADA, tipo: 'merma', cantidad: 3, motivo: 'Rotas', depositoId: 'venta' })
+    expect(r.status).toBe(409)
+    expect(r.body.error.mensaje).toBe(
+      'No hay stock suficiente en «Venta frente»: de Empanada frita (carne) hay 2 y querés sacar 3. En «Cámara 1» hay 5: pasalo a la venta con «Sacar para la venta» si querés usarlo.')
   })
 
   it('en Chipería pide el lote; el stock inicial puede traer un lote anterior al sistema', async () => {

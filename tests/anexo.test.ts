@@ -347,7 +347,8 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     const r = await pedir(tk.cocina, 'POST', '/envios', { sucursalId: sanLorenzo.id, items: [{ productoId: EMPANADA, cantidad: 10 }] })
     expect(r.status).toBe(409)
     expect(r.body.error.codigo).toBe('stock_insuficiente')
-    expect(r.body.error.mensaje).toMatch(/^No hay stock suficiente en «Cámara 1»: de Empanada frita \(carne\) hay 3 y querés sacar 10\. En «Venta frente» hay 33: pasalo con «Transferir»/)
+    // Lo de «Venta frente» no se sugiere: desde la venta no se transfiere (I6, ronda 2).
+    expect(r.body.error.mensaje).toBe('No hay stock suficiente en «Cámara 1»: de Empanada frita (carne) hay 3 y querés sacar 10.')
     // Un envío con una línea que no alcanza no registra ninguna.
     const mixto = await pedir(tk.cocina, 'POST', '/envios', {
       sucursalId: sanLorenzo.id, items: [{ productoId: EMPANADA, cantidad: 1 }, { productoId: MARINERA, cantidad: 5 }],

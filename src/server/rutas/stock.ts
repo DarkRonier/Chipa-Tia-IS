@@ -211,15 +211,20 @@ async function conControlDeStock(
         .reduce((s, o) => s + o.sale, 0)
       const hay = Math.max(0, await stockActual(db, l.sector, l.productoId, l.lote, l.deposito.id))
       if (pedido > hay) {
-        const otros = await todas<{ nombre: string; total: number }>(
+        // Solo se sugieren los depósitos fríos (I6, ronda 2): lo que está en un depósito de venta no se transfiere, y la
+        // materia prima no se mueve a mano. Desde un frío se pasa con «Transferir»; a la venta, con «Sacar para la venta».
+        const origen = await una<{ tipo: TipoDeposito }>(db, 'SELECT tipo FROM depositos WHERE id = ?', l.deposito.id)
+        const otros = l.deposito.id === DEPOSITO.materiaPrima ? [] : await todas<{ nombre: string; total: number }>(
           db,
           `SELECT d.nombre, SUM(m.cantidad) AS total FROM movimientos m JOIN depositos d ON d.id = m.deposito_id
             WHERE m.sector = ? AND m.producto_id = ? ${l.lote === null ? '' : 'AND m.lote = ?'} AND m.deposito_id <> ?
+              AND d.tipo = 'almacen' AND d.id <> '${DEPOSITO.materiaPrima}'
             GROUP BY d.id HAVING SUM(m.cantidad) > 0 ORDER BY d.orden`,
           l.sector, l.productoId, ...(l.lote === null ? [] : [l.lote]), l.deposito.id,
         )
+        const como = origen?.tipo === 'venta' ? 'pasalo a la venta con «Sacar para la venta»' : 'pasalo con «Transferir» en Depósitos'
         const aclaracion = otros.length
-          ? ` En ${otros.map((o) => `«${o.nombre}» hay ${cifra(o.total)}`).join(' y en ')}: pasalo con «Transferir» en Depósitos si querés usarlo.`
+          ? ` En ${otros.map((o) => `«${o.nombre}» hay ${cifra(o.total)}`).join(' y en ')}: ${como} si querés usarlo.`
           : ''
         throw conflicto(
           'stock_insuficiente',
@@ -432,8 +437,9 @@ rutasStock.get('/stock', requiere('stock.ver'), async (c) => {
 })
 
 /**
- * Lo vendido por producto y depósito de venta en un período (por defecto, hoy). Por ahora todas las ventas son de la
- * caja del frente (Venta frente). Incluye los productos «sin stock» (el buffet), que solo registran ventas.
+ * Lo vendido por producto y depósito de venta en un período (por defecto, hoy). Cada caja descuenta de su depósito: la
+ * del frente de Venta frente y la del comedor de Venta comedor (I2, ronda 2). Incluye los productos «sin stock» (el
+ * buffet), que solo registran ventas.
  */
 rutasStock.get('/stock/vendido', requiere('stock.ver'), async (c) => {
   const q = c.req.query()
@@ -441,16 +447,18 @@ rutasStock.get('/stock/vendido', requiere('stock.ver'), async (c) => {
   const desde = diaOpcional(q.desde, 'La fecha desde') ?? hoy
   const hasta = diaOpcional(q.hasta, 'La fecha hasta') ?? hoy
   if (desde > hasta) throw invalido('La fecha desde no puede ser posterior a la fecha hasta.')
-  const filas = await todas<{ producto_id: string; producto_nombre: string; cantidad: number }>(
+  const filas = await todas<{ producto_id: string; producto_nombre: string; deposito_id: string; cantidad: number }>(
     c.env.DB,
-    `SELECT i.producto_id, p.nombre AS producto_nombre, SUM(i.cantidad) AS cantidad
-       FROM venta_items i JOIN ventas v ON v.id = i.venta_id JOIN productos p ON p.id = i.producto_id
+    `SELECT i.producto_id, p.nombre AS producto_nombre,
+            CASE k.punto WHEN 'comedor' THEN '${DEPOSITO.comedor}' ELSE '${DEPOSITO.venta}' END AS deposito_id,
+            SUM(i.cantidad) AS cantidad
+       FROM venta_items i JOIN ventas v ON v.id = i.venta_id JOIN cajas k ON k.id = v.caja_id JOIN productos p ON p.id = i.producto_id
       WHERE v.anulada_en IS NULL AND v.dia >= ? AND v.dia <= ?
-      GROUP BY i.producto_id`,
+      GROUP BY i.producto_id, deposito_id`,
     desde, hasta,
   )
   return c.json<VendidoFila[]>(filas.map((f) => ({
-    productoId: f.producto_id, productoNombre: f.producto_nombre, depositoId: DEPOSITO.venta, cantidad: f.cantidad,
+    productoId: f.producto_id, productoNombre: f.producto_nombre, depositoId: f.deposito_id, cantidad: f.cantidad,
   })))
 })
 

@@ -219,8 +219,13 @@ function VistaReporte({ r, sector, nombre, actualizando }: {
         </button>
         <BotonPDF archivo={nombreArchivoReporte(r.desde, r.hasta, sector ? nombre(sector) : '')} />
       </div>
-      {excel?.estado === 'listo' && <Aviso tipo="ok">{excel.texto}</Aviso>}
-      {excel?.estado === 'error' && <Aviso>{excel.texto}</Aviso>}
+      {/* El aviso de la descarga no va en el PDF del reporte (M9, ronda 2). */}
+      {excel && excel.estado !== 'armando' && (
+        <div className="no-imprimir">
+          {excel.estado === 'listo' && <Aviso tipo="ok">{excel.texto}</Aviso>}
+          {excel.estado === 'error' && <Aviso>{excel.texto}</Aviso>}
+        </div>
+      )}
 
       <Seccion titulo="Producción por producto">
         {r.produccion.length === 0 ? <Vacio>No se cargó producción en el período.</Vacio> : (

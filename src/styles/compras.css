@@ -120,6 +120,9 @@ div.compra-cabeza { cursor: default; }
 .renglon-acciones { grid-area: acc; width: 40px; display: flex; justify-content: center; }
 .renglon-lote { grid-area: lote; display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; font-size: 0.85rem; color: var(--suave); }
 .renglon-lote .campo { margin: 0; }
+.renglon-deposito { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; }
+.renglon-deposito .segmentado { margin: 0; }
+.renglon-deposito .segmentado button { flex: none; min-height: 40px; padding: 0.3rem 0.8rem; white-space: nowrap; }
 .renglon.vacio .renglon-cantidad, .renglon.vacio .renglon-precio { opacity: 0.45; }
 .renglon input { min-height: 44px; }
 .renglon-cantidad input, .renglon-precio input { text-align: right; font-variant-numeric: tabular-nums; }

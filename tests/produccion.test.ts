@@ -437,6 +437,26 @@ describe('corrección del administrador (C04)', () => {
     expect(ajeno.status).toBe(400)
   })
 
+  it('no agrega al horno un producto que el depósito de venta de la carga no recibe (I5, ronda 2)', async () => {
+    const p = await nuevaPrueba()
+    const admin = await p.entrar('admin')
+    const cocina = await p.entrar('cocina')
+    await p.pedir(admin, 'PATCH', '/productos/prod-cocina-16', { categoriaId: 'cat-buffet' })
+    const original = await p.pedir<Produccion>(cocina, 'POST', '/producciones', {
+      turno: 'dia', depositoVentaId: 'comedor', items: [{ productoId: 'prod-cocina-16', cocinado: 5, guardado: 0 }],
+    })
+    expect(original.status, JSON.stringify(original.body)).toBe(200)
+    const ruta = `/producciones/${original.body.id}`
+    for (const quien of [cocina, admin]) {
+      const r = await p.pedir(quien, 'PATCH', ruta, { items: [{ productoId: EMPANADA, cocinado: 3, guardado: 0 }] })
+      expect(r.status).toBe(400)
+      expect(r.body.error.mensaje).toBe('Venta comedor no recibe Chipas y bocaditos. Elegí Venta frente.')
+    }
+    expect(await stock(p, 'cocina', EMPANADA, undefined, 'comedor')).toBe(0)
+    // Lo guardado no va a la venta: eso sí se puede agregar.
+    expect((await p.pedir(cocina, 'PATCH', ruta, { items: [{ productoId: EMPANADA, cocinado: 0, guardado: 2 }] })).status).toBe(200)
+  })
+
   it('en Chipería el ajuste va al lote de esa producción', async () => {
     const p = await nuevaPrueba()
     const admin = await p.entrar('admin')

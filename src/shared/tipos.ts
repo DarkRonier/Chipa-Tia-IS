@@ -767,6 +767,8 @@ export interface CompraItem {
   lote: string | null
   /** Materia prima de Chipería: vencimiento del lote de materia prima que creó este renglón. */
   vencimiento: string | null
+  /** Venta directa: nombre del depósito de venta en el que entró (Venta frente, Venta comedor). */
+  depositoVenta?: string | null
 }
 
 export interface PagoProveedor {
@@ -828,6 +830,8 @@ export interface PedidoCompraItem {
   lote?: string | null
   /** Obligatorio en la materia prima de Chipería (`ProductoCompra.loteMP`): crea su lote de materia prima. */
   vencimiento?: string | null
+  /** Venta directa: depósito de venta en el que entra (uno de `ProductoCompra.depositosVenta`). Vacío = el de por defecto. */
+  depositoId?: string | null
 }
 
 export interface PedidoCompra {
@@ -852,6 +856,13 @@ export interface ProductoCompra {
   tipo: TipoProducto
   categoriaId: string | null
   categoriaNombre: string | null
+  /** Solo venta directa: depósitos de venta que reciben su categoría (Venta frente primero). Se elige si hay más de uno. */
+  depositosVenta?: DepositoCompra[]
+}
+
+export interface DepositoCompra {
+  id: string
+  nombre: string
 }
 
 /** Cuenta corriente de un proveedor: compras y pagos en orden, con el saldo después de cada uno. */

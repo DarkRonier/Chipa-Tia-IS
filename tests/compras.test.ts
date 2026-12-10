@@ -379,3 +379,44 @@ describe('tipo de producto', () => {
     expect(prod.body.error.mensaje).toContain('no se produce')
   })
 })
+
+describe('depósito de venta de una compra de venta directa (I1, ronda 2)', () => {
+  it('se elige entre los depósitos de venta que reciben su categoría; el servidor lo valida y la anulación lo saca de ahí', async () => {
+    const { p, sup, admin, gaseosa, proveedor } = await escenario()
+    // Bebidas la reciben Venta frente y Venta comedor; Amandau solo Venta frente.
+    const dulce = (await p.pedir<Producto>(admin, 'POST', '/productos', { sector: 'chipitas', nombre: 'Dulce de guayaba', categoriaId: 'cat-amandau', tipo: 'reventa' })).body
+    const lista = (await p.pedir<ProductoCompra[]>(sup, 'GET', '/compras/productos')).body
+    expect(lista.find((x) => x.id === gaseosa.id)?.depositosVenta?.map((d) => d.id)).toEqual(['venta', 'comedor'])
+    expect(lista.find((x) => x.id === dulce.id)?.depositosVenta?.map((d) => d.id)).toEqual(['venta'])
+    expect(lista.find((x) => x.id === COCIDO)?.depositosVenta).toBeUndefined()
+
+    const enDeposito = async (producto: string, deposito: string) =>
+      (await p.pedir<StockFila[]>(sup, 'GET', '/stock')).body.find((f) => f.productoId === producto)?.porDeposito[deposito] ?? 0
+    const comprar = (items: unknown[]) => p.pedir<Compra>(sup, 'POST', '/compras', { proveedorId: proveedor.id, items })
+
+    // Sin elegir: Venta frente.
+    expect((await comprar([{ productoId: gaseosa.id, cantidad: 10, precioUnitario: 5000 }])).status).toBe(200)
+    expect(await enDeposito(gaseosa.id, 'venta')).toBe(10)
+    // Elegido Venta comedor: entra ahí y el detalle lo dice.
+    const alComedor = await comprar([{ productoId: gaseosa.id, cantidad: 24, precioUnitario: 5000, depositoId: 'comedor' }])
+    expect(alComedor.status).toBe(200)
+    expect(alComedor.body.items[0].depositoVenta).toBe('Venta comedor')
+    expect(await enDeposito(gaseosa.id, 'comedor')).toBe(24)
+    expect(await enDeposito(gaseosa.id, 'venta')).toBe(10)
+
+    // Un depósito que no recibe la categoría, uno frío o la materia prima con depósito: 400 con un mensaje claro.
+    const mal = await comprar([{ productoId: dulce.id, cantidad: 5, precioUnitario: 1000, depositoId: 'comedor' }])
+    expect(mal.status).toBe(400)
+    expect((mal.body as unknown as { error: { mensaje: string } }).error.mensaje).toBe('Dulce de guayaba no puede entrar en ese depósito: elegí Venta frente.')
+    expect((await comprar([{ productoId: gaseosa.id, cantidad: 1, precioUnitario: 1000, depositoId: 'frio' }])).status).toBe(400)
+    expect((await comprar([{ productoId: COCIDO, cantidad: 1, precioUnitario: 1000, depositoId: 'venta' }])).status).toBe(400)
+    // Si la reciben solo en un depósito, entra ahí sin preguntar.
+    expect((await comprar([{ productoId: dulce.id, cantidad: 5, precioUnitario: 1000 }])).status).toBe(200)
+    expect(await enDeposito(dulce.id, 'venta')).toBe(5)
+
+    // Al anular, sale del depósito en el que entró.
+    expect((await p.pedir(sup, 'POST', `/compras/${alComedor.body.id}/anular`, { motivo: 'Error de carga' })).status).toBe(200)
+    expect(await enDeposito(gaseosa.id, 'comedor')).toBe(0)
+    expect(await enDeposito(gaseosa.id, 'venta')).toBe(10)
+  })
+})

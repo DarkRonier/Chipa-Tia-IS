@@ -4,7 +4,7 @@ import { Hono } from 'hono'
 import { DEPOSITO, type Produccion, type ProduccionItem, type SectorId, type Turno } from '../../shared/tipos'
 import { sentenciaAuditoria } from '../auditoria'
 import { leerLotesMP, leerProducciones } from '../consultas'
-import { ahora, nuevoId, sentencia, todas, todasPorTrozos } from '../db'
+import { ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1 } from '../entorno'
 import { conflicto, esSaldoLoteInsuficiente, esStockInsuficiente, invalido, noEncontrado, prohibido } from '../errores'
 import { puede, puedeCorregirPropia, MINUTOS_CORRECCION_PROPIA } from '../../shared/permisos'
@@ -364,6 +364,12 @@ rutasProduccion.patch('/producciones/:id', async (c) => {
   const antes = new Map(original.items.map((i) => [i.productoId, i]))
   const productos = await leerProductos(db, pedidos.map((i) => i.productoId))
   controlarProductos(pedidos, productos, original.sector, new Set(antes.keys()))
+  // Lo que se agrega con cocinado tiene que poder entrar en el depósito de venta de la carga, como al registrar (I5, ronda 2).
+  const nuevosAlHorno = pedidos.filter((i) => !antes.has(i.productoId) && i.cocinado > 0 && !productos.get(i.productoId)!.sin_stock)
+  if (nuevosAlHorno.length) {
+    const venta = await una<{ id: string; nombre: string }>(db, 'SELECT id, nombre FROM depositos WHERE id = ?', original.depositoVentaId)
+    await controlarCategoriasVenta(db, venta ?? { id: original.depositoVentaId, nombre: 'El depósito de venta' }, nuevosAlHorno.map((i) => i.productoId))
+  }
 
   // El depósito de lo que ya estaba guardado no se cambia desde acá (para eso está «Transferir» en Stock).
   // Solo cuenta el del pedido cuando no había nada guardado todavía.

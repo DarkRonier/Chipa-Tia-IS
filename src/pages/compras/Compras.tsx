@@ -97,10 +97,15 @@ interface RenglonForm {
   lote: string
   /** Vencimiento del lote (materia prima de Chipería). */
   vence: string
+  /** Venta directa: depósito de venta en el que entra (se elige solo si hay más de uno posible). */
+  deposito: string
 }
 
 let siguienteClave = 1
-const renglonVacio = (): RenglonForm => ({ clave: siguienteClave++, productoId: '', libre: false, detalle: '', cantidad: '', precio: 0, lote: '', vence: '' })
+const renglonVacio = (): RenglonForm => ({ clave: siguienteClave++, productoId: '', libre: false, detalle: '', cantidad: '', precio: 0, lote: '', vence: '', deposito: '' })
+
+/** Depósito de venta por defecto: Venta frente si recibe el producto; si no, el único (o primero) que lo recibe. */
+const depositoInicial = (p: ProductoCompra) => p.depositosVenta?.find((d) => d.id === 'venta')?.id ?? p.depositosVenta?.[0]?.id ?? ''
 
 const aCantidad = (s: string) => Number(s.replace(',', '.')) || 0
 
@@ -209,6 +214,7 @@ export function NuevaCompra() {
         precioUnitario: x.precio,
         lote: x.lote || null,
         vencimiento: porId.get(x.productoId)?.loteMP ? x.vence || null : null,
+        depositoId: porId.get(x.productoId)?.tipo === 'reventa' ? x.deposito || null : null,
       })),
     })
     if (r) navegar(`/compras?ver=pendientes&nueva=${r.id}`)
@@ -280,6 +286,7 @@ export function NuevaCompra() {
         </div>
         {renglones.map((r, i) => {
           const p = porId.get(r.productoId)
+          const variosDepositos = (p?.depositosVenta?.length ?? 0) > 1
           const ultimo = i === renglones.length - 1
           return (
             <div key={r.clave} className={`renglon${menu === r.clave ? ' con-menu' : ''}${!usado(r) ? ' vacio' : ''}`}
@@ -303,7 +310,7 @@ export function NuevaCompra() {
                   placeholder={ultimo && i > 0 ? 'Agregar otro producto…' : 'Buscá el producto por nombre o código…'}
                   onElegir={(x) => {
                     if (!x) return
-                    cambiar(r.clave, { productoId: x.id, libre: false, detalle: '' })
+                    cambiar(r.clave, { productoId: x.id, libre: false, detalle: '', deposito: depositoInicial(x) })
                     enfocar(`cant-${r.clave}`)
                   }}
                   extra={libre ? { texto: '+ Otro gasto sin stock (flete, servicio…)', alElegir: () => cambiar(r.clave, { productoId: '', libre: true }) } : undefined}
@@ -341,8 +348,20 @@ export function NuevaCompra() {
                   />
                 )}
               </div>
-              {p?.conLotes && (
+              {p && (p.conLotes || variosDepositos) && (
                 <div className="renglon-lote">
+                  {variosDepositos && (
+                    <div className="renglon-deposito">
+                      <span id={`dep-${r.clave}`}>Entra en</span>
+                      <div className="segmentado" role="group" aria-labelledby={`dep-${r.clave}`}>
+                        {p.depositosVenta!.map((d) => (
+                          <button key={d.id} type="button" className={r.deposito === d.id ? 'activo' : ''} aria-pressed={r.deposito === d.id}
+                            onClick={() => cambiar(r.clave, { deposito: d.id })}>{d.nombre}</button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {p.conLotes && <>
                   <label className="campo">
                     <span>{p.loteMP ? 'N° de lote' : 'Lote'} <span className="opcional">{p.loteMP ? 'si el envase lo trae' : 'opcional'}</span></span>
                     <input value={r.lote} maxLength={40} onChange={(e) => cambiar(r.clave, { lote: e.target.value })} />
@@ -354,6 +373,7 @@ export function NuevaCompra() {
                     </label>
                   )}
                   {p.loteMP && <span className="suave chico">Queda como lote de materia prima, para elegirlo en la amasada.</span>}
+                  </>}
                 </div>
               )}
             </div>
@@ -513,7 +533,7 @@ function DetalleCompra({ id }: { id: string }) {
             <tbody>
               {compra.items.map((i) => (
                 <tr key={i.id}>
-                  <td>{i.productoNombre ?? i.detalle}{i.lote && <span className="suave"> · lote {i.lote}</span>}{i.vencimiento && <span className="suave"> · vence {diaLegible(i.vencimiento)}</span>}{!i.productoId && <span className="suave chico"> (sin stock)</span>}</td>
+                  <td>{i.productoNombre ?? i.detalle}{i.lote && <span className="suave"> · lote {i.lote}</span>}{i.vencimiento && <span className="suave"> · vence {diaLegible(i.vencimiento)}</span>}{i.depositoVenta && <span className="suave"> · entró en {i.depositoVenta}</span>}{!i.productoId && <span className="suave chico"> (sin stock)</span>}</td>
                   <td>{String(i.cantidad).replace('.', ',')}</td>
                   <td>{miles(i.precioUnitario)}</td>
                   <td>{miles(i.subtotal)}</td>
@@ -929,10 +949,12 @@ function Resumen() {
             )}
             <h2>Por proveedor</h2>
             {d.porProveedor.length ? (
-              <table className="tabla">
-                <thead><tr><th>Proveedor</th><th>Comprado</th><th>Pagado</th><th>Saldo</th></tr></thead>
-                <tbody>{d.porProveedor.map((p) => <tr key={p.proveedorId}><td>{p.proveedorNombre}</td><td>{miles(p.comprado)}</td><td>{miles(p.pagado)}</td><td>{miles(p.saldo)}</td></tr>)}</tbody>
-              </table>
+              <div className="marco-desliza">
+                <table className="tabla">
+                  <thead><tr><th>Proveedor</th><th>Comprado</th><th>Pagado</th><th>Saldo</th></tr></thead>
+                  <tbody>{d.porProveedor.map((p) => <tr key={p.proveedorId}><td>{p.proveedorNombre}</td><td>{miles(p.comprado)}</td><td>{miles(p.pagado)}</td><td>{miles(p.saldo)}</td></tr>)}</tbody>
+                </table>
+              </div>
             ) : <p className="suave">Sin compras ni pagos en el período.</p>}
             {d.porCategoria.length > 0 && (
               <>

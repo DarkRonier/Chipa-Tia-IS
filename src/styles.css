@@ -230,6 +230,11 @@ td .acciones-icono { flex-wrap: nowrap; }
 .tabla { width: 100%; border-collapse: collapse; background: var(--superficie); border-radius: 12px; overflow: hidden; font-size: 0.95rem; box-shadow: var(--sombra); }
 .tabla th, .tabla td { padding: 0.6rem; border-bottom: 1px solid var(--borde); text-align: left; vertical-align: top; }
 .tabla th { font-size: 0.8rem; color: var(--suave); font-weight: 800; background: var(--neutro); }
+/* Marco que se desliza de costado: una tabla con montos muy grandes (Gs. 300.000.000) o muchas columnas no ensancha la
+   página en el celular. */
+.marco-desliza { overflow-x: auto; border-radius: 12px; box-shadow: var(--sombra); }
+.marco-desliza > .tabla { box-shadow: none; }
+@media print { .marco-desliza { overflow: visible; box-shadow: none; border-radius: 0; } }
 .tabla .num { text-align: right; white-space: nowrap; }
 .tabla .nro { max-width: 80px; text-align: right; }
 .apagado { opacity: 0.55; }

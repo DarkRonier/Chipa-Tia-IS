@@ -147,7 +147,8 @@ function Tarjeta({ p, productos, conLotes }: { p: Produccion; productos: Product
   })
   const invalidas = (filas ?? []).filter((f) => leer(f.cocinado) === null || leer(f.guardado) === null)
   const efecto = cambios.filter((c) => c.diferencia !== 0 || c.difCocinado !== 0)
-  const paraAgregar = productos.filter((x) => x.activo && !(filas ?? []).some((f) => f.productoId === x.id))
+  // Solo lo que el sector elabora (I4, ronda 2): la materia prima y lo comprado no se producen.
+  const paraAgregar = productos.filter((x) => x.activo && x.tipo === 'elaborado' && x.sector === p.sector && !(filas ?? []).some((f) => f.productoId === x.id))
 
   const guardar = async () => {
     setAviso(null)
