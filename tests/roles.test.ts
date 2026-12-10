@@ -22,10 +22,18 @@ describe('tabla de permisos', () => {
     // Tampoco cobra mesas del comedor (mesas.operar): mira el tablero, no vende.
     expect(permisosDe('admin')).toEqual(PERMISOS.filter((p) => !['ventas.registrar', 'mesas.operar', 'produccion.cargar', 'produccion.corregir_propia'].includes(p)))
     for (const p of permisosDe('cajero')) expect(puede('admin', p)).toBe(p !== 'ventas.registrar')
-    // Lo acordado con Mati: el cajero no anula ventas (eso es del administrador) ni ve Depósitos.
+    // Mati (10/12): las cajas anulan solo SU última venta durante 15 minutos (no cualquiera) y ven el stock de su
+    // depósito en solo lectura (no Depósitos completo, ni mueven ni ajustan).
     for (const r of ['cajero', 'caja_comedor'] as const) {
       expect(puede(r, 'ventas.anular')).toBe(false)
+      expect(puede(r, 'ventas.anular_propia')).toBe(true)
       expect(puede(r, 'stock.ver')).toBe(false)
+      expect(puede(r, 'stock.ver_caja')).toBe(true)
+      for (const x of ['stock.mover', 'stock.merma', 'stock.ajustar', 'historial.ver', 'lotes.ver'] as const) expect(puede(r, x)).toBe(false)
+    }
+    for (const r of ['supervisor', 'chiperia', 'cocina'] as const) {
+      expect(puede(r, 'ventas.anular_propia')).toBe(false)
+      expect(puede(r, 'stock.ver_caja')).toBe(false)
     }
     expect(puede('supervisor', 'ventas.registrar')).toBe(false)
     expect(puede('cajero', 'ventas.registrar')).toBe(true)

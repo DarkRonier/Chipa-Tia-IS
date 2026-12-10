@@ -74,9 +74,9 @@ describe('rol Caja Comedor', () => {
     expect((await p.pedir<Venta[]>(cajero, 'GET', '/ventas')).body).toEqual([])
     expect((await p.pedir<Caja>(cajero, 'GET', '/caja')).body.totalVentas).toBe(0)
     expect((await p.pedir<Caja>(comedor, 'GET', '/caja')).body.totalVentas).toBe(14000)
-    // Ni el cajero ni la caja del comedor anulan ventas: lo hace el administrador.
+    // El cajero no anula ventas de la otra caja; la caja del comedor anularía su última venta (tests/anular-propia.test.ts),
+    // pero acá la anula el administrador.
     expect((await p.pedir(cajero, 'POST', `/ventas/${venta.body.id}/anular`, { motivo: 'x' })).status).toBe(403)
-    expect((await p.pedir(comedor, 'POST', `/ventas/${venta.body.id}/anular`, { motivo: 'Error' })).status).toBe(403)
     expect((await p.pedir(admin, 'POST', `/ventas/${venta.body.id}/anular`, { motivo: 'Error' })).status).toBe(200)
     expect(await stockDe(p, admin, gaseosa.id, 'comedor')).toBe(7)
   })

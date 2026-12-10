@@ -10,11 +10,13 @@
 //   cualquier depósito (`stock.merma`, Mati 10/12). Gestiona proveedores, registra compras de
 //   cualquier categoría, marca pagos y ve los reportes simples de compras y pagos. Ve, crea y edita productos.
 // - Cajero: abre, arquea y cierra la caja del frente, registra ventas e imprime facturas. Caja y nada más:
-//   nunca entra a las pantallas de administración ni al historial de salidas (revisión 2026-11-30, I6). No anula ventas
-//   (eso es del administrador) ni ve Depósitos: en Vender ve «Quedan N» de su depósito porque se lo da la caja.
+//   nunca entra a las pantallas de administración ni al historial de salidas (revisión 2026-11-30, I6). Mati (10/12)
+//   cambió lo acordado antes: anula SU última venta durante 15 minutos (`ventas.anular_propia`, ver
+//   `puedeAnularPropia`; cualquier otra la anula el administrador) y ve el stock del depósito de su caja en solo
+//   lectura (`stock.ver_caja`: Venta frente; sin transferir, ajustar ni registrar mermas). No ve Depósitos completo.
 // - Caja Comedor (Mati, 2026-11-21): lo mismo que el cajero, pero en la caja del comedor; lo que vende sale de Venta
-//   comedor. Además maneja las mesas y el pesaje del buffet por kilo (`mesas.operar`). Cajero y Caja Comedor son los
-//   únicos que venden.
+//   comedor (que también ve, en solo lectura). Además maneja las mesas y el pesaje del buffet por kilo (`mesas.operar`).
+//   Cajero y Caja Comedor son los únicos que venden.
 // - Sectores (Chipería, Chipitas, Panadería, Cocina/Buffet): cargan y ven lo de su sector, siempre por las pantallas
 //   de sector (/sector/…), nunca por las de /admin. Lotes y trazabilidad son solo de Chipería. Cargan compras de
 //   cualquier producto de las categorías que el administrador les habilitó; no marcan pagos. Sin reportes ni ventas.
@@ -47,6 +49,8 @@ export type Permiso =
   | 'produccion.corregir_propia'
   // Stock por depósito
   | 'stock.ver'
+  /** Ver, en solo lectura, el stock del depósito de su caja (Venta frente o Venta comedor). Las cajas (Mati, 10/12). */
+  | 'stock.ver_caja'
   /** Sacar para la venta, envíos a sucursales y transferencias entre depósitos. */
   | 'stock.mover'
   /** Mermas y vencimientos (pérdidas): administrador y supervisor. */
@@ -98,8 +102,10 @@ export type Permiso =
   | 'caja.operar'
   /** Registrar ventas (con la caja abierta). Solo el cajero y la caja del comedor. */
   | 'ventas.registrar'
-  /** Anular una venta de la caja abierta. Solo el administrador. */
+  /** Anular cualquier venta de la caja abierta. Solo el administrador. */
   | 'ventas.anular'
+  /** Anular SU última venta, con la caja abierta y dentro de MINUTOS_ANULAR_PROPIA (ver `puedeAnularPropia`). Las cajas. */
+  | 'ventas.anular_propia'
   /** Mesas del comedor: pesar platos, cargarlos a la mesa y cobrar la mesa. Solo la caja del comedor. */
   | 'mesas.operar'
   /** Imprimir la factura preimpresa de una venta. */
@@ -115,14 +121,14 @@ export type Permiso =
 
 export const PERMISOS: readonly Permiso[] = [
   'produccion.ver', 'produccion.cargar', 'produccion.corregir', 'produccion.corregir_propia',
-  'stock.ver', 'stock.mover', 'stock.merma', 'stock.ajustar', 'historial.ver',
+  'stock.ver', 'stock.ver_caja', 'stock.mover', 'stock.merma', 'stock.ajustar', 'historial.ver',
   'maquinas.ver', 'maquinas.lectura', 'maquinas.reportar', 'maquinas.incidencia',
   'limpieza.ver', 'limpieza.cargar', 'limpieza.controlar',
   'lotes.ver', 'lotes.cargar', 'lotes.bloquear', 'trazabilidad.ver',
   'reportes.ver', 'reportes.correo',
   'catalogos.editar', 'productos.editar', 'usuarios.gestionar', 'datos.gestionar',
   'compras.registrar', 'compras.pagar', 'proveedores.gestionar', 'reportes.compras',
-  'caja.operar', 'ventas.registrar', 'ventas.anular', 'mesas.operar', 'facturas.generar', 'facturas.configurar',
+  'caja.operar', 'ventas.registrar', 'ventas.anular', 'ventas.anular_propia', 'mesas.operar', 'facturas.generar', 'facturas.configurar',
   'ie.egresos_proveedores', 'ie.completo', 'reportes.detallados',
 ]
 
@@ -137,10 +143,10 @@ const DE_SECTOR: Permiso[] = [
 
 /**
  * Lo que hacen el cajero y la caja del comedor, cada uno en su caja (acordado con Mati: caja y nada más). Sin
- * `ventas.anular` (una venta mal hecha la anula el administrador) ni `stock.ver` (no ven Depósitos; lo que queda de cada
- * producto se lo muestra la caja al vender).
+ * `ventas.anular` (cualquier venta la anula el administrador) ni `stock.ver` (no ven Depósitos completo). Mati (10/12):
+ * anulan su última venta durante 15 minutos (`ventas.anular_propia`) y ven el stock de su depósito (`stock.ver_caja`).
  */
-const DE_CAJA: Permiso[] = ['caja.operar', 'ventas.registrar', 'facturas.generar']
+const DE_CAJA: Permiso[] = ['caja.operar', 'ventas.registrar', 'ventas.anular_propia', 'facturas.generar', 'stock.ver_caja']
 
 const TABLA: Record<Rol, readonly Permiso[]> = {
   // Todo menos vender (las ventas las registra solo el cajero) y registrar producción (cada sector carga la suya;
@@ -208,6 +214,21 @@ export function puedeCorregirPropia(carga: { usuarioId: string; fecha: string; d
   if (carga.usuarioId !== usuarioId || carga.dia !== diaPY(ahora)) return false
   const pasaron = ahora.getTime() - Date.parse(carga.fecha)
   return pasaron >= -60_000 && pasaron <= MINUTOS_CORRECCION_PROPIA * 60_000
+}
+
+/** Minutos que tiene una caja para anular su última venta (Mati, 10/12). */
+export const MINUTOS_ANULAR_PROPIA = 15
+
+/**
+ * Hasta cuándo (ISO) quien tiene `ventas.anular_propia` puede anular esta venta, o null si ya no puede: es la ÚLTIMA
+ * venta que registró él en esa caja (`ultimaId`, contando también las anuladas: anulada la última, la anterior no pasa a
+ * ser anulable), no está anulada y no pasaron más de MINUTOS_ANULAR_PROPIA minutos. Que la caja siga abierta lo controla
+ * quien llama. El administrador anula cualquiera (`ventas.anular`).
+ */
+export function anulablePropiaHasta(venta: { id: string; fecha: string; anulada: boolean }, ultimaId: string | null, ahora = new Date()): string | null {
+  if (venta.anulada || venta.id !== ultimaId) return null
+  const hasta = Date.parse(venta.fecha) + MINUTOS_ANULAR_PROPIA * 60_000
+  return ahora.getTime() <= hasta ? new Date(hasta).toISOString() : null
 }
 
 export const NOMBRE_ROL_GENERAL: Record<Exclude<Rol, SectorId>, string> = {

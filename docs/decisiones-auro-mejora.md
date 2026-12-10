@@ -6,12 +6,17 @@ decisión con las otras opciones que también se podían elegir. Si alguna no te
 Fuentes de «lo que faltaba»: mapa de funciones por usuario (7 pendientes, 2 diferencias, 4 a definir), kanban de casos
 de uso, M15 del presupuesto (integración y pruebas) y la revisión crítica del 30/11 (16 importantes y 13 menores).
 
-## Las 2 diferencias con lo acordado (se eligió lo acordado)
+## Las 2 diferencias con lo acordado
 
-- Decisión: el cajero y la caja comedor ya NO anulan ventas; si se equivocan, la pantalla les dice que pida al
-  administrador anularla. · Alternativas factibles: dejar que anulen solo su última venta dentro de unos minutos.
-- Decisión: el cajero y la caja comedor ya NO ven Depósitos (caja y nada más); siguen viendo «Quedan N» en Vender.
-  · Alternativas factibles: mostrarles solo el depósito de su caja, sin transferir ni ajustar.
+Primero se eligió lo acordado (las cajas no anulaban ventas ni veían Depósitos). **Mati (10/12) cambió a la
+alternativa** en los dos casos: «dejar que los cajeros anulen su última venta dentro de 15 minutos» y «deben poder ver
+el depósito de su caja, sin transferir ni ajustar». Detalle en «Cambios pedidos por Mati (10/12)», punto 4.
+
+- Decisión: el cajero y la caja comedor anulan SU última venta durante 15 minutos; las demás las anula el
+  administrador. · Alternativas factibles: que no anulen ninguna (lo que había antes).
+- Decisión: el cajero y la caja comedor ven, en solo lectura, el stock del depósito de su caja (Venta frente / Venta
+  comedor), sin transferir ni ajustar; no ven Depósitos completo. · Alternativas factibles: que no lo vean (lo que había
+  antes; seguían viendo «Quedan N» en Vender).
 
 ## Los 4 «a definir»
 
@@ -165,7 +170,7 @@ supervisor ve el reporte de producción (que no tiene montos) y no el detallado.
 
 ## Cambios pedidos por Mati (10/12)
 
-Mati revisó la rama y pidió tres cambios; el resto de las decisiones quedó aprobado.
+Mati revisó la rama y pidió estos cambios; el resto de las decisiones quedó aprobado.
 
 ### 1. Pesaje sin tara en el sistema y tres productos por kilo
 
@@ -187,3 +192,14 @@ Mati revisó la rama y pidió tres cambios; el resto de las decisiones quedó ap
 - Decisión: borrador local de la compra en `localStorage`, clave `chipa-tia-compra:<usuarioId>` (src/cliente/borrador-compra.ts, probado aparte): proveedor, factura, fecha, vencimiento del pago, nota y renglones (producto o gasto libre, cantidad, precio, lote, vencimiento y depósito de venta). Se escribe con cada cambio mientras la compra está empezada (lo mismo que pide confirmar al salir). Nada se registra en el servidor hasta tocar «Guardar compra». · Alternativas factibles: sessionStorage (se pierde al cerrar la pestaña); guardarlo en el servidor como compra «borrador».
 - Decisión: al volver a «Nueva compra» se recupera sola, con el aviso «Recuperamos la compra que quedó sin guardar (N renglones · Gs. X). Todavía no se guardó: revisala y guardala, o descartala.» y el botón «Descartar esa compra». Se borra al guardar, al descartar y al «Salir sin guardar»; salir con el botón «Salir» del menú (cerrar sesión) no la borra. · Alternativas factibles: preguntar antes de recuperarla; borrarla también al cerrar la sesión a propósito.
 - Decisión: al volver a entrar (por ejemplo, después de «Tu sesión venció»), si el usuario tiene una compra sin guardar y todavía puede cargar compras, entra directo a «Nueva compra» (`destinoAlEntrar`), donde aparece recuperada; si no, a su inicio como siempre. Además, la lista de Compras muestra «Tenés una compra sin guardar (…)» con «Seguir con esa compra». · Alternativas factibles: entrar al inicio y mostrar solo un aviso con el botón; hacerlo solo cuando la salida fue por sesión vencida.
+
+### 4. Las cajas anulan su última venta (15 min) y ven el stock de su caja
+
+- Decisión: permiso nuevo `ventas.anular_propia` (cajero y caja comedor); `ventas.anular` sigue siendo solo del administrador, que anula cualquiera. La misma ruta `POST /ventas/:id/anular` y la misma anulación (devuelve el stock al mismo depósito y lote, anula la factura, auditoría; segura ante doble envío). · Alternativas factibles: una ruta aparte para la caja; dar `ventas.anular` y limitarlo por rol.
+- Decisión: «su última venta» es la venta más reciente que registró ese usuario en esa caja contando también las anuladas: anulada la última, la anterior NO pasa a ser anulable (así no se pueden ir anulando una tras otra). Ventas de otro usuario de la misma caja no cuentan ni se pueden anular. · Alternativas factibles: la más reciente sin anular (permite encadenar anulaciones dentro de los 15 min).
+- Decisión: plazo de 15 minutos desde la hora de la venta (`MINUTOS_ANULAR_PROPIA`, src/shared/permisos.ts), controlado en el servidor. Fuera de eso: `403` «Solo podés anular tu última venta durante 15 minutos. Pedile al administrador que la anule.». · Alternativas factibles: plazo configurable por el administrador; hasta el cierre de la caja.
+- Decisión: con la caja cerrada responde `409 caja_cerrada` («Esa venta es de una caja que ya se cerró: no se puede anular.»), como al administrador, en vez del 403: ahí ni el administrador la anula, así que mandarlo a pedírsela sería engañoso. Una venta ya anulada: `409` «Esa venta ya está anulada.». · Alternativas factibles: 403 con el mismo mensaje para todo.
+- Decisión: las ventas de mesa del comedor también entran si son la última del usuario: se anulan enteras (todos los renglones y pagos, el stock vuelve) y la mesa no se reabre. · Alternativas factibles: excluir las ventas de mesa (solo el administrador); reabrir la mesa con sus renglones.
+- Decisión: `GET /ventas` le devuelve a las cajas `anulableHasta` (ISO) en su última venta, calculado en el servidor; la pantalla Ventas muestra el botón «Anular» solo en esa venta, debajo «Podés anularla 12 min más» (se actualiza cada 15 s y el botón desaparece al vencer), y en las demás «La anula el administrador». Arriba: «Podés anular tu última venta durante 15 minutos. Las demás las anula el administrador: pedíselo.». Pide motivo y confirmación en pantalla, como al administrador. Tras cobrar, la tarjeta de la venta dice «¿Te equivocaste en esta venta? Podés anularla en la pestaña «Ventas» durante 15 minutos.». · Alternativas factibles: botón «Anular» en la tarjeta de la venta recién hecha; calcularlo en la pantalla con la hora y el usuario de cada venta.
+- Decisión: permiso nuevo `stock.ver_caja` (cajas; el administrador lo tiene por tener todos) con una ruta propia de solo lectura `GET /stock/caja`: el cajero ve Venta frente y la caja comedor Venta comedor (el `?punto=` solo lo usa el administrador). Devuelve producto, categoría, unidad y cantidad: los productos con algo (o en negativo) en ese depósito y los activos de las categorías que recibe, en 0; sin «sin stock» (buffet por kilo), materia prima, lotes, otros depósitos ni movimientos. `/stock`, `/stock/vendido`, `/envios`, `/movimientos`, mover, ajustar y mermas siguen en `403` para ellos. · Alternativas factibles: darles `stock.ver` y filtrar `/stock` por rol (más fácil que se escape algo); reutilizar `/ventas/productos` (solo trae lo que tiene precio).
+- Decisión: en la pantalla, la misma dirección `/depositos` abre para las cajas «Stock de mi caja» (src/pages/caja/StockCaja.tsx): título, «Lo que hay en Venta frente, el depósito del que sale lo que vendés…», buscador si hay más de 8 productos y una tabla Producto · Categoría · Hay (en rojo si quedó negativo, con «avisale al administrador»). Sin pestañas, sin Transferir, Hacer ajuste, Registrar merma ni PDF. En el menú: «Stock de mi caja» debajo de «Caja». · Alternativas factibles: una pestaña «Stock» dentro de Caja; una ruta nueva `/caja/stock`.

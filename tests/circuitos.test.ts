@@ -189,8 +189,9 @@ describe('circuito venta–cobro–factura–cierre de caja', () => {
     const f3 = ok(await p.pedir<{ venta: Venta }>(cajero, 'POST', `/ventas/${v3.id}/factura`)).venta.factura!
     expect(f3.numero).toBe(f1.numero + 1)
 
-    // El cajero no anula; el administrador sí, con motivo, y el stock vuelve una sola vez.
-    expect((await p.pedir(cajero, 'POST', `/ventas/${v3.id}/anular`, { motivo: 'x' })).status).toBe(403)
+    // El cajero no anula una venta que no es su última (Mati, 10/12: solo la última, 15 min); el administrador anula
+    // cualquiera, con motivo, y el stock vuelve una sola vez.
+    expect((await p.pedir(cajero, 'POST', `/ventas/${v2.id}/anular`, { motivo: 'x' })).status).toBe(403)
     expect((await p.pedir(admin, 'POST', `/ventas/${v3.id}/anular`, {})).status).toBe(400)
     const a3 = ok(await p.pedir<Venta>(admin, 'POST', `/ventas/${v3.id}/anular`, { motivo: 'Se cobró dos veces' }))
     expect(a3).toMatchObject({ anulada: true, motivoAnulacion: 'Se cobró dos veces' })

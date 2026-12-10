@@ -27,6 +27,7 @@ import Controles from './pages/admin/Controles'
 import Reportes, { RecordarEnlaceReporte } from './pages/admin/Reportes'
 import Datos from './pages/admin/Datos'
 import Caja from './pages/caja/Caja'
+import StockCaja from './pages/caja/StockCaja'
 import Finanzas from './pages/finanzas/Finanzas'
 import Compras, { NuevaCompra, PaginaCuentaProveedor, PaginaProveedores } from './pages/compras/Compras'
 
@@ -60,7 +61,8 @@ export default function App() {
             Registrar producción, solo los sectores (Mati, 2026-11-30). */}
         {ruta('sector', 'stock.mover', <InicioSector />)}
         {ruta('sector/produccion', 'produccion.cargar', <Produccion />)}
-        {ruta('depositos', 'stock.ver', <Depositos />)}
+        {/* Las cajas (Mati, 10/12) ven en /depositos solo el stock de su depósito, en solo lectura. */}
+        {p('stock.ver') ? ruta('depositos', 'stock.ver', <Depositos />) : ruta('depositos', 'stock.ver_caja', <StockCaja />)}
         {/* Las pantallas de stock de antes ahora son Depósitos. */}
         <Route path="sector/stock" element={<Navigate to="/depositos" replace />} />
         <Route path="admin/stock" element={<Navigate to="/depositos" replace />} />

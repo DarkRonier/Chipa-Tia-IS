@@ -358,6 +358,12 @@ export interface StockFila {
   lotes: { lote: string; cantidad: number; porDeposito: Record<string, number> }[]
 }
 
+/** GET /stock/caja: lo que hay en el depósito de una caja (solo lectura, para el cajero y la caja del comedor). */
+export interface StockCaja {
+  deposito: { id: string; nombre: string }
+  filas: { productoId: string; productoNombre: string; categoria: string | null; unidad: string; cantidad: number }[]
+}
+
 export interface Lectura {
   id: string
   maquinaId: string
@@ -1080,6 +1086,11 @@ export interface Venta {
   anulada: boolean
   anuladaEn: string | null
   motivoAnulacion: string | null
+  /**
+   * Solo para las cajas, en GET /ventas: hasta cuándo (ISO) pueden anular esta venta ellas mismas (su última venta,
+   * dentro de los 15 minutos). null o ausente: la anula el administrador.
+   */
+  anulableHasta?: string | null
   /** Por qué se hizo el descuento (obligatorio con descuento o venta de Gs. 0). */
   motivoDescuento?: string
   /** Venta de una mesa del comedor: su nombre; null si fue en el mostrador. */

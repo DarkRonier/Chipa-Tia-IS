@@ -15,7 +15,7 @@
 import { Hono } from 'hono'
 import {
   DEPOSITO,
-  type EnvioResumen, type Movimiento, type ParteLote, type RespuestaSalida, type VendidoFila, type RespuestaEnvio, type SectorId, type StockFila, type TipoAjuste, type TipoProducto, type TipoDeposito, type TipoMovimiento,
+  type EnvioResumen, type Movimiento, type ParteLote, type RespuestaSalida, type VendidoFila, type RespuestaEnvio, type SectorId, type StockCaja, type StockFila, type TipoAjuste, type TipoProducto, type TipoDeposito, type TipoMovimiento,
 } from '../../shared/tipos'
 import { cifra } from '../../shared/dinero'
 import { puede } from '../../shared/permisos'
@@ -435,6 +435,38 @@ rutasStock.get('/stock', requiere('stock.ver'), async (c) => {
       lotes: lotes.filter((l) => l.producto_id === p.id).map((l) => ({ lote: l.lote, cantidad: l.cantidad, porDeposito: l.porDeposito })),
     }))
   return c.json<StockFila[]>(filas)
+})
+
+/**
+ * Stock del depósito de la caja, en solo lectura (Mati, 10/12): el cajero ve Venta frente y la caja del comedor, Venta
+ * comedor; nada más (ni otros depósitos, ni lotes, ni movimientos). El administrador elige con ?punto=frente|comedor.
+ * Van los productos que tienen algo (o deben algo) en ese depósito y los activos de las categorías que recibe, en cero.
+ * Los «sin stock» (buffet por kilo) no van.
+ */
+rutasStock.get('/stock/caja', requiere('stock.ver_caja'), async (c) => {
+  const db = c.env.DB
+  const rol = c.get('usuario').rol
+  const deposito = rol === 'caja_comedor' || (rol !== 'cajero' && c.req.query('punto') === 'comedor') ? DEPOSITO.comedor : DEPOSITO.venta
+  const [dep, filas] = await Promise.all([
+    una<{ id: string; nombre: string }>(db, 'SELECT id, nombre FROM depositos WHERE id = ?', deposito),
+    todas<{ id: string; nombre: string; categoria: string | null; unidad: string; cantidad: number }>(
+      db,
+      `SELECT * FROM (
+         SELECT p.id, p.nombre, c.nombre AS categoria, p.unidad, s.orden AS so, p.orden AS po, p.activo,
+                COALESCE((SELECT SUM(m.cantidad) FROM movimientos m WHERE m.producto_id = p.id AND m.deposito_id = ?), 0) AS cantidad,
+                EXISTS (SELECT 1 FROM deposito_categorias dc WHERE dc.deposito_id = ?
+                  AND dc.categoria_id = COALESCE(p.categoria_id, (SELECT id FROM categorias WHERE sistema = 1 ORDER BY orden LIMIT 1))) AS recibe
+           FROM productos p JOIN sectores s ON s.id = p.sector LEFT JOIN categorias c ON c.id = p.categoria_id
+          WHERE p.sin_stock = 0 AND p.tipo <> 'materia_prima'
+       ) WHERE cantidad <> 0 OR (activo = 1 AND recibe)
+       ORDER BY so, po, nombre`,
+      deposito, deposito,
+    ),
+  ])
+  return c.json<StockCaja>({
+    deposito: { id: deposito, nombre: dep?.nombre ?? deposito },
+    filas: filas.map((f) => ({ productoId: f.id, productoNombre: f.nombre, categoria: f.categoria, unidad: f.unidad, cantidad: f.cantidad })),
+  })
 })
 
 /**

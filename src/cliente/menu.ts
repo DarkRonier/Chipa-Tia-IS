@@ -93,10 +93,12 @@ export function menuDe(rol: Rol, conLotes: boolean, sectores: { id: SectorId; no
     return grupos
   }
 
-  // Cajero.
+  // Cajero y caja del comedor: la caja y, en solo lectura, el stock del depósito de su caja (Mati, 10/12).
   agregar('Ventas', [
     p('caja.operar') && { a: '/caja', texto: 'Caja', icono: 'caja' },
-    p('stock.ver') && { a: '/depositos', texto: 'Depósitos', icono: 'stock' },
+    p('stock.ver')
+      ? { a: '/depositos', texto: 'Depósitos', icono: 'stock' }
+      : p('stock.ver_caja') && { a: '/depositos', texto: 'Stock de mi caja', icono: 'stock' },
   ])
   return grupos
 }

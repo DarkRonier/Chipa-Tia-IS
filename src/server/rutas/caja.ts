@@ -18,7 +18,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import type { Alerta } from '../../shared/alertas'
 import { diaLegible } from '../../shared/hora'
 import { MAX_PESO_PLATO, montoPlato } from '../../shared/mesas'
-import { puede } from '../../shared/permisos'
+import { anulablePropiaHasta, MINUTOS_ANULAR_PROPIA, puede } from '../../shared/permisos'
 import {
   DEPOSITO, MEDIO_CON_BANCO, MEDIOS_PAGO, NOMBRE_PUNTO_CAJA, PUNTOS_CAJA, TALONARIOS, USOS_FACTURA,
   type Arqueo, type Caja, type ConfigFactura, type Factura, type Iva, type MedioPago, type MovimientoCaja, type PartePago, type ProductoVenta,
@@ -724,8 +724,30 @@ rutasCaja.get('/ventas', verVentas, async (c) => {
   const hasta = diaOpcional(q.hasta, 'La fecha hasta')
   if (desde) { partes.push('v.dia >= ?'); params.push(desde) }
   if (hasta) { partes.push('v.dia <= ?'); params.push(hasta) }
-  return c.json<Venta[]>(await leerVentas(db, partes.length ? `WHERE ${partes.join(' AND ')}` : '', ...params))
+  const ventas = await leerVentas(db, partes.length ? `WHERE ${partes.join(' AND ')}` : '', ...params)
+  // Las cajas (Mati, 10/12): en su última venta, hasta cuándo la pueden anular ellas mismas.
+  const u = c.get('usuario')
+  if (puede(u.rol, 'ventas.anular_propia') && !puede(u.rol, 'ventas.anular')) {
+    const abierta = await cajaAbierta(db, puntoDe(u.rol))
+    const ultima = abierta ? await ultimaVentaPropia(db, abierta.id, u.id) : null
+    for (const v of ventas) v.anulableHasta = v.cajaId === abierta?.id ? anulablePropiaHasta(v, ultima) : null
+  }
+  return c.json<Venta[]>(ventas)
 })
+
+/** La última venta (anulada o no) que registró un usuario en una caja, o null. */
+async function ultimaVentaPropia(db: BaseD1, cajaId: string, usuarioId: string): Promise<string | null> {
+  return (await una<{ id: string }>(db, 'SELECT id FROM ventas WHERE caja_id = ? AND usuario_id = ? ORDER BY numero DESC LIMIT 1', cajaId, usuarioId))?.id ?? null
+}
+
+export const MENSAJE_ANULAR_PROPIA = `Solo podés anular tu última venta durante ${MINUTOS_ANULAR_PROPIA} minutos. Pedile al administrador que la anule.`
+
+/** Anular: el administrador cualquier venta (`ventas.anular`); las cajas, solo su última y por poco tiempo (`ventas.anular_propia`). */
+const puedeAnular: MiddlewareHandler<Entorno> = async (c, next) => {
+  const rol = c.get('usuario').rol
+  if (!puede(rol, 'ventas.anular') && !puede(rol, 'ventas.anular_propia')) throw prohibido('Una venta mal hecha la anula el administrador: pedíselo.')
+  await next()
+}
 
 rutasCaja.get('/ventas/:id', verVentas, async (c) => c.json<Venta>(await unaVenta(c.env.DB, c.req.param('id'))))
 
@@ -785,8 +807,10 @@ rutasCaja.post('/ventas', requiere('ventas.registrar'), async (c) => {
   return c.json<Venta>(await unaVenta(db, id))
 })
 
-// Anular una venta es del administrador (acordado con Mati): si el cajero se equivoca, se lo pide.
-rutasCaja.post('/ventas/:id/anular', requiere('ventas.anular', 'Una venta mal hecha la anula el administrador: pedíselo.'), async (c) => {
+// Anular una venta es del administrador (acordado con Mati). Mati (10/12): cada caja anula además SU última venta
+// durante 15 minutos, con la caja abierta; cualquier otra se la pide al administrador. Es la misma anulación (devuelve
+// el stock y anula la factura). Una venta de mesa se anula entera y la mesa no se reabre.
+rutasCaja.post('/ventas/:id/anular', puedeAnular, async (c) => {
   const db = c.env.DB
   const u = c.get('usuario')
   const b = await cuerpo(c)
@@ -796,6 +820,9 @@ rutasCaja.post('/ventas/:id/anular', requiere('ventas.anular', 'Una venta mal he
   const caja = await una<{ cerrada_en: string | null; punto: PuntoCaja }>(db, 'SELECT cerrada_en, punto FROM cajas WHERE id = ?', venta.cajaId)
   if (caja) soloSuCaja(u.rol, caja.punto)
   if (caja?.cerrada_en) throw conflicto('caja_cerrada', 'Esa venta es de una caja que ya se cerró: no se puede anular.')
+  if (!puede(u.rol, 'ventas.anular') && !anulablePropiaHasta(venta, await ultimaVentaPropia(db, venta.cajaId, u.id))) {
+    throw prohibido(MENSAJE_ANULAR_PROPIA)
+  }
   const movs = await todas<{ sector: SectorId; producto_id: string; deposito_id: string; lote: string | null; cantidad: number }>(
     db, `SELECT sector, producto_id, deposito_id, lote, cantidad FROM movimientos WHERE venta_id = ? AND tipo = 'venta'`, venta.id,
   )

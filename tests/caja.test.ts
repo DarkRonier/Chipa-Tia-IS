@@ -47,8 +47,9 @@ async function cargarGaseosas(e: Escenario, n: number) {
 
 describe('permisos de caja, ventas y finanzas', () => {
   it('cajero: caja, ventas y facturas; admin todo menos vender; supervisor solo egresos a proveedores; sectores nada', () => {
-    // Anular ventas es solo del administrador (acordado con Mati).
+    // Anular cualquier venta es solo del administrador; el cajero, solo su última durante 15 minutos (Mati, 10/12).
     expect(puede('cajero', 'ventas.anular')).toBe(false)
+    expect(puede('cajero', 'ventas.anular_propia')).toBe(true)
     expect(puede('admin', 'ventas.anular')).toBe(true)
     for (const x of ['caja.operar', 'ventas.registrar', 'facturas.generar'] as const) {
       expect(puede('cajero', x)).toBe(true)
@@ -265,10 +266,7 @@ describe('stock de la venta: todo sale de «Directo a Venta»', () => {
     await p.pedir(cajero, 'POST', '/caja/abrir', { fondoInicial: 0 })
     const v = (await p.pedir<Venta>(cajero, 'POST', '/ventas', { items: [{ productoId: gaseosa.id, cantidad: 4 }], medio: 'tarjeta' })).body
     await p.pedir(cajero, 'POST', `/ventas/${v.id}/factura`)
-    // La anula el administrador: el cajero se la pide.
-    const delCajero = await p.pedir(cajero, 'POST', `/ventas/${v.id}/anular`, { motivo: 'Se arrepintió' })
-    expect(delCajero.status).toBe(403)
-    expect(delCajero.body.error.mensaje).toContain('administrador')
+    // La anula el administrador (el cajero anula solo su última venta durante 15 minutos: tests/anular-propia.test.ts).
     expect((await p.pedir(admin, 'POST', `/ventas/${v.id}/anular`, {})).status).toBe(400)
     const a = await p.pedir<Venta>(admin, 'POST', `/ventas/${v.id}/anular`, { motivo: 'Se arrepintió' })
     expect(a.body).toMatchObject({ anulada: true, motivoAnulacion: 'Se arrepintió' })

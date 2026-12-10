@@ -1,7 +1,7 @@
 // M11–M13: la caja del local. El cajero abre la caja con el fondo inicial, vende, imprime la factura preimpresa, carga
 // ingresos y retiros, arquea y cierra. Solo el cajero vende (Mati, 2026-11-21): el administrador ve las ventas, las
-// anula, opera la caja, configura la factura y ve el historial de cajas, pero no tiene la pestaña Vender. El cajero no
-// anula ventas (acordado con Mati): si se equivoca, se lo pide al administrador.
+// anula, opera la caja, configura la factura y ve el historial de cajas, pero no tiene la pestaña Vender. El cajero anula
+// solo SU última venta durante 15 minutos (Mati, 10/12: `ventas.anular_propia`); cualquier otra se la pide al administrador.
 // Hay dos cajas: la del frente (cajero) y la del comedor (Caja Comedor, que vende de Venta comedor). La del comedor
 // tiene además las mesas y el pesaje de los productos por kilo (./Mesas.tsx). El administrador elige cuál mira arriba.
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
@@ -17,6 +17,7 @@ import { Icono } from '../../components/Iconos'
 import Avisos from '../../components/Avisos'
 import { gs, leerImporte, miles } from '../../shared/dinero'
 import { diaLegible, fechaHoraPY } from '../../shared/hora'
+import { MINUTOS_ANULAR_PROPIA } from '../../shared/permisos'
 import { montoPlato, textoPlato, type ConfigComedor, type Mesa, type ProductoKilo } from '../../shared/mesas'
 import {
   MEDIOS_PAGO, NOMBRE_MEDIO_PAGO, NOMBRE_PUNTO_CAJA, PUNTOS_CAJA, describirParte, type PuntoCaja,
@@ -313,7 +314,13 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
             </button>
             <button type="button" className="btn-secundario" onClick={() => setHecha(null)}>Seguir sin factura</button>
           </div>
-          {!puede('ventas.anular') && <p className="suave chico">¿Te equivocaste en esta venta? Pedile al administrador que la anule.</p>}
+          {!puede('ventas.anular') && (
+            <p className="suave chico">
+              {puede('ventas.anular_propia')
+                ? `¿Te equivocaste en esta venta? Podés anularla en la pestaña «Ventas» durante ${MINUTOS_ANULAR_PROPIA} minutos.`
+                : '¿Te equivocaste en esta venta? Pedile al administrador que la anule.'}
+            </p>
+          )}
           <Aviso>{factura.error}</Aviso>
         </div>
       )}
@@ -424,6 +431,12 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
   )
 }
 
+/** «Podés anularla 12 min más» (redondea para arriba: con 30 segundos queda «1 min más»). */
+export function textoTiempoAnular(hasta: string, ahora = Date.now()) {
+  const min = Math.max(1, Math.ceil((Date.parse(hasta) - ahora) / 60_000))
+  return `Podés anularla ${min} min más`
+}
+
 function VentasDeLaCaja({ cajaId }: { cajaId: string }) {
   const puede = usePuede()
   const ventas = useConsulta<Venta[]>('/ventas', { caja: cajaId })
@@ -431,9 +444,25 @@ function VentasDeLaCaja({ cajaId }: { cajaId: string }) {
   const [anulando, setAnulando] = useState<string | null>(null)
   const [motivo, setMotivo] = useState('')
   const anular = useAccion((id: string) => post<Venta>(`/ventas/${id}/anular`, { motivo }))
+  // Las cajas anulan su última venta durante 15 minutos: el reloj de la pantalla avanza cada 15 s para que el botón y
+  // el «quedan N min» se actualicen solos (el servidor vuelve a controlar al anular).
+  const anulaTodas = puede('ventas.anular')
+  const [ahora, setAhora] = useState(() => Date.now())
+  useEffect(() => {
+    if (anulaTodas) return
+    const t = setInterval(() => setAhora(Date.now()), 15_000)
+    return () => clearInterval(t)
+  }, [anulaTodas])
+  const anulable = (v: Venta) => anulaTodas || (!!v.anulableHasta && Date.parse(v.anulableHasta) > ahora)
   return (
     <>
-      {!puede('ventas.anular') && <p className="suave chico">Si te equivocaste en una venta, pedile al administrador que la anule.</p>}
+      {!anulaTodas && (
+        <p className="suave chico">
+          {puede('ventas.anular_propia')
+            ? `Podés anular tu última venta durante ${MINUTOS_ANULAR_PROPIA} minutos. Las demás las anula el administrador: pedíselo.`
+            : 'Si te equivocaste en una venta, pedile al administrador que la anule.'}
+        </p>
+      )}
       <Aviso>{factura.error ?? anular.error}</Aviso>
       <ConDatos consulta={ventas}>
         {(lista) => lista.length ? (
@@ -471,11 +500,16 @@ function VentasDeLaCaja({ cajaId }: { cajaId: string }) {
                       {!v.anulada && (
                         <Acciones>
                           <BotonIcono icono="imprimir" texto={v.factura ? 'Reimprimir factura' : 'Imprimir factura'} disabled={factura.enviando} onClick={() => void factura.imprimir(`/ventas/${v.id}/factura`)} />
-                          {puede('ventas.anular') && (
-                            <BotonIcono icono="anular" texto={`Anular la venta N° ${v.numero}`} tono="peligro" presionado={anulando === v.id}
+                          {anulable(v) && (
+                            <BotonIcono icono="anular" texto={`Anular la venta N° ${v.numero}`} palabra="Anular" tono="peligro" presionado={anulando === v.id}
                               onClick={() => { setAnulando(anulando === v.id ? null : v.id); setMotivo('') }} />
                           )}
                         </Acciones>
+                      )}
+                      {!v.anulada && !anulaTodas && puede('ventas.anular_propia') && (
+                        <div className="suave chico tiempo-anular">
+                          {anulable(v) ? textoTiempoAnular(v.anulableHasta!, ahora) : 'La anula el administrador'}
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -485,7 +519,7 @@ function VentasDeLaCaja({ cajaId }: { cajaId: string }) {
                         <div className="filtros anular">
                           <span>¿Anular la venta N° {v.numero} por {gs(v.total)}? Lo vendido vuelve al stock.</span>
                           <label className="campo"><span>Motivo</span><input value={motivo} maxLength={300} autoFocus onChange={(e) => setMotivo(e.target.value)} /></label>
-                          <button type="button" className="btn-primario" disabled={anular.enviando || !motivo.trim()} onClick={() => void anular.ejecutar(v.id).then((r) => r && setAnulando(null))}>Sí, anular</button>
+                          <button type="button" className="btn-primario" disabled={anular.enviando || !motivo.trim() || !anulable(v)} onClick={() => void anular.ejecutar(v.id).then((r) => r && setAnulando(null))}>Sí, anular</button>
                           <button type="button" className="btn-secundario" onClick={() => setAnulando(null)}>No</button>
                         </div>
                       </td>

@@ -8,7 +8,8 @@ import { ROLES, type Rol } from '../src/shared/tipos'
 const RUTAS: Record<string, Permiso[][]> = {
   '/sector': [['stock.mover']],
   '/sector/produccion': [['produccion.cargar']],
-  '/depositos': [['stock.ver']],
+  // El cajero y la caja del comedor abren ahí solo el stock de su caja (Mati, 10/12).
+  '/depositos': [['stock.ver'], ['stock.ver_caja']],
   '/sector/salida': [['stock.mover']],
   '/sector/envio': [['stock.mover']],
   '/sector/historial': [['historial.ver']],
@@ -101,9 +102,14 @@ describe('menú lateral', () => {
     for (const x of ['Finanzas', 'Caja', 'Usuarios', 'Catálogos', 'Mantenimiento', 'Datos', 'Chipería']) expect(t).not.toContain(x)
   })
 
-  it('el cajero y la caja del comedor ven solo la caja (Depósitos no: lo que queda lo ven al vender)', () => {
-    expect(rutas('cajero')).toEqual(['/caja'])
-    expect(rutas('caja_comedor')).toEqual(['/caja'])
+  it('el cajero y la caja del comedor ven la caja y «Stock de mi caja» (no Depósitos completo; Mati, 10/12)', () => {
+    for (const rol of ['cajero', 'caja_comedor'] as const) {
+      expect(rutas(rol)).toEqual(['/caja', '/depositos'])
+      expect(textos(rol)).toEqual(['Caja', 'Stock de mi caja'])
+      expect(puede(rol, 'stock.ver')).toBe(false)
+    }
+    // El administrador y el supervisor siguen viendo «Depósitos» (la pantalla completa), no «Stock de mi caja».
+    for (const rol of ['admin', 'supervisor'] as const) expect(textos(rol)).not.toContain('Stock de mi caja')
   })
 
   it('Depósitos está en los accesos de Producción', () => {
