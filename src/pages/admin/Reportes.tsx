@@ -132,12 +132,15 @@ interface Columna {
 function Tabla({ columnas, children, tarjetas = false, etiqueta }: {
   columnas: Columna[]; children: ReactNode; tarjetas?: boolean; etiqueta: string
 }) {
-  return (
+  const tabla = (
     <table className={`tabla rep-tabla${tarjetas ? ' rep-tarjetas' : ''}`} aria-label={etiqueta}>
       <thead><tr>{columnas.map((c) => <th key={c.titulo} className={c.num ? 'num' : undefined}>{c.titulo}</th>)}</tr></thead>
       <tbody>{children}</tbody>
     </table>
   )
+  // Sin tarjetas, una tabla con muchas columnas (stock por depósito) se desliza de costado dentro de su marco en vez de
+  // ensanchar la página.
+  return tarjetas ? tabla : <div className="rep-marco">{tabla}</div>
 }
 
 function Seccion({ titulo, detalle, children }: { titulo: string; detalle?: ReactNode; children: ReactNode }) {

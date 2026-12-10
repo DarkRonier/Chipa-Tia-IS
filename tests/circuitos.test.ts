@@ -368,8 +368,11 @@ describe('pedidos repetidos (doble clic, reintento)', () => {
     expect(ok(await p.pedir<Caja>(cajero, 'GET', '/caja')).esperadoEfectivo).toBe(170_000)
 
     const pago = (await p.sql<{ id: string }>('SELECT id FROM pagos_proveedor WHERE compra_id = ?', compra.id))[0].id
-    // Las dos anulaciones responden bien (las dos vieron el pago vigente), pero cambian el pago y el retiro una sola vez.
-    expect(estados(await aLaVez(p, () => p.pedir(sup, 'POST', `/pagos-proveedor/${pago}/anular`, { motivo: 'Doble clic' })))).toEqual([200, 200])
+    // Las dos vieron el pago vigente, pero solo una lo cambia: la otra responde 409 y no deja otra línea de auditoría.
+    const anulaciones = await aLaVez(p, () => p.pedir<{ error?: { codigo: string } }>(sup, 'POST', `/pagos-proveedor/${pago}/anular`, { motivo: 'Doble clic' }))
+    expect(estados(anulaciones)).toEqual([200, 409])
+    expect(anulaciones.find((r) => r.status === 409)!.body.error?.codigo).toBe('pago_anulado')
+    expect(await contar(p, "SELECT COUNT(*) AS n FROM auditoria WHERE tabla = 'pagos_proveedor' AND registro_id = ? AND accion = 'anular'", pago)).toBe(1)
     expect(ok(await p.pedir<Compra>(sup, 'GET', `/compras/${compra.id}`))).toMatchObject({ pagado: 0, saldo: 30_000, estado: 'pendiente' })
     expect(ok(await p.pedir<Caja>(cajero, 'GET', '/caja')).esperadoEfectivo).toBe(200_000)
     expect((await p.pedir<ResumenIE>(sup, 'GET', `/ie?desde=${hoy()}&hasta=${hoy()}`)).body.egresos).toBe(0)

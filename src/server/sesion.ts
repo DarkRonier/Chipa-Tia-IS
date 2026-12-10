@@ -88,8 +88,8 @@ export const conClavePropia: MiddlewareHandler<Entorno> = async (c, next) => {
 
 export const esAdmin = (u: UsuarioSesion) => u.rol === 'admin'
 
-/** Minutos que dura el modo super-administrador después de activarlo. */
-export const MINUTOS_SUPER = 30
+/** Minutos que dura el modo super-administrador después de activarlo (vive en shared: la etiqueta lo usa). */
+export { MINUTOS_SUPER } from '../shared/permisos'
 
 /**
  * Solo el super-administrador (Mati, 2026-11-17): un administrador con el modo activado (Configuración, ajustes

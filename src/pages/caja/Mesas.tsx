@@ -17,7 +17,7 @@ import { Aviso, ConDatos } from '../../components/Estado'
 import { gs, leerImporte, miles } from '../../shared/dinero'
 import { fechaHoraPY } from '../../shared/hora'
 import {
-  leerPeso, montoPlato, PRODUCTO_KILO, textoPeso,
+  leerPeso, montoPlato, problemaPeso, PRODUCTO_KILO, textoPeso,
   type ConfigComedor, type CuentaMesa, type ItemMesa, type Mesa, type PagoMesa, type PedidoPagoMesa, type ResultadoPagoMesa,
 } from '../../shared/mesas'
 import { describirParte, type ProductoVenta, type Venta } from '../../shared/tipos'
@@ -60,9 +60,7 @@ export function PesarPlato({ config, alAgregar, enviando, texto = 'Agregar plato
   }
   const bruto = leerPeso(peso)
   const neto = bruto === null ? null : bruto - config.taraGramos
-  const problema = peso.trim() && bruto === null
-    ? 'Escribí el peso en gramos (452) o en kilos (0,452).'
-    : neto !== null && neto <= 0 ? `El plato vacío pesa ${config.taraGramos} g: revisá el peso.` : null
+  const problema = problemaPeso(peso, config.taraGramos)
   const enviar = async (e: FormEvent) => {
     e.preventDefault()
     if (bruto === null || problema) return
@@ -78,7 +76,7 @@ export function PesarPlato({ config, alAgregar, enviando, texto = 'Agregar plato
         <input ref={campo} inputMode="decimal" autoComplete="off" placeholder="Ej.: 452 o 0,452" value={peso} onChange={(e) => setPeso(e.target.value)} />
       </label>
       <div className="pesar-cuenta" aria-live="polite">
-        {neto !== null && neto > 0 ? (
+        {neto !== null && neto > 0 && !problema ? (
           <>
             {config.taraGramos > 0 && <span className="suave chico">{textoPeso(bruto!)} − plato {config.taraGramos} g = </span>}
             <span>{textoPeso(neto)}</span> → <strong>{gs(montoPlato(neto, precio))}</strong>

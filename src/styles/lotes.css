@@ -22,6 +22,12 @@
 
 .lot-tabla td { vertical-align: top; }
 .lot-tabla .lot-col-estado { width: 7.5rem; }
+.lot-vence-cel { display: none; font-size: 0.85rem; margin: 0.15rem 0 0.25rem; }
+/* Celular: dos columnas (Lote y Estado); el vencimiento va dentro del lote, así la tabla entra en 360 px. */
+@media (max-width: 520px) {
+  .lot-tabla .lot-col-vence { display: none; }
+  .lot-vence-cel { display: block; }
+}
 .lot-tabla .lot-sub { color: var(--suave); font-size: 0.82rem; margin-top: 0.15rem; }
 .lot-tabla tr.lot-con-confirmacion td { border-bottom: none; }
 .lot-confirmar td { background: var(--aviso); }

@@ -141,6 +141,9 @@ input.rojo { border-color: var(--error); background: var(--error-fondo); }
 .btn-discreto.rojo { color: var(--discreto-rojo); }
 .btn-discreto:hover:not(:disabled), a:not([class]):hover { background: var(--discreto-hover); }
 .btn-discreto:disabled { opacity: 0.5; cursor: default; }
+/* Un botón suelto en una tarjeta con texto largo («Factura preimpresa: márgenes y numeración») baja de renglón en el
+   celular en vez de salirse de la tarjeta. */
+.tarjeta > .btn-discreto { white-space: normal; max-width: 100%; text-align: center; }
 /* Versión chica, para usar dentro de una frase o de una tabla. */
 .btn-discreto.chico, p a:not([class]), td a:not([class]), li a:not([class]) {
   min-height: 0; padding: 0.15rem 0.5rem; border-radius: 6px; font-size: 0.88em;

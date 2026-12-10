@@ -3,7 +3,7 @@
 // UNA venta con todos los renglones (cada plato con su peso) y una factura por mesa.
 import { describe, expect, it } from 'vitest'
 import { renglonesFactura } from '../src/shared/factura'
-import { kilos, leerPeso, montoPlato, PRODUCTO_KILO, type ConfigComedor, type CuentaMesa, type Mesa, type ResultadoPagoMesa } from '../src/shared/mesas'
+import { kilos, leerPeso, MAX_PESO_PLATO, montoPlato, problemaPeso, PRODUCTO_KILO, type ConfigComedor, type CuentaMesa, type Mesa, type ResultadoPagoMesa } from '../src/shared/mesas'
 import type { Caja, Producto, ProductoVenta, StockFila, Venta } from '../src/shared/tipos'
 import { nuevaPrueba, type Prueba } from './ayuda'
 
@@ -38,6 +38,13 @@ describe('pesaje', () => {
     expect(leerPeso('abc')).toBeNull()
     expect(montoPlato(452, 60_000)).toBe(27_120)
     expect(kilos(452)).toBe('0,452')
+    // La pantalla avisa antes de tocar «Agregar plato» (el servidor también lo rechaza).
+    expect(problemaPeso('', 350)).toBeNull()
+    expect(problemaPeso('802', 350)).toBeNull()
+    expect(problemaPeso('abc', 350)).toMatch(/gramos/)
+    expect(problemaPeso('300', 350)).toMatch(/plato vacío pesa 350 g/)
+    expect(problemaPeso(String(MAX_PESO_PLATO + 350), 350)).toBeNull()
+    expect(problemaPeso('9000', 350)).toBe('Un plato de 8,650 kg es demasiado (máximo 5 kg). Revisá el peso: ¿un cero de más?')
   })
 
   it('el precio del kilo es el del producto «Buffet por kilo» y el plato vacío lo pone el administrador', async () => {

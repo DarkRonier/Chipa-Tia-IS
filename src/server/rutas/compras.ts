@@ -20,7 +20,7 @@ import {
   type Compra, type CompraItem, type CuentaProveedor, type EstadoCompra, type MedioPago, type PagoProveedor, type PartePago, type ProductoCompra,
   type Proveedor, type ReporteCompras, type SectorId, type TipoProducto,
 } from '../../shared/tipos'
-import { sentenciaAuditoria } from '../auditoria'
+import { sentenciaAuditoria, sentenciaAuditoriaSi } from '../auditoria'
 import { ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1, UsuarioSesion, ValorSQL } from '../entorno'
 import { conflicto, esStockInsuficiente, invalido, noEncontrado, prohibido } from '../errores'
@@ -123,7 +123,7 @@ rutasCompras.get('/proveedores', async (c) => {
 
 function datosProveedor(b: Record<string, unknown>, antes?: Proveedor) {
   return {
-    nombre: b.nombre !== undefined ? texto(b.nombre, 'el nombre del proveedor', { max: 100 }) : antes!.nombre,
+    nombre: b.nombre !== undefined || !antes ? texto(b.nombre, 'el nombre del proveedor', { max: 100 }) : antes.nombre,
     ruc: b.ruc !== undefined ? textoOpcional(b.ruc, 'El RUC', 30) ?? '' : antes?.ruc ?? '',
     telefono: b.telefono !== undefined ? textoOpcional(b.telefono, 'El teléfono', 40) ?? '' : antes?.telefono ?? '',
     notas: b.notas !== undefined ? textoOpcional(b.notas, 'Las notas', 300) ?? '' : antes?.notas ?? '',
@@ -700,11 +700,15 @@ rutasCompras.post('/pagos-proveedor/:id/anular', requiere('compras.pagar', SOLO_
   if (pago.anulado) throw conflicto('pago_anulado', 'Ese pago ya está anulado.')
   const { fecha } = ahora()
   const cajaMov = await una<{ caja_movimiento_id: string | null }>(base, 'SELECT caja_movimiento_id FROM pagos_proveedor WHERE id = ?', pago.id)
-  await base.batch([
-    ...(await sentenciasAnularMovimientoCaja(base, cajaMov?.caja_movimiento_id ?? null, u.id, fecha)),
+  // Dos anulaciones a la vez (doble clic): las dos leyeron el pago vigente, pero el batch es una transacción. La auditoría
+  // va antes y solo si el pago sigue sin anular; el UPDATE dice cuántas filas cambió. La segunda no cambia nada y da 409.
+  const resultados = await base.batch([
+    sentenciaAuditoriaSi(base, { tabla: 'pagos_proveedor', registroId: pago.id, accion: 'anular', usuarioId: u.id, antes: pago, despues: { ...pago, anulado: true, motivoAnulacion: motivo } },
+      'SELECT 1 FROM pagos_proveedor WHERE id = ? AND anulado_en IS NULL', pago.id),
     sentencia(base, 'UPDATE pagos_proveedor SET anulado_por = ?, anulado_en = ?, motivo_anulacion = ? WHERE id = ? AND anulado_en IS NULL', u.id, fecha, motivo, pago.id),
-    sentenciaAuditoria(base, { tabla: 'pagos_proveedor', registroId: pago.id, accion: 'anular', usuarioId: u.id, antes: pago, despues: { ...pago, anulado: true, motivoAnulacion: motivo } }),
+    ...(await sentenciasAnularMovimientoCaja(base, cajaMov?.caja_movimiento_id ?? null, u.id, fecha)),
   ])
+  if (resultados[1].meta.changes === 0) throw conflicto('pago_anulado', 'Ese pago ya está anulado.')
   return c.json<Compra>(await compraVisible(base, u, pago.compraId))
 })
 

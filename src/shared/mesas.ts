@@ -129,6 +129,20 @@ export function leerPeso(texto: string): number | null {
   return Math.round(Number(`${m[1] || '0'}.${m[2]}`) * 1000)
 }
 
+/**
+ * Qué está mal en el peso escrito (para avisar en la pantalla antes de tocar «Agregar plato»), o null si está bien o
+ * vacío. El servidor controla lo mismo.
+ */
+export function problemaPeso(texto: string, taraGramos: number): string | null {
+  if (!texto.trim()) return null
+  const bruto = leerPeso(texto)
+  if (bruto === null) return 'Escribí el peso en gramos (452) o en kilos (0,452).'
+  const neto = bruto - taraGramos
+  if (neto <= 0) return `El plato vacío pesa ${taraGramos} g: revisá el peso.`
+  if (neto > MAX_PESO_PLATO) return `Un plato de ${kilos(neto)} kg es demasiado (máximo ${MAX_PESO_PLATO / 1000} kg). Revisá el peso: ¿un cero de más?`
+  return null
+}
+
 /** 452 → "0,452" (kilos con tres decimales, como en la balanza y en la factura). */
 export const kilos = (gramos: number) => (gramos / 1000).toFixed(3).replace('.', ',')
 

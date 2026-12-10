@@ -449,48 +449,50 @@ function ListaCompras({ soloPendientes = false, abrir = null, proveedorInicial =
                 {lista.length} {lista.length === 1 ? 'compra' : 'compras'} · Total {gs(lista.filter((c) => c.estado !== 'anulada').reduce((s, c) => s + c.total, 0))}
                 {deuda > 0 && ` · Falta pagar ${gs(deuda)}`}
               </p>
-              <table className="tabla tabla-tarjetas">
-                <thead>
-                  <tr>
-                    <th>Proveedor</th><th>Fecha</th><th>Comprobante</th>
-                    {conQuien && <th>Cargó</th>}
-                    <th className="num">Total</th><th>Estado</th><th className="num">Falta pagar</th>
-                    <th className="acciones"><span className="solo-lector">Acciones</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {lista.map((c) => {
-                    const abre = () => setAbierta(abierta === c.id ? null : c.id)
-                    return (
-                      <Fragment key={c.id}>
-                        <tr className={`se-abre${c.estado === 'anulada' ? ' apagado' : ''}${abierta === c.id ? ' con-detalle' : ''}`} onClick={abre}>
-                          <td data-etiqueta="Proveedor"><strong>{c.proveedorNombre}</strong></td>
-                          <td data-etiqueta="Fecha">
-                            {diaLegible(c.diaCompra)}
-                            {c.vencimiento && <span className="suave chico"> · vence {diaLegible(c.vencimiento)}</span>}
-                          </td>
-                          <td data-etiqueta="Comprobante" className={c.comprobante ? undefined : 'vacia'}>{c.comprobante || <span className="suave">—</span>}</td>
-                          {conQuien && <td data-etiqueta="Cargó">{c.sector ? sectores.nombre(c.sector) : c.usuarioNombre}</td>}
-                          <td data-etiqueta="Total" className="num"><strong>{gs(c.total)}</strong></td>
-                          <td data-etiqueta="Estado"><EtiquetaEstado c={c} /></td>
-                          <td data-etiqueta="Falta pagar" className={`num${c.saldo > 0 && c.estado !== 'anulada' ? '' : ' vacia'}`}>
-                            {c.saldo > 0 && c.estado !== 'anulada' ? gs(c.saldo) : <span className="suave">—</span>}
-                          </td>
-                          <td className="acciones">
-                            <BotonIcono
-                              icono="ver" texto={abierta === c.id ? 'Ocultar el detalle' : 'Ver detalle y pagos'} palabra={abierta === c.id ? 'Ocultar' : 'Ver detalle'} presionado={abierta === c.id}
-                              onClick={(e) => { e.stopPropagation(); abre() }}
-                            />
-                          </td>
-                        </tr>
-                        {abierta === c.id && (
-                          <tr className="fila-detalle"><td colSpan={conQuien ? 8 : 7}><DetalleCompra id={c.id} /></td></tr>
-                        )}
-                      </Fragment>
-                    )
-                  })}
-                </tbody>
-              </table>
+              <div className="tabla-marco">
+                <table className="tabla tabla-tarjetas">
+                  <thead>
+                    <tr>
+                      <th>Proveedor</th><th>Fecha</th><th>Comprobante</th>
+                      {conQuien && <th>Cargó</th>}
+                      <th className="num">Total</th><th>Estado</th><th className="num">Falta pagar</th>
+                      <th className="acciones"><span className="solo-lector">Acciones</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lista.map((c) => {
+                      const abre = () => setAbierta(abierta === c.id ? null : c.id)
+                      return (
+                        <Fragment key={c.id}>
+                          <tr className={`se-abre${c.estado === 'anulada' ? ' apagado' : ''}${abierta === c.id ? ' con-detalle' : ''}`} onClick={abre}>
+                            <td data-etiqueta="Proveedor"><strong>{c.proveedorNombre}</strong></td>
+                            <td data-etiqueta="Fecha">
+                              {diaLegible(c.diaCompra)}
+                              {c.vencimiento && <span className="suave chico"> · vence {diaLegible(c.vencimiento)}</span>}
+                            </td>
+                            <td data-etiqueta="Comprobante" className={c.comprobante ? undefined : 'vacia'}>{c.comprobante || <span className="suave">—</span>}</td>
+                            {conQuien && <td data-etiqueta="Cargó">{c.sector ? sectores.nombre(c.sector) : c.usuarioNombre}</td>}
+                            <td data-etiqueta="Total" className="num"><strong>{gs(c.total)}</strong></td>
+                            <td data-etiqueta="Estado"><EtiquetaEstado c={c} /></td>
+                            <td data-etiqueta="Falta pagar" className={`num${c.saldo > 0 && c.estado !== 'anulada' ? '' : ' vacia'}`}>
+                              {c.saldo > 0 && c.estado !== 'anulada' ? gs(c.saldo) : <span className="suave">—</span>}
+                            </td>
+                            <td className="acciones">
+                              <BotonIcono
+                                icono="ver" texto={abierta === c.id ? 'Ocultar el detalle' : 'Ver detalle y pagos'} palabra={abierta === c.id ? 'Ocultar' : 'Ver detalle'} presionado={abierta === c.id}
+                                onClick={(e) => { e.stopPropagation(); abre() }}
+                              />
+                            </td>
+                          </tr>
+                          {abierta === c.id && (
+                            <tr className="fila-detalle"><td colSpan={conQuien ? 8 : 7}><DetalleCompra id={c.id} /></td></tr>
+                          )}
+                        </Fragment>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </>
           )
         }}
@@ -699,20 +701,22 @@ function Proveedores() {
                 </label>
               )}
               {vistos.length ? (
-                <table className="tabla tabla-tarjetas">
-                  <thead>
-                    <tr>
-                      <th>Proveedor</th><th>RUC</th><th>Teléfono</th><th>Notas</th>
-                      {conSaldo && <th className="num">Se le debe</th>}
-                      <th className="acciones"><span className="solo-lector">Acciones</span></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {vistos.map((p) => (
-                      <FilaProveedor key={p.id} p={p} conSaldo={conSaldo} conCuenta={conCuenta} abrir={abrir} />
-                    ))}
-                  </tbody>
-                </table>
+                <div className="tabla-marco">
+                  <table className="tabla tabla-tarjetas">
+                    <thead>
+                      <tr>
+                        <th>Proveedor</th><th>RUC</th><th>Teléfono</th><th>Notas</th>
+                        {conSaldo && <th className="num">Se le debe</th>}
+                        <th className="acciones"><span className="solo-lector">Acciones</span></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {vistos.map((p) => (
+                        <FilaProveedor key={p.id} p={p} conSaldo={conSaldo} conCuenta={conCuenta} abrir={abrir} />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               ) : <p className="suave">No hay proveedores con «{busca}».</p>}
             </>
           )

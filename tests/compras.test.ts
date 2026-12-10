@@ -82,6 +82,10 @@ describe('proveedores', () => {
     const { p, admin, cocina, proveedor } = await escenario()
     expect(proveedor).toMatchObject({ nombre: 'Distribuidora Sur', ruc: '80012345-6', activo: true, saldo: 0 })
     expect((await p.pedir(admin, 'POST', '/proveedores', { nombre: 'distribuidora sur' })).status).toBe(409)
+    // Sin nombre: 400 con un mensaje claro (antes era un error 500).
+    const sinNombre = await p.pedir<{ error: { mensaje: string } }>(admin, 'POST', '/proveedores', { ruc: '80000000-1' })
+    expect(sinNombre.status).toBe(400)
+    expect(sinNombre.body.error.mensaje).toBe('Falta el nombre del proveedor.')
     expect((await p.pedir(cocina, 'POST', '/proveedores', { nombre: 'Otro' })).status).toBe(403)
     const lista = await p.pedir<Proveedor[]>(cocina, 'GET', '/proveedores')
     expect(lista.status).toBe(200)

@@ -217,3 +217,6 @@ export function inicioDe(rol: Rol): string {
   if (rol === 'cajero' || rol === 'caja_comedor') return '/caja'
   return '/sector'
 }
+
+/** Minutos que dura el modo super-administrador después de activarlo. */
+export const MINUTOS_SUPER = 30

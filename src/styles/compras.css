@@ -188,10 +188,21 @@ div.compra-cabeza { cursor: default; }
 .tabla-tarjetas > tbody > tr.se-abre { cursor: pointer; }
 .tabla-tarjetas > tbody > tr.se-abre:hover > td { background: var(--marca-claro); }
 .tabla-tarjetas .sin-cortar { white-space: nowrap; }
-.tabla-tarjetas .texto-largo { max-width: 18rem; overflow-wrap: anywhere; }
+.tabla-tarjetas .texto-largo { max-width: 18rem; overflow-wrap: break-word; }
 .tabla-tarjetas .positivo { color: var(--ok); }
 .tabla-tarjetas .negativo { color: var(--error); }
 .prov-buscar { max-width: 420px; margin-bottom: 0.75rem; }
+/* Tableta y compu chica (con el menú al costado): los botones con palabra bajan de renglón dentro de su celda antes que
+   ensanchar la tabla y la página. Desde 1280 px entran en fila. */
+@media (min-width: 721px) and (max-width: 1279px) {
+  .tabla-tarjetas td .acciones-icono { flex-wrap: wrap; }
+}
+/* Lista de compras (muchas columnas): en tableta se desliza de costado dentro de su marco, sin ensanchar la página. En
+   el celular el marco no hace nada (cada compra es una tarjeta). */
+@media (min-width: 721px) {
+  .tabla-marco { position: relative; overflow-x: auto; border-radius: 12px; box-shadow: var(--sombra); }
+  .tabla-marco > .tabla { box-shadow: none; }
+}
 @media (max-width: 720px) {
   .tabla.tabla-tarjetas, .tabla-tarjetas > tbody { display: block; background: none; box-shadow: none; border-radius: 0; overflow: visible; }
   .tabla-tarjetas > thead { display: none; }
@@ -212,6 +223,10 @@ div.compra-cabeza { cursor: default; }
   .tabla-tarjetas > tbody > tr.fila-detalle { display: block; border: 1px solid var(--borde); border-top: none; border-radius: 0 0 12px 12px; background: var(--fondo); }
   .tabla-tarjetas > tbody > tr.fila-detalle > td { display: block; }
   .tabla-tarjetas .texto-largo { max-width: none; }
+  /* Botones con palabra («Editar · Desactivar · Cuenta»): no entran al lado del nombre, van en un renglón propio al pie
+     de la tarjeta y bajan de renglón si hace falta. */
+  .tabla-tarjetas > tbody > tr > td.acciones:has(.con-palabra) { grid-column: 1 / -1; grid-row: auto; margin-top: 0.45rem; }
+  .tabla-tarjetas td .acciones-icono { flex-wrap: wrap; }
 }
 
 /* Marcar todo en limpieza: el símbolo de la marca como botón chico. */
@@ -223,11 +238,12 @@ div.compra-cabeza { cursor: default; }
 .parte-pago { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6rem; align-items: end; }
 .partes-pago.venta .parte-pago { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .parte-pago input, .parte-pago select { min-width: 0; width: 100%; }
+/* Con varias partes: un renglón de arriba propio para «Parte N» y «Quitar», así el botón no tapa el título de ningún campo. */
 .parte-pago.con-borde {
-  position: relative; padding: 1.5rem 3.4rem 0.7rem 0.7rem; border: 1px solid var(--borde); border-radius: 10px;
+  position: relative; padding: 3.1rem 0.7rem 0.7rem; border: 1px solid var(--borde); border-radius: 10px;
 }
-.parte-titulo { position: absolute; top: 0.35rem; left: 0.7rem; font-size: 0.78rem; font-weight: 700; color: var(--suave); }
-.parte-pago .parte-quitar { position: absolute; top: 0.5rem; right: 0.5rem; }
+.parte-titulo { position: absolute; top: 1rem; left: 0.7rem; font-size: 0.78rem; font-weight: 700; color: var(--suave); }
+.parte-pago .parte-quitar { position: absolute; top: 0.4rem; right: 0.4rem; }
 .parte-resto {
   display: flex; align-items: center; gap: 0.3rem; min-height: 44px; padding: 0 0.7rem; border-radius: 8px;
   background: var(--neutro); font-weight: 700;

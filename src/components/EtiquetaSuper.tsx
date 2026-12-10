@@ -3,12 +3,16 @@
 // se activa (revisión 2026-11-30, I8).
 import { useEffect, useState } from 'react'
 import { useSesion } from '../cliente/sesion'
+import { MINUTOS_SUPER } from '../shared/permisos'
 import '../styles/super.css'
 
-/** Minutos que quedan (redondeado hacia arriba) hasta `hasta`; 0 si ya pasó. */
+/**
+ * Minutos que quedan (redondeado hacia arriba) hasta `hasta`; 0 si ya pasó. Nunca más que MINUTOS_SUPER: la hora de
+ * referencia puede ser de antes de activar el modo (o el reloj del servidor ir adelantado) y daría «quedan 31 min».
+ */
 export function minutosQuedan(hasta: string, ahora = Date.now()): number {
   const ms = Date.parse(hasta) - ahora
-  return ms > 0 ? Math.ceil(ms / 60_000) : 0
+  return ms > 0 ? Math.min(MINUTOS_SUPER, Math.ceil(ms / 60_000)) : 0
 }
 
 export default function EtiquetaSuper() {
@@ -20,6 +24,7 @@ export default function EtiquetaSuper() {
 
   useEffect(() => {
     if (!hasta) return
+    setAhora(Date.now()) // al activar (o renovar) el modo, contar desde ahora y no desde que se montó la etiqueta
     const t = setInterval(() => setAhora(Date.now()), 15_000)
     return () => clearInterval(t)
   }, [hasta])
