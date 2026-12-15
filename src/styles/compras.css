@@ -264,3 +264,9 @@ div.compra-cabeza { cursor: default; }
   .prov-cifras .cifra strong { font-size: 1.35rem; }
   .prov-pagar > .btn-primario.btn-accion { width: 100%; }
 }
+
+/* Ajuste rápido de la impresora, en la ventana de imprimir la factura. */
+.ajuste-rapido { font-size: 0.9rem; }
+.ajuste-rapido summary { cursor: pointer; font-weight: 700; color: var(--suave); }
+.ajuste-rapido .calibrar { margin-top: 0.5rem; }
+.ajuste-rapido p { margin: 0; }

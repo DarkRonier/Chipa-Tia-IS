@@ -9,6 +9,7 @@ import { post, put } from '../../cliente/api'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { Aviso, ConDatos } from '../../components/Estado'
 import Modal from '../../components/Modal'
+import { conCorrimiento, describirCorrimiento, guardarCorrimiento, leerCorrimiento } from '../../cliente/corrimiento'
 import { enLetras, miles } from '../../shared/dinero'
 import { columnasIva, fechaFactura, renglonesFactura } from '../../shared/factura'
 import {
@@ -145,7 +146,8 @@ function Imprimir({ venta, config, alTerminar, regla = false }: { venta: Venta; 
  */
 export function ImprimirFactura({ venta, config, alTerminar, prueba = false }: { venta: Venta; config: ConfigFactura; alTerminar: () => void; prueba?: boolean }) {
   const [listo, setListo] = useState(false)
-  if (listo) return <Imprimir venta={venta} config={config} alTerminar={alTerminar} regla={prueba} />
+  const [corrimiento, setCorrimiento] = useState(leerCorrimiento)
+  if (listo) return <Imprimir venta={venta} config={conCorrimiento(config, corrimiento)} alTerminar={alTerminar} regla={prueba} />
   return (
     <Modal titulo={prueba ? 'Imprimir hoja de prueba' : 'Imprimir factura'} alCerrar={alTerminar}>
       <div className="aviso-hoja">
@@ -154,6 +156,7 @@ export function ImprimirFactura({ venta, config, alTerminar, prueba = false }: {
             ? <>Poné en la impresora una hoja oficio común (216 × 330 mm).</>
             : <>Poné en la impresora una hoja de factura <strong>{NOMBRE_TALONARIO[config.talonario]}</strong>, con el original arriba.</>}
         </p>
+        <AjusteRapido valor={corrimiento} alCambiar={(c) => setCorrimiento(guardarCorrimiento(c))} />
         <ConsejoImpresora />
         <div className="botones-par">
           <button type="button" className="btn-primario" autoFocus onClick={() => setListo(true)}>Imprimir</button>
@@ -161,6 +164,43 @@ export function ImprimirFactura({ venta, config, alTerminar, prueba = false }: {
         </div>
       </div>
     </Modal>
+  )
+}
+
+/**
+ * Ajuste rápido de esta impresora: corre toda la factura (original y duplicado) de a medio milímetro o de a uno, y queda
+ * guardado en esta computadora para las próximas. Lo puede usar el cajero; el formato de cada dato sigue en Caja → Factura.
+ */
+export function AjusteRapido({ valor, alCambiar }: { valor: PosicionFactura; alCambiar: (c: PosicionFactura) => void }) {
+  const [paso, setPaso] = useState(1)
+  const mover = (dx: number, dy: number) => alCambiar({ x: valor.x + dx * paso, y: valor.y + dy * paso })
+  const hay = valor.x !== 0 || valor.y !== 0
+  return (
+    <details className="ajuste-rapido" open={hay}>
+      <summary>¿Las letras salen corridas? Ajustá esta impresora{hay ? ` (${describirCorrimiento(valor)})` : ''}</summary>
+      <div className="calibrar">
+        <p className="suave chico">
+          Mové toda la factura hacia donde tienen que ir las letras. Queda guardado en esta computadora para las próximas
+          facturas. Si solo un dato cae mal, el administrador lo ajusta en Caja → Factura.
+        </p>
+        <div className="segmentado chico" role="group" aria-label="De a cuántos milímetros">
+          {[0.5, 1].map((p) => (
+            <button key={p} type="button" className={p === paso ? 'activo' : ''} aria-pressed={p === paso} onClick={() => setPaso(p)}>
+              De a {String(p).replace('.', ',')} mm
+            </button>
+          ))}
+        </div>
+        <div className="flechas-mm" role="group" aria-label="Correr toda la factura">
+          <button type="button" className="btn-secundario arriba" onClick={() => mover(0, -1)}>▲ Subir</button>
+          <button type="button" className="btn-secundario izquierda" onClick={() => mover(-1, 0)}>◀ Izquierda</button>
+          <span className="centro chico">{String(paso).replace('.', ',')} mm</span>
+          <button type="button" className="btn-secundario derecha" onClick={() => mover(1, 0)}>Derecha ▶</button>
+          <button type="button" className="btn-secundario abajo" onClick={() => mover(0, 1)}>▼ Bajar</button>
+        </div>
+        <p className="chico" aria-live="polite">Ahora: <strong>{describirCorrimiento(valor)}</strong>.</p>
+        {hay && <button type="button" className="btn-secundario" onClick={() => alCambiar({ x: 0, y: 0 })}>Volver a cero</button>}
+      </div>
+    </details>
   )
 }
 
@@ -296,6 +336,24 @@ function UsosTalonarios() {
   )
 }
 
+/**
+ * En la calibración: si esta computadora tiene un corrimiento rápido, se avisa, porque la hoja de prueba sale con él
+ * sumado. Se puede volver a cero desde acá.
+ */
+function CorrimientoDeEstaComputadora() {
+  const [c, setC] = useState(leerCorrimiento)
+  if (!c.x && !c.y) return null
+  return (
+    <div className="tarjeta calibrar">
+      <p className="suave">
+        Esta computadora tiene un ajuste rápido de impresora: <strong>{describirCorrimiento(c)}</strong>. Se suma a todo lo de
+        abajo, también a la hoja de prueba.
+      </p>
+      <button type="button" className="btn-secundario" onClick={() => setC(guardarCorrimiento({ x: 0, y: 0 }))}>Volver a cero</button>
+    </div>
+  )
+}
+
 function FormFactura({ inicial }: { inicial: ConfigFactura }) {
   const t = inicial.talonario
   const [d, setD] = useState(inicial)
@@ -357,6 +415,8 @@ function FormFactura({ inicial }: { inicial: ConfigFactura }) {
         imprimí una hoja de prueba en una hoja oficio común, ponela encima de una factura en blanco y miralas a contraluz.
         Después elegí el dato que cae mal (o tocalo en la vista previa) y movelo con las flechas. Guardá y probá de nuevo.
       </p>
+
+      <CorrimientoDeEstaComputadora />
 
       <h2>Ajustar al milímetro</h2>
       <div className="tarjeta calibrar" onKeyDown={teclas}>
