@@ -1,5 +1,8 @@
 # Publica la versión de desarrollo (la app completa corriendo en el navegador, sin servidor) en la rama gh-pages
 # en cada push a main: https://darkronier.github.io/Chipa-Tia-IS/. Cloudflare (producción) no se toca.
+# Mientras exista la rama auro-mejora (PR #62, sin unir), también se publica aparte en
+# https://darkronier.github.io/Chipa-Tia-IS/auro-mejora/, con su propia base en el navegador.
+# Para actualizarla después de cambios en auro-mejora: Actions → «Demo en GitHub Pages» → Run workflow (en main).
 # En GitHub: Settings → Pages → Source: "Deploy from a branch" → gh-pages / (root).
 name: Demo en GitHub Pages
 
@@ -28,6 +31,25 @@ jobs:
       # Si las pruebas fallan, no se publica.
       - run: npm test
       - run: npm run build:pages
+      # Segunda demo: la rama auro-mejora en /auro-mejora/. Si la rama ya no existe, o sus pruebas fallan,
+      # se publica solo la demo de main.
+      - name: ¿Existe la rama auro-mejora?
+        id: auro
+        run: |
+          if git ls-remote --exit-code --heads origin auro-mejora >/dev/null; then echo "existe=si" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.auro.outputs.existe == 'si'
+        with:
+          ref: auro-mejora
+          path: auro
+      - name: Armar la demo de auro-mejora
+        if: steps.auro.outputs.existe == 'si'
+        run: |
+          if scripts/separar-demo.sh auro auro && (cd auro && npm ci && npm test && npm run build:pages); then
+            cp -r auro/dist dist/auro-mejora
+          else
+            echo "::warning::La demo de auro-mejora no se pudo armar (fallaron las pruebas o la compilación); se publica solo main."
+          fi
       - name: Subir dist/ a la rama gh-pages
         run: |
           cd dist
