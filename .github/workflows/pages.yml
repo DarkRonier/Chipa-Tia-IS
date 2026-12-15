@@ -1,11 +1,14 @@
-# Publica la versión de desarrollo (la app completa corriendo en el navegador, sin servidor) en la rama gh-pages
-# en cada push a main: https://darkronier.github.io/Chipa-Tia-IS/. Cloudflare (producción) no se toca.
+# Publica en GitHub Pages las dos ramas, y solo esas dos (la app completa corriendo en el navegador, sin servidor):
+#   - main (lo que está en producción): https://darkronier.github.io/Chipa-Tia-IS/
+#   - dev (desarrollo):                 https://darkronier.github.io/Chipa-Tia-IS/dev/
+# Corre con cada push a main o a dev y siempre arma las dos, cada una con su propia base en el navegador
+# (scripts/separar-demo.sh). Cloudflare (producción real) no se toca: eso es cloudflare.yml, a mano.
 # En GitHub: Settings → Pages → Source: "Deploy from a branch" → gh-pages / (root).
 name: Demo en GitHub Pages
 
 on:
   push:
-    branches: [main, first-complete]
+    branches: [main, dev]
   workflow_dispatch:
 
 permissions:
@@ -20,14 +23,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      # Si las pruebas fallan, no se publica.
+      # Si las pruebas de main fallan, no se publica nada.
       - run: npm test
       - run: npm run build:pages
+      # dev en /dev/. Si sus pruebas o la compilación fallan, se publica solo main (con un aviso).
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          path: dev-src
+      - name: Armar la demo de dev
+        run: |
+          if scripts/separar-demo.sh dev-src dev && (cd dev-src && npm ci && npm test && npm run build:pages); then
+            cp -r dev-src/dist dist/dev
+          else
+            echo "::warning::La demo de dev no se pudo armar (fallaron las pruebas o la compilación); se publica solo main."
+          fi
       - name: Subir dist/ a la rama gh-pages
         run: |
           cd dist
@@ -35,5 +52,5 @@ jobs:
           git init -q -b gh-pages
           git add -A
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -q -m "Demo ${GITHUB_SHA::7}"
+            commit -q -m "Demo main ${GITHUB_SHA::7}"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages

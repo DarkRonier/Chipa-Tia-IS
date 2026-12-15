@@ -125,6 +125,8 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
   for (const [productoId, precioVenta] of [
     ['prod-chiperia-01', 3000], ['prod-chiperia-02', 3500], ['prod-chiperia-03', 4000], ['prod-chiperia-04', 4500], ['prod-chiperia-05', 5000],
     ['prod-chipitas-01', 6000], ['prod-panaderia-01', 1000], ['prod-cocina-04', 5000], ['prod-cocina-10', 6000], ['prod-cocina-15', 7000],
+    // Buffet: lo vende la caja del comedor (usuario comedor).
+    ['prod-cocina-02', 6000], ['prod-cocina-03', 4000], ['prod-cocina-25', 35000], ['prod-cocina-26', 15000],
   ] as const) {
     await pedir(t.admin, 'PATCH', `/productos/${productoId}`, { precioVenta })
   }
@@ -146,16 +148,23 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
     })
     deCompra.set(nombre, p.id)
   }
-  // Caja del comedor: 8 mesas y bebidas en Venta comedor. Los tres productos por kilo (Buffet general 75.000, Buffet
-  // Asados 110.000 y Ensaladas 40.000 el kilo) vienen de la migración 0028; no hay tara (la pone la balanza).
+  // Caja del comedor: 8 mesas. Los tres productos por kilo (Buffet general 75.000, Buffet Asados 110.000 y
+  // Ensaladas 40.000 el kilo) vienen de la migración 0028; no hay tara (la pone la balanza).
   for (let m = 1; m <= 8; m++) {
     sql("INSERT INTO mesas (id, nombre, orden, activa, creada_en) VALUES (?, ?, ?, 1, ?)", `mesa-demo-${m}`, `Mesa ${m}`, m, new Date().toISOString())
   }
-  for (const [nombre, cantidad] of [['Gaseosa 500 ml', 24], ['Agua 500 ml', 12]] as const) {
-    await pedir(t.admin, 'POST', '/ajustes', {
-      sector: 'cocina', productoId: deCompra.get(nombre), tipo: 'stock_inicial', cantidad, motivo: 'Stock existente al empezar a usar el sistema', depositoId: 'comedor',
-    })
-  }
+  // Stock de Venta comedor (buffet y bebidas), para que la caja del comedor pueda vender en la demo. El menú del
+  // buffet («plato del día», «guarnición») no lleva stock: solo registra lo vendido.
+  await el(inicio, 6.2, async () => {
+    for (const [productoId, cantidad] of [
+      ['prod-cocina-02', 40], ['prod-cocina-03', 40], [deCompra.get('Flan casero')!, 24],
+      [deCompra.get('Gaseosa 500 ml')!, 48], [deCompra.get('Cerveza 1 L')!, 24], [deCompra.get('Agua 500 ml')!, 36],
+    ] as const) {
+      await pedir(t.admin, 'POST', '/ajustes', {
+        sector: 'cocina', productoId, depositoId: 'comedor', tipo: 'stock_inicial', cantidad, motivo: 'Stock existente al empezar a usar el sistema',
+      })
+    }
+  })
   // M10: proveedores. Qué categorías compra cada sector viene de la migración 0021.
   const proveedor = async (nombre: string, ruc: string, telefono: string, notas = '') =>
     (await pedir<{ id: string }>(t.admin, 'POST', '/proveedores', { nombre, ruc, telefono, notas })).id
