@@ -25,7 +25,8 @@ describe('autenticación', () => {
     const p = await nuevaPrueba()
     const [u] = await p.sql('SELECT clave_hash FROM usuarios WHERE usuario = ?', 'admin')
     expect(u.clave_hash).toMatch(/^pbkdf2\$10000\$[0-9a-f]{32}\$[0-9a-f]{64}$/)
-    expect(u.clave_hash).not.toContain('1234')
+    // Ninguna parte del hash es la contraseña (el hex al azar sí puede contener «1234» por casualidad).
+    expect(u.clave_hash.split('$')).not.toContain('1234')
   })
 
   it('pide sesión para la API y la cierra al salir', async () => {
