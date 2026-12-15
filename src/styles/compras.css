@@ -301,3 +301,9 @@ div.compra-cabeza { cursor: default; }
 @media (max-width: 600px) { .compra-recuperada > button { width: 100%; } }
 .compra-recuperada > a { flex: 0 0 auto; }
 @media (max-width: 600px) { .compra-recuperada > a { width: 100%; text-align: center; } }
+
+/* Ajuste rápido de la impresora, en la ventana de imprimir la factura. */
+.ajuste-rapido { font-size: 0.9rem; }
+.ajuste-rapido summary { cursor: pointer; font-weight: 700; color: var(--suave); }
+.ajuste-rapido .calibrar { margin-top: 0.5rem; }
+.ajuste-rapido p { margin: 0; }
