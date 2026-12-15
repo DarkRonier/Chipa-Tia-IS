@@ -1,6 +1,7 @@
 // La demo de GitHub Pages arranca con dos semanas de historial cargado por la API.
 import { describe, expect, it } from 'vitest'
 import { cargarHistorialDemo } from '../src/demo/historial'
+import type { ProductoVenta } from '../src/shared/tipos'
 import { nuevaPrueba } from './ayuda'
 
 describe('historial de la demo', () => {
@@ -38,5 +39,19 @@ describe('historial de la demo', () => {
     // Se puede seguir usando: el admin entra y ve el reporte de la semana.
     const t = await p.entrar('admin')
     expect((await p.pedir(t, 'GET', '/stock?sector=cocina')).status).toBe(200)
+
+    // La caja del comedor tiene buffet y bebidas con stock en Venta comedor, y puede vender.
+    const c = await p.entrar('comedor')
+    const productos = (await p.pedir<ProductoVenta[]>(c, 'GET', '/ventas/productos')).body
+    const conStock = productos.filter((x) => !x.sinStock && x.stock > 0).map((x) => x.nombre)
+    expect(conStock).toEqual(expect.arrayContaining(['Cocido con leche', 'Flan casero', 'Gaseosa 500 ml']))
+    expect(productos.some((x) => x.sinStock && x.nombre.startsWith('Menú buffet'))).toBe(true)
+    expect((await p.pedir(c, 'POST', '/caja/abrir', { fondoInicial: 100_000 })).status).toBe(200)
+    const flan = productos.find((x) => x.nombre === 'Flan casero')!
+    const menu = productos.find((x) => x.nombre === 'Menú buffet: plato del día')!
+    const venta = await p.pedir(c, 'POST', '/ventas', { items: [{ productoId: flan.id, cantidad: 2 }, { productoId: menu.id, cantidad: 1 }], medio: 'efectivo' })
+    expect(venta.status).toBe(200)
+    const despues = (await p.pedir<ProductoVenta[]>(c, 'GET', '/ventas/productos')).body
+    expect(despues.find((x) => x.id === flan.id)!.stock).toBe(flan.stock - 2)
   }, 60_000)
 })

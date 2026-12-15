@@ -125,6 +125,8 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
   for (const [productoId, precioVenta] of [
     ['prod-chiperia-01', 3000], ['prod-chiperia-02', 3500], ['prod-chiperia-03', 4000], ['prod-chiperia-04', 4500], ['prod-chiperia-05', 5000],
     ['prod-chipitas-01', 6000], ['prod-panaderia-01', 1000], ['prod-cocina-04', 5000], ['prod-cocina-10', 6000], ['prod-cocina-15', 7000],
+    // Buffet: lo vende la caja del comedor (usuario comedor).
+    ['prod-cocina-02', 6000], ['prod-cocina-03', 4000], ['prod-cocina-25', 35000], ['prod-cocina-26', 15000],
   ] as const) {
     await pedir(t.admin, 'PATCH', `/productos/${productoId}`, { precioVenta })
   }
@@ -146,6 +148,18 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
     })
     deCompra.set(nombre, p.id)
   }
+  // Stock de Venta comedor (buffet y bebidas), para que la caja del comedor pueda vender en la demo. El menú del
+  // buffet («plato del día», «guarnición») no lleva stock: solo registra lo vendido.
+  await el(inicio, 6.2, async () => {
+    for (const [productoId, cantidad] of [
+      ['prod-cocina-02', 40], ['prod-cocina-03', 40], [deCompra.get('Flan casero')!, 24],
+      [deCompra.get('Gaseosa 500 ml')!, 48], [deCompra.get('Cerveza 1 L')!, 24], [deCompra.get('Agua 500 ml')!, 36],
+    ] as const) {
+      await pedir(t.admin, 'POST', '/ajustes', {
+        sector: 'cocina', productoId, depositoId: 'comedor', tipo: 'stock_inicial', cantidad, motivo: 'Stock existente al empezar a usar el sistema',
+      })
+    }
+  })
   // M10: proveedores. Qué categorías compra cada sector viene de la migración 0021.
   const proveedor = async (nombre: string, ruc: string, telefono: string, notas = '') =>
     (await pedir<{ id: string }>(t.admin, 'POST', '/proveedores', { nombre, ruc, telefono, notas })).id
