@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepara una copia del código para publicarla como segunda demo en GitHub Pages (por ejemplo /auro-mejora/).
+# Prepara una copia del código para publicarla como segunda demo en GitHub Pages (la rama dev en /dev/).
 # Las dos demos viven en el mismo sitio (darkronier.github.io), así que compartirían la base del navegador
 # (IndexedDB), la sesión y los borradores. Esto cambia el prefijo «chipa-tia-» de esas claves por
 # «chipa-tia-<sufijo>-» para que cada demo tenga lo suyo. Uso: scripts/separar-demo.sh <carpeta> <sufijo>
