@@ -5,10 +5,12 @@ import { get, patch, post } from '../../cliente/api'
 import { mensajeDe, useAccion, useConsulta } from '../../cliente/consultas'
 import { celdaDeValor, descargarExcel, descargarTexto, negrita, type Hoja } from '../../cliente/excel'
 import { Aviso, ConDatos } from '../../components/Estado'
-import { diaLegible, diaPY, fechaHoraPY, sumarDias } from '../../shared/hora'
-import { NOMBRE_TIPO_MOVIMIENTO, type Auditoria, type Configuracion, type Copia, type Exportacion, type TipoMovimiento } from '../../shared/tipos'
+import { diaPY, fechaHoraPY, sumarDias } from '../../shared/hora'
+import type { Auditoria, Configuracion, Copia, Exportacion } from '../../shared/tipos'
 import '../../styles/reportes.css'
 import BotonIcono from '../../components/BotonIcono'
+import { useSectores } from '../../cliente/catalogo'
+import { describirCambio } from '../../cliente/registroCambios'
 
 export default function Datos() {
   return (
@@ -48,6 +50,13 @@ const NOMBRE_TABLA: Record<string, string> = {
   copias: 'Copias de seguridad',
   configuracion: 'Configuración',
   archivos: 'Archivos',
+  cajas: 'Cajas',
+  ventas: 'Ventas',
+  compras: 'Compras',
+  pagos_proveedor: 'Pagos a proveedores',
+  proveedores: 'Proveedores',
+  depositos: 'Depósitos',
+  gastos_fijos: 'Gastos fijos',
 }
 
 function hojasDeExportacion(e: Exportacion): Hoja[] {
@@ -247,122 +256,12 @@ function Copias() {
 }
 
 // ---------- Registro de cambios (auditoría) ----------
+// Cada cambio en una frase completa, sin nombres internos ni JSON (revisión 2026-11-30, M4): src/cliente/registroCambios.ts.
 
-const ACCION: Record<string, string> = {
-  crear: 'Creó',
-  editar: 'Editó',
-  desactivar: 'Desactivó',
-  activar: 'Reactivó',
-  corregir: 'Corrigió',
-  ajustar: 'Registró un ajuste en',
-  bloquear: 'Bloqueó',
-  desbloquear: 'Desbloqueó',
-  controlar: 'Dio el visto bueno a',
-  resolver: 'Marcó como resuelta',
-  restablecer_clave: 'Restableció la contraseña de',
-}
-const QUE: Record<string, string> = {
-  producciones: 'un registro de producción',
-  movimientos: 'el stock',
-  lotes_mp: 'un lote de materia prima',
-  limpiezas: 'una limpieza',
-  incidencias: 'una falla o incidencia de máquina',
-  usuarios: 'un usuario',
-  productos: 'un producto',
-  maquinas: 'una máquina',
-  areas_limpieza: 'un área de limpieza',
-  tareas_limpieza: 'una tarea de limpieza',
-  sucursales: 'una sucursal',
-  sectores: 'un sector',
-  configuracion: 'la configuración',
-  copias: 'una copia de seguridad',
-}
-const FILTRO_TABLAS = ['producciones', 'movimientos', 'incidencias', 'lotes_mp', 'limpiezas', 'usuarios', 'productos', 'maquinas', 'areas_limpieza', 'tareas_limpieza', 'sucursales', 'sectores', 'configuracion', 'copias']
-const CAMPO: Record<string, string> = {
-  correoReportes: 'Correo de reportes', urlPublica: 'Dirección pública', nombre: 'Nombre', usuario: 'Usuario', rol: 'Rol',
-  activo: 'Activo', debeCambiarClave: 'Debe cambiar la contraseña', unidad: 'Unidad', numero: 'N°', tipo: 'Tipo',
-  tempMin: 'T° mínima', tempMax: 'T° máxima', codigo: 'Código', sectores: 'Sectores', pideNumero: 'Pide N° de equipo',
-  bloqueado: 'Bloqueado', lote: 'Lote', producto: 'Producto', stock: 'Stock', cantidad: 'Cantidad', motivo: 'Motivo',
-  sector: 'Sector', controladoEn: 'Controlado el', corregidoEn: 'Corregido el', clave: 'Archivo', bytes: 'Tamaño',
-  origen: 'Origen', fecha: 'Fecha', dia: 'Día', creadoEn: 'Creado el', cocinado: 'cocinado', guardado: 'guardado',
-  stockMinimo: 'Stock mínimo', stockObligatorio: 'Stock obligatorio', descripcion: 'Descripción', resolucion: 'Qué se hizo',
-  resueltaEn: 'Resuelta el',
-}
-/** Identificadores internos: no le dicen nada a quien lee (quién lo hizo ya figura arriba). */
-const OCULTOS = /^(id|.*Id|controladoPor|corregidoPor|corregidoPorNombre|controladoPorNombre)$/
-
-function leerJson(v: string | null): unknown {
-  if (v === null) return undefined
-  try {
-    return JSON.parse(v)
-  } catch {
-    return v
-  }
-}
-
-const esObjeto = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
-
-/** Un valor guardado, en palabras: fechas en hora de Paraguay, sí/no, "vacío". */
-function valor(k: string, v: unknown): string {
-  if (v === undefined || v === null || v === '') return 'vacío'
-  if (typeof v === 'boolean') return v ? 'sí' : 'no'
-  if (k === 'bytes' && typeof v === 'number') return tamaño(v)
-  if (k === 'tipo' && typeof v === 'string' && v in NOMBRE_TIPO_MOVIMIENTO) return NOMBRE_TIPO_MOVIMIENTO[v as TipoMovimiento]
-  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v)) return fechaHoraPY(v)
-  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return diaLegible(v)
-  if (typeof v === 'number') return v.toLocaleString('es-PY')
-  const t = typeof v === 'string' ? v : Array.isArray(v) && v.every((x) => typeof x === 'string') ? v.join(', ') : JSON.stringify(v)
-  return t.length > 140 ? `${t.slice(0, 140)}…` : t
-}
-
-/** Corrección de producción: qué cambió en cada producto. */
-function cambiosDeItems(antes: unknown, despues: unknown): string[] | null {
-  type Item = { productoId?: string; productoNombre?: string; cocinado?: number; guardado?: number }
-  if (!Array.isArray(antes) || !Array.isArray(despues)) return null
-  const a = antes as Item[]
-  const d = despues as Item[]
-  const ids = [...new Set([...a, ...d].map((i) => i.productoId))]
-  return ids.flatMap((id) => {
-    const x = a.find((i) => i.productoId === id)
-    const y = d.find((i) => i.productoId === id)
-    const nombre = y?.productoNombre ?? x?.productoNombre ?? id
-    const partes = (['cocinado', 'guardado'] as const)
-      .filter((c) => (x?.[c] ?? 0) !== (y?.[c] ?? 0))
-      .map((c) => `${c} ${x?.[c] ?? 0} → ${y?.[c] ?? 0}`)
-    return partes.length ? [`${nombre}: ${partes.join(', ')}`] : []
-  })
-}
-
-/** Qué cambió: "campo: antes → después" para los campos distintos; al crear, lo principal. */
-function cambios(a: Auditoria): string[] {
-  const antes = leerJson(a.antes)
-  const despues = leerJson(a.despues)
-  const etiqueta = (k: string) => CAMPO[k] ?? k
-  if (esObjeto(antes) && esObjeto(despues)) {
-    return [...new Set([...Object.keys(antes), ...Object.keys(despues)])]
-      .filter((k) => !OCULTOS.test(k) && JSON.stringify(antes[k]) !== JSON.stringify(despues[k]))
-      .flatMap((k) => {
-        if (k === 'items') return cambiosDeItems(antes[k], despues[k]) ?? [`${etiqueta(k)}: ${valor(k, despues[k])}`]
-        return [antes[k] === undefined
-          ? `${etiqueta(k)}: ${valor(k, despues[k])}`
-          : `${etiqueta(k)}: ${valor(k, antes[k])} → ${valor(k, despues[k])}`]
-      })
-  }
-  if (esObjeto(despues)) {
-    return Object.entries(despues).filter(([k]) => !OCULTOS.test(k)).slice(0, 6).map(([k, v]) => `${etiqueta(k)}: ${valor(k, v)}`)
-  }
-  if (despues !== undefined || antes !== undefined) return [`${valor('', antes)} → ${valor('', despues)}`]
-  return []
-}
-
-/** Nombre del registro tocado, si lo trae: «Empanada frita», «Queso · Proveedor · lote 12». */
-function nombreDe(a: Auditoria): string | null {
-  for (const v of [leerJson(a.despues), leerJson(a.antes)]) {
-    if (!esObjeto(v)) continue
-    for (const k of ['nombre', 'producto', 'lote', 'usuario']) if (typeof v[k] === 'string' && v[k]) return v[k] as string
-  }
-  return null
-}
+const FILTRO_TABLAS = [
+  'producciones', 'movimientos', 'incidencias', 'lotes_mp', 'limpiezas', 'usuarios', 'productos', 'maquinas', 'areas_limpieza', 'tareas_limpieza',
+  'sucursales', 'sectores', 'configuracion', 'copias', 'cajas', 'ventas', 'compras', 'pagos_proveedor', 'proveedores', 'depositos', 'gastos_fijos',
+]
 
 function RegistroDeCambios() {
   const hoy = diaPY()
@@ -371,6 +270,7 @@ function RegistroDeCambios() {
   const [hasta, setHasta] = useState(hoy)
   const rangoMal = !!desde && !!hasta && desde > hasta
   const consulta = useConsulta<Auditoria[]>(rangoMal ? null : '/auditoria', { tabla, desde, hasta })
+  const sectores = useSectores()
   const [cuantos, setCuantos] = useState(30)
   useEffect(() => setCuantos(30), [tabla, desde, hasta])
 
@@ -393,18 +293,12 @@ function RegistroDeCambios() {
             <>
               <div className="rep-auditoria">
                 {lista.slice(0, cuantos).map((a) => {
-                  const detalle = cambios(a)
+                  const { titulo, detalle } = describirCambio(a, sectores.nombre)
                   return (
                     <article key={a.id} className="rep-cambio">
-                      <span className="rep-muted">{fechaHoraPY(a.fecha)} · {a.usuarioNombre}</span>
-                      <strong>{ACCION[a.accion] ?? a.accion} {QUE[a.tabla] ?? a.tabla}{nombreDe(a) ? ` «${nombreDe(a)}»` : ''}</strong>
+                      <span className="rep-muted">{fechaHoraPY(a.fecha)}</span>
+                      <strong>{a.usuarioNombre}: {titulo.charAt(0).toLowerCase()}{titulo.slice(1)}.</strong>
                       {detalle.length > 0 && <ul>{detalle.map((d, i) => <li key={i}>{d}</li>)}</ul>}
-                      {(a.antes || a.despues) && (
-                        <details>
-                          <summary>Ver el detalle completo</summary>
-                          <pre>{[a.antes && `Antes: ${JSON.stringify(leerJson(a.antes), null, 1)}`, a.despues && `Después: ${JSON.stringify(leerJson(a.despues), null, 1)}`].filter(Boolean).join('\n\n')}</pre>
-                        </details>
-                      )}
                     </article>
                   )
                 })}

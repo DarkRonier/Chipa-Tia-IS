@@ -37,7 +37,7 @@ export function CampoFoto({ foto, alCambiar, alError, alOcupado }: {
       {foto ? (
         <div className="ctl-foto-vista">
           <img src={foto} alt="Foto adjunta" className="foto" />
-          <BotonIcono icono="basurero" texto="Quitar foto" tono="peligro" onClick={() => alCambiar(null)} />
+          <BotonIcono icono="basurero" texto="Quitar foto" palabra="Quitar" tono="peligro" onClick={() => alCambiar(null)} />
         </div>
       ) : (
         <div className="ctl-foto-botones">
@@ -65,7 +65,7 @@ export function FotoBajoDemanda({ ruta, alt }: { ruta: string; alt: string }) {
   const { dataUrl, error } = useFoto(pedida ? ruta : null)
   const [abierta, setAbierta] = useState(false)
   if (!pedida) {
-    return <BotonIcono icono="foto" texto="Ver foto" onClick={() => setPedida(true)} />
+    return <BotonIcono icono="foto" texto="Ver foto" palabra="Ver foto" onClick={() => setPedida(true)} />
   }
   if (error) return <span className="error chico">{error}</span>
   if (!dataUrl) return <span className="ctl-foto-cargando suave chico">Cargando foto…</span>

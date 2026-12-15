@@ -84,3 +84,38 @@ export function useAccion<A extends unknown[], R>(f: (...args: A) => Promise<R>)
   }, [])
   return { ejecutar, enviando, error, limpiarError: () => setError(null) }
 }
+
+/** Lo que necesita `programarRefresco` del documento: si la pestaña está a la vista y avisar cuando cambia. */
+export interface DocumentoVisible {
+  visibilityState: string
+  addEventListener: (tipo: 'visibilitychange', f: () => void) => void
+  removeEventListener: (tipo: 'visibilitychange', f: () => void) => void
+}
+
+/**
+ * Vuelve a pedir los datos cada `ms` mientras la pestaña está a la vista, y enseguida al volver a ella (ronda 3: las mesas
+ * que mira el administrador, que carga otro usuario). Con la pestaña oculta no pide nada. Devuelve cómo pararlo.
+ */
+export function programarRefresco(recargar: () => void, ms: number, doc: DocumentoVisible): () => void {
+  const siVisible = () => {
+    if (doc.visibilityState === 'visible') recargar()
+  }
+  const t = setInterval(siVisible, ms)
+  doc.addEventListener('visibilitychange', siVisible)
+  return () => {
+    clearInterval(t)
+    doc.removeEventListener('visibilitychange', siVisible)
+  }
+}
+
+/** `programarRefresco` en una pantalla, mientras `activo`. Las consultas recargadas no muestran «Cargando…»: cambian solas. */
+export function useRefresco(recargar: () => void, ms: number, activo = true) {
+  const ultimo = useRef(recargar)
+  useEffect(() => {
+    ultimo.current = recargar
+  })
+  useEffect(() => {
+    if (!activo) return
+    return programarRefresco(() => ultimo.current(), ms, document)
+  }, [ms, activo])
+}

@@ -4,7 +4,7 @@
 import { diaDeSemana, diaLegible, fechaHoraPY, rangoResumen } from '../shared/hora'
 import type { Alerta } from '../shared/alertas'
 import type { PeriodoResumen, Reporte, ResumenCorreo, SectorId } from '../shared/tipos'
-import { NOMBRE_ESTADO, NOMBRE_TIPO_MOVIMIENTO } from '../shared/tipos'
+import { NOMBRE_ESTADO, NOMBRE_TIPO_INCIDENCIA, cantidadConUnidad, nombreSalida } from '../shared/tipos'
 import { todas } from './db'
 import type { Env } from './entorno'
 import { armarReporte } from './reporte'
@@ -113,14 +113,21 @@ export function htmlResumen(o: {
         esc(grados(l.temperatura)),
       ]), true))
   }
-  if (r.maquinasConFallas.length) {
+  // I3: las fallas e incidencias reportadas (las del período y las de antes sin resolver) y las lecturas con fallas.
+  if (r.maquinasConFallas.length || r.incidencias.length) {
     partes.push(titulo('Máquinas con fallas', true))
-    partes.push(tabla([['Fecha y hora', 'left'], ['Máquina', 'left'], ['Estado', 'left']],
-      r.maquinasConFallas.map((l) => [
+    partes.push(tabla([['Fecha y hora', 'left'], ['Máquina', 'left'], ['Estado', 'left']], [
+      ...r.incidencias.map((i) => [
+        esc(fechaHoraPY(i.fecha)),
+        `${esc(i.maquinaNombre)} (N° ${i.maquinaNumero}) · ${sector(i.sector)}<br><span style="font-size:12px">${esc(NOMBRE_TIPO_INCIDENCIA[i.tipo])}: ${esc(i.descripcion)}</span>`,
+        i.resueltaEn ? `Resuelta el ${esc(fechaHoraPY(i.resueltaEn))}` : '<strong>Sin resolver</strong>',
+      ]),
+      ...r.maquinasConFallas.map((l) => [
         esc(fechaHoraPY(l.fecha)),
         `${esc(l.maquinaNombre)} (N° ${l.maquinaNumero}) · ${sector(l.sector)}${l.observacion ? `<br><span style="font-size:12px">${esc(l.observacion)}</span>` : ''}${l.mantenimiento ? `<br><span style="font-size:12px">Mantenimiento: ${esc(l.mantenimiento)}${l.mantenimientoPor ? ` · ${esc(l.mantenimientoPor)}` : ''}</span>` : ''}`,
         esc(NOMBRE_ESTADO[l.estado]),
-      ])))
+      ]),
+    ]))
   }
 
   partes.push(titulo('Producción por producto'))
@@ -153,8 +160,8 @@ export function htmlResumen(o: {
   const salidas = r.salidas.filter((s) => s.tipo === 'merma' || s.tipo === 'vencimiento')
   if (salidas.length) {
     partes.push(titulo('Mermas y vencimientos'))
-    partes.push(tabla([['Sector', 'left'], ['Tipo', 'left'], ['Unidades', 'right']],
-      salidas.map((s) => [sector(s.sector), esc(NOMBRE_TIPO_MOVIMIENTO[s.tipo]), miles(s.cantidad)])))
+    partes.push(tabla([['Sector', 'left'], ['Tipo', 'left'], ['Cantidad', 'right']],
+      salidas.map((s) => [sector(s.sector), esc(nombreSalida(s)), s.materiaPrima ? esc(cantidadConUnidad(s.cantidad, s.unidad)) : miles(s.cantidad)])))
   }
 
   partes.push(titulo('Limpiezas'))

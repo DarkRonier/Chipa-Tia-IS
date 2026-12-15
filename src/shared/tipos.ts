@@ -104,6 +104,11 @@ export const NOMBRE_TIPO_MAQUINA: Record<TipoMaquina, string> = {
   exhibidora_caliente: 'Exhibidora caliente',
   otra: 'Otra (sin temperatura)',
 }
+/**
+ * Máquinas que se pueden vincular a un depósito frío: heladeras, freezers y cámaras (revisión 2026-11-30, M13). Un horno,
+ * una amasadora o una exhibidora no guardan stock.
+ */
+export const TIPOS_MAQUINA_DEPOSITO_FRIO: readonly TipoMaquina[] = ['heladera', 'congelador']
 export const NOMBRE_MARCA: Record<Marca, string> = { X: 'Diaria', XX: 'Profunda', '-': 'No se hizo' }
 
 // ---------- Entidades ----------
@@ -353,6 +358,12 @@ export interface StockFila {
   lotes: { lote: string; cantidad: number; porDeposito: Record<string, number> }[]
 }
 
+/** GET /stock/caja: lo que hay en el depósito de una caja (solo lectura, para el cajero y la caja del comedor). */
+export interface StockCaja {
+  deposito: { id: string; nombre: string }
+  filas: { productoId: string; productoNombre: string; categoria: string | null; unidad: string; cantidad: number }[]
+}
+
 export interface Lectura {
   id: string
   maquinaId: string
@@ -465,14 +476,30 @@ export interface Reporte {
     cocinado: number
     guardado: number
   }[]
-  stock: { sector: SectorId; productoId: string; productoNombre: string; total: number; porDeposito: Record<string, number> }[]
+  /**
+   * Stock actual por producto. La materia prima (`materiaPrima`, en kg, l…) va en las mismas filas pero se muestra
+   * aparte, con su unidad: nunca se suma con los productos (revisión 2026-11-30, I2).
+   */
+  stock: {
+    sector: SectorId; productoId: string; productoNombre: string; total: number; porDeposito: Record<string, number>
+    unidad: string; materiaPrima: boolean
+  }[]
   /** Los depósitos, en orden, para nombrar las columnas del stock. */
   depositos: Deposito[]
   envios: { sucursalId: string; sucursalNombre: string; productoNombre: string; sector: SectorId; cantidad: number }[]
-  salidas: { sector: SectorId; tipo: TipoMovimiento; cantidad: number }[]
+  /**
+   * Lo que salió del stock por tipo. Las ventas anuladas no cuentan (I1). La materia prima va en filas propias con su
+   * unidad (`materiaPrima`): la que usa la producción es «Materia prima usada (kg)», no «Producción» (I2).
+   */
+  salidas: { sector: SectorId; tipo: TipoMovimiento; cantidad: number; unidad: string; materiaPrima: boolean }[]
   lotesChipa: LoteChipa[]
   temperaturasFueraDeRango: Lectura[]
   maquinasConFallas: Lectura[]
+  /**
+   * Fallas e incidencias reportadas (I3): las del período y las de antes que siguen sin resolver. Van en «Máquinas con
+   * fallas» junto con las lecturas «con fallas» o «fuera de servicio».
+   */
+  incidencias: Incidencia[]
   limpiezas: {
     sector: SectorId
     areaNombre: string
@@ -489,6 +516,29 @@ export interface Reporte {
     limpiezas: number
     limpiezasSinControlar: number
   }
+}
+
+/**
+ * Nombre de una fila de «Salidas del stock»: «Venta», «Merma»… y, para la materia prima, con su unidad: «Materia prima
+ * usada (kg)» (lo que usó la producción) o «Merma de materia prima (kg)».
+ */
+export function nombreSalida(s: Pick<Reporte['salidas'][number], 'tipo' | 'unidad' | 'materiaPrima'>): string {
+  if (!s.materiaPrima) return NOMBRE_TIPO_MOVIMIENTO[s.tipo]
+  const unidad = s.unidad && s.unidad !== 'unidades' ? s.unidad : 'unidades'
+  if (s.tipo === 'produccion') return `Materia prima usada (${unidad})`
+  return `${NOMBRE_TIPO_MOVIMIENTO[s.tipo]} de materia prima (${unidad})`
+}
+
+/**
+ * Corrección de una producción (ronda 3): el depósito de venta de la carga no se cambia, así que lo que no recibe va como
+ * guardado o en una carga nueva. «Venta comedor no recibe Chipas y bocaditos: cargalo como guardado o hacé una carga nueva
+ * a Venta frente.» Lo usan el servidor y la pantalla, en la fila, antes de guardar.
+ */
+export function textoNoRecibeEnCorreccion(venta: string, categorias: string, productos: number, otraVenta: string | null, conLotes = false): string {
+  const cargalo = `${productos > 1 ? 'cargalos' : 'cargalo'} ${conLotes ? 'en el congelador' : 'como guardado'}`
+  return otraVenta
+    ? `${venta} no recibe ${categorias}: ${cargalo} o hacé una carga nueva a ${otraVenta}.`
+    : `${venta} no recibe ${categorias}: ${cargalo}.`
 }
 
 // ---------- Trazabilidad (E05, E06) ----------
@@ -556,7 +606,17 @@ export interface PedidoProduccion {
 }
 
 /** «Sacar para la venta»: pasa `cantidad` de `desde` (por defecto, Frío) a `hacia` (por defecto, Venta frente). */
-export interface PedidoSalida { sector?: SectorId; productoId: string; lote?: string | null; cantidad: number; desde?: string; hacia?: string }
+export interface PedidoSalida {
+  sector?: SectorId; productoId: string; lote?: string | null; cantidad: number; desde?: string; hacia?: string
+  /** Con lotes (Chipería): si el lote no alcanza, sigue con los siguientes, el más viejo primero (M1). Sin `lote`, arranca del más viejo. */
+  seguir?: boolean
+}
+
+/** De qué lote sale cada parte de una salida o de una línea de envío (M1). */
+export interface ParteLote { lote: string | null; cantidad: number }
+
+/** `POST /salidas`: el movimiento que sale (el del primer lote) y de qué lotes salió todo. */
+export type RespuestaSalida = Movimiento & { partes: ParteLote[] }
 
 /** Lo vendido de un producto en un depósito de venta, en un período. */
 export interface VendidoFila { productoId: string; productoNombre: string; depositoId: string; cantidad: number }
@@ -579,7 +639,8 @@ export interface PedidoEnvio {
   sucursalId: string
   /** De qué depósito sale (el primer almacén por defecto). */
   desde?: string
-  items: { productoId: string; lote?: string | null; cantidad: number }[]
+  /** `seguir`: con lotes, si el lote no alcanza sigue con los siguientes, el más viejo primero (M1). */
+  items: { productoId: string; lote?: string | null; cantidad: number; seguir?: boolean }[]
 }
 
 export interface PedidoAjuste {
@@ -724,6 +785,8 @@ export interface CompraItem {
   lote: string | null
   /** Materia prima de Chipería: vencimiento del lote de materia prima que creó este renglón. */
   vencimiento: string | null
+  /** Venta directa: nombre del depósito de venta en el que entró (Venta frente, Venta comedor). */
+  depositoVenta?: string | null
 }
 
 export interface PagoProveedor {
@@ -785,6 +848,8 @@ export interface PedidoCompraItem {
   lote?: string | null
   /** Obligatorio en la materia prima de Chipería (`ProductoCompra.loteMP`): crea su lote de materia prima. */
   vencimiento?: string | null
+  /** Venta directa: depósito de venta en el que entra (uno de `ProductoCompra.depositosVenta`). Vacío = el de por defecto. */
+  depositoId?: string | null
 }
 
 export interface PedidoCompra {
@@ -809,6 +874,13 @@ export interface ProductoCompra {
   tipo: TipoProducto
   categoriaId: string | null
   categoriaNombre: string | null
+  /** Solo venta directa: depósitos de venta que reciben su categoría (Venta frente primero). Se elige si hay más de uno. */
+  depositosVenta?: DepositoCompra[]
+}
+
+export interface DepositoCompra {
+  id: string
+  nombre: string
 }
 
 /** Cuenta corriente de un proveedor: compras y pagos en orden, con el saldo después de cada uno. */
@@ -876,6 +948,8 @@ export interface MovimientoCaja {
   usuarioNombre: string
   fecha: string
   anulado: boolean
+  /** Por qué se anuló (los manuales piden motivo). */
+  motivoAnulacion?: string | null
 }
 
 export interface Arqueo {
@@ -901,7 +975,10 @@ export interface Caja {
   fondoInicial: number
   cerradaPorNombre: string | null
   cerradaEn: string | null
+  /** Ventas cobradas (sin las anuladas ni las de Gs. 0), igual que en Finanzas y en el reporte detallado. */
   cantidadVentas: number
+  /** Ventas de Gs. 0 (descuento total, con motivo): se cuentan aparte. */
+  ventasSinCobro?: number
   totalVentas: number
   totales: TotalesMedio[]
   /** Efectivo que debería haber en la caja ahora (o al cerrar). */
@@ -912,6 +989,8 @@ export interface Caja {
   /** Solo en el detalle. */
   movimientos?: MovimientoCaja[]
   arqueos?: Arqueo[]
+  /** Solo en GET /caja: se abrió un día anterior; hasta cerrarla no se vende ni se carga a las mesas. */
+  deOtroDia?: boolean
 }
 
 // ---------- Ventas (M11) y factura (M12) ----------
@@ -927,6 +1006,8 @@ export interface ProductoVenta {
   stock: number
   /** Sin stock (el buffet): solo se registra la venta. */
   sinStock: boolean
+  /** Producto por kilo del comedor (Buffet general, Buffet Asados, Ensaladas): se cobra pesando el plato. */
+  porKilo: boolean
 }
 
 export interface VentaItem {
@@ -938,6 +1019,10 @@ export interface VentaItem {
   iva: Iva
   /** Código del producto (columna COD de la factura); vacío si no tiene. */
   codigo: string
+  /** Plato pesado de un producto por kilo: peso en gramos (cantidad 1, precio unitario = precio del kilo). */
+  pesoGramos?: number | null
+  /** En una mesa del comedor: de quién era ('' = de la mesa). */
+  comensal?: string
 }
 
 /**
@@ -1001,14 +1086,26 @@ export interface Venta {
   anulada: boolean
   anuladaEn: string | null
   motivoAnulacion: string | null
+  /**
+   * Solo para las cajas, en GET /ventas: hasta cuándo (ISO) pueden anular esta venta ellas mismas (su última venta,
+   * dentro de los 15 minutos). null o ausente: la anula el administrador.
+   */
+  anulableHasta?: string | null
+  /** Por qué se hizo el descuento (obligatorio con descuento o venta de Gs. 0). */
+  motivoDescuento?: string
+  /** Venta de una mesa del comedor: su nombre; null si fue en el mostrador. */
+  mesa?: string | null
   items: VentaItem[]
   factura: Factura | null
 }
 
 export interface PedidoVenta {
-  items: { productoId: string; cantidad: number }[]
+  /** Por unidad (`cantidad`) o, un producto por kilo, por peso (`pesoGramos`: lo que marca la balanza, ya sin el plato). */
+  items: { productoId: string; cantidad?: number; pesoGramos?: number }[]
   /** Descuento en guaraníes sobre el total. */
   descuento?: number
+  /** Motivo del descuento (o de una venta de Gs. 0). */
+  motivoDescuento?: string
   /** Un solo medio por el total (forma corta) … */
   medio?: MedioPago
   /** … o varias partes que suman el total (pago híbrido). */

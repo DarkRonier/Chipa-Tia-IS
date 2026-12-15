@@ -84,3 +84,6 @@
   .prod-impresion tr { break-inside: avoid; }
   .prod-impresion td:not(:first-child):not(:nth-child(5)) { white-space: nowrap; }
 }
+/* M12: confirmar «Desactivar». */
+.modal .btn-primario.peligro { background: var(--error); color: var(--superficie); border: none; }
+td.acciones .modal { white-space: normal; text-align: left; }

@@ -55,9 +55,9 @@ export function menuDe(rol: Rol, conLotes: boolean, sectores: { id: SectorId; no
     agregar('Producción', [
       p('produccion.ver') && { a: '/admin/registros', texto: 'Producción', icono: 'produccion' },
       p('stock.ver') && { a: '/depositos', texto: 'Depósitos', icono: 'stock' },
-      p('stock.ver') && { a: '/admin/historial', texto: 'Salidas', icono: 'historial' },
+      p('historial.ver') && { a: '/admin/historial', texto: 'Salidas', icono: 'historial' },
       p('maquinas.ver') && { a: '/sector/maquinas', texto: 'Máquinas', icono: 'maquinas' },
-      p('limpieza.ver') && { a: '/admin/controles', texto: 'Limpieza y temperatura', icono: 'limpieza' },
+      p('limpieza.controlar') && { a: '/admin/controles', texto: 'Limpieza y temperatura', icono: 'limpieza' },
       p('lotes.ver') && { a: '/sector/lotes', texto: 'Lotes', icono: 'lotes' },
       p('trazabilidad.ver') && { a: '/trazabilidad', texto: 'Trazabilidad', icono: 'trazabilidad' },
     ])
@@ -77,10 +77,11 @@ export function menuDe(rol: Rol, conLotes: boolean, sectores: { id: SectorId; no
     agregar('Mi sector', [
       { a: '/sector', texto: 'Inicio', icono: 'inicio', exacta: true },
       p('produccion.cargar') && { a: '/sector/produccion', texto: 'Registrar producción', icono: 'produccion' },
+      p('produccion.corregir_propia') && { a: '/sector/registros', texto: 'Mis cargas de producción', icono: 'registros' },
       p('stock.ver') && { a: '/depositos', texto: 'Depósitos', icono: 'stock' },
       p('stock.mover') && { a: '/sector/salida', texto: 'Sacar para la venta', icono: 'venta' },
       p('stock.mover') && { a: '/sector/envio', texto: 'Envío a sucursal', icono: 'envio' },
-      p('stock.ver') && { a: '/sector/historial', texto: 'Historial de salidas', icono: 'historial' },
+      p('historial.ver') && { a: '/sector/historial', texto: 'Historial de salidas', icono: 'historial' },
     ])
     agregar('Control', [
       p('maquinas.ver') && { a: '/sector/maquinas', texto: 'Máquinas y temperatura', icono: 'maquinas' },
@@ -92,10 +93,12 @@ export function menuDe(rol: Rol, conLotes: boolean, sectores: { id: SectorId; no
     return grupos
   }
 
-  // Cajero.
+  // Cajero y caja del comedor: la caja y, en solo lectura, el stock del depósito de su caja (Mati, 10/12).
   agregar('Ventas', [
     p('caja.operar') && { a: '/caja', texto: 'Caja', icono: 'caja' },
-    p('stock.ver') && { a: '/depositos', texto: 'Depósitos', icono: 'stock' },
+    p('stock.ver')
+      ? { a: '/depositos', texto: 'Depósitos', icono: 'stock' }
+      : p('stock.ver_caja') && { a: '/depositos', texto: 'Stock de mi caja', icono: 'stock' },
   ])
   return grupos
 }

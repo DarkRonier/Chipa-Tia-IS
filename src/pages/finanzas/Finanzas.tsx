@@ -109,7 +109,7 @@ function IngresosEgresos({ desde, hasta, completo }: { desde: string; hasta: str
             )}
             <div className="fila-acciones">
               <h2>Movimientos</h2>
-              <BotonIcono icono="descargar" texto="Descargar Excel" disabled={exportar.enviando} onClick={() => void exportar.ejecutar()} />
+              <BotonIcono icono="descargar" texto="Descargar Excel" palabra="Excel" disabled={exportar.enviando} onClick={() => void exportar.ejecutar()} />
             </div>
             <Aviso>{exportar.error ?? anular.error}</Aviso>
             {d.movimientos.length ? (
@@ -137,7 +137,7 @@ function IngresosEgresos({ desde, hasta, completo }: { desde: string; hasta: str
                           {completo && (
                             <td className="acciones">
                               {anulable && (
-                                <BotonIcono icono="anular" texto="Anular este movimiento" tono="peligro" presionado={anulando === m.id}
+                                <BotonIcono icono="anular" texto="Anular este movimiento" palabra="Anular" tono="peligro" presionado={anulando === m.id}
                                   onClick={() => { setAnulando(anulando === m.id ? null : m.id); setMotivo('') }} />
                               )}
                             </td>
@@ -149,7 +149,7 @@ function IngresosEgresos({ desde, hasta, completo }: { desde: string; hasta: str
                               <div className="filtros anular">
                                 <label className="campo"><span>Motivo</span><input value={motivo} maxLength={300} autoFocus onChange={(e) => setMotivo(e.target.value)} /></label>
                                 <button type="button" className="btn-primario" disabled={!motivo.trim() || anular.enviando} onClick={() => void anular.ejecutar(m.id).then((x) => x && setAnulando(null))}>Anular</button>
-                                <BotonIcono icono="cancelar" texto="Cancelar" onClick={() => setAnulando(null)} />
+                                <BotonIcono icono="cancelar" texto="Cancelar" palabra="Cancelar" onClick={() => setAnulando(null)} />
                               </div>
                             </td>
                           </tr>
@@ -189,9 +189,19 @@ function NuevoMovimiento() {
         <label className="campo"><span>Concepto</span><input value={d.concepto} maxLength={200} placeholder="Factura de la ANDE" onChange={(e) => setD({ ...d, concepto: e.target.value })} /></label>
         <label className="campo">
           <span>Categoría</span>
-          <input list="categorias-ie" value={d.categoria} maxLength={60} onChange={(e) => setD({ ...d, categoria: e.target.value })} />
+          <input list="categorias-ie" value={d.categoria} maxLength={60} placeholder="Elegí una de abajo o escribí otra" onChange={(e) => setD({ ...d, categoria: e.target.value })} />
           <datalist id="categorias-ie">{opciones.map((o) => <option key={o} value={o} />)}</datalist>
         </label>
+        {/* Las categorías a la vista, para no tener que adivinarlas (revisión 2026-11-30, M10). */}
+        {opciones.length > 0 && (
+          <div className="segmentado chico" style={{ gridColumn: '1 / -1' }} role="group" aria-label="Categorías">
+            {opciones.map((o) => (
+              <button key={o} type="button" className={d.categoria === o ? 'activo' : ''} aria-pressed={d.categoria === o} onClick={() => setD({ ...d, categoria: o })}>
+                {o}
+              </button>
+            ))}
+          </div>
+        )}
         <CampoImporte etiqueta="Importe (Gs.)" valor={d.importe} onChange={(n) => setD({ ...d, importe: n })} />
         <label className="campo">
           <span>Medio</span>
@@ -282,11 +292,11 @@ function FilaGasto({ g }: { g: GastoFijoMes }) {
         <td className="acciones">
           <Acciones>
             {!g.pagado && g.activo && (
-              <BotonIcono icono="dinero" texto={`Marcar pagado ${g.nombre}`} tono="positivo" presionado={pagando} onClick={() => { setEditando(false); setPagando(!pagando) }} />
+              <BotonIcono icono="dinero" texto={`Marcar pagado ${g.nombre}`} palabra="Pagado" tono="positivo" presionado={pagando} onClick={() => { setEditando(false); setPagando(!pagando) }} />
             )}
-            <BotonIcono icono="editar" texto={`Cambiar el importe de ${g.nombre}`} presionado={editando} onClick={() => { setPagando(false); setImporte(g.importe); setEditando(!editando) }} />
+            <BotonIcono icono="editar" texto={`Cambiar el importe de ${g.nombre}`} palabra="Importe" presionado={editando} onClick={() => { setPagando(false); setImporte(g.importe); setEditando(!editando) }} />
             <BotonIcono
-              icono={g.activo ? 'desactivar' : 'activar'} texto={`${g.activo ? 'Desactivar' : 'Activar'} ${g.nombre}`} tono={g.activo ? 'peligro' : 'positivo'}
+              icono={g.activo ? 'desactivar' : 'activar'} texto={`${g.activo ? 'Desactivar' : 'Activar'} ${g.nombre}`} palabra={g.activo ? 'Desactivar' : 'Activar'} tono={g.activo ? 'peligro' : 'positivo'}
               disabled={guardar.enviando} onClick={() => void guardar.ejecutar({ activo: !g.activo })}
             />
           </Acciones>
@@ -299,7 +309,7 @@ function FilaGasto({ g }: { g: GastoFijoMes }) {
               <div className="filtros">
                 <CampoImporte etiqueta="Importe mensual (Gs.)" valor={importe} onChange={setImporte} />
                 <button type="button" className="btn-primario" disabled={guardar.enviando} onClick={() => void guardar.ejecutar({ importe }).then((r) => r && setEditando(false))}>Guardar</button>
-                <BotonIcono icono="cancelar" texto="Cancelar" onClick={() => setEditando(false)} />
+                <BotonIcono icono="cancelar" texto="Cancelar" palabra="Cancelar" onClick={() => setEditando(false)} />
               </div>
             )}
             {pagando && (
@@ -312,7 +322,7 @@ function FilaGasto({ g }: { g: GastoFijoMes }) {
                 </label>
                 <label className="check"><input type="checkbox" checked={desdeCaja} onChange={(e) => setDesdeCaja(e.target.checked)} /><span>Sale de la caja abierta</span></label>
                 <button type="button" className="btn-primario" disabled={pagar.enviando} onClick={() => void pagar.ejecutar().then((r) => r && setPagando(false))}>Marcar pagado {gs(g.importe)}</button>
-                <BotonIcono icono="cancelar" texto="Cancelar" onClick={() => setPagando(false)} />
+                <BotonIcono icono="cancelar" texto="Cancelar" palabra="Cancelar" onClick={() => setPagando(false)} />
               </div>
             )}
             <Aviso>{guardar.error ?? pagar.error}</Aviso>
@@ -372,10 +382,12 @@ function Reporte({ desde, hasta }: { desde: string; hasta: string }) {
             </div>
             {d.ventas.porMedio.length > 0 && <p className="suave">Por medio: {d.ventas.porMedio.map((m) => `${NOMBRE_MEDIO_PAGO[m.medio]} ${gs(m.importe)} (${m.cantidad})`).join(' · ')}</p>}
             {d.ventas.porProducto.length > 0 && (
-              <table className="tabla tabla-caja">
-                <thead><tr><th>Producto</th><th>Cantidad</th><th>Importe</th></tr></thead>
-                <tbody>{d.ventas.porProducto.slice(0, 15).map((x) => <tr key={x.productoId}><td>{x.nombre}</td><td>{miles(x.cantidad)}</td><td>{miles(x.importe)}</td></tr>)}</tbody>
-              </table>
+              <div className="marco-desliza">
+                <table className="tabla tabla-caja">
+                  <thead><tr><th>Producto</th><th>Cantidad</th><th>Importe</th></tr></thead>
+                  <tbody>{d.ventas.porProducto.slice(0, 15).map((x) => <tr key={x.productoId}><td>{x.nombre}</td><td>{miles(x.cantidad)}</td><td>{miles(x.importe)}</td></tr>)}</tbody>
+                </table>
+              </div>
             )}
             <h2>Cajas</h2>
             {d.cajas.length ? (

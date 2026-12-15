@@ -9,11 +9,16 @@
 //   venden). Todo lo vendido descuenta del depósito Venta frente (en la caja del comedor, de Venta comedor) (en Chipería, de los lotes más viejos primero). La
 //   venta nunca se frena por stock: si no estaba cargado, el depósito queda en negativo a la vista.
 // - Factura preimpresa: tres talonarios (Chipa Tía frente, Comedor y ChipaSticks), cada uno con su numeración; una por
-//   venta o por envío a sucursal; se puede reimprimir con el mismo número.
+//   venta o por envío a sucursal; se puede reimprimir con el mismo número. Queda «facturada» recién cuando se confirma
+//   la impresión (POST); antes se pide la vista (GET) sin registrar nada (revisión 2026-11-30, M8).
+// - Los productos por kilo del comedor (marca `por_kilo`: Buffet general, Buffet Asados, Ensaladas) se cobran pesando el
+//   plato (cantidad 1, precio del kilo y peso en el renglón; sin tara: la balanza ya la descuenta); las mesas del
+//   comedor están en ./mesas.ts y al cobrarse registran una venta con la misma `sentenciasVenta`.
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import type { Alerta } from '../../shared/alertas'
 import { diaLegible } from '../../shared/hora'
-import { puede } from '../../shared/permisos'
+import { MAX_PESO_PLATO, montoPlato } from '../../shared/mesas'
+import { anulablePropiaHasta, MINUTOS_ANULAR_PROPIA, puede } from '../../shared/permisos'
 import {
   DEPOSITO, MEDIO_CON_BANCO, MEDIOS_PAGO, NOMBRE_PUNTO_CAJA, PUNTOS_CAJA, TALONARIOS, USOS_FACTURA,
   type Arqueo, type Caja, type ConfigFactura, type Factura, type Iva, type MedioPago, type MovimientoCaja, type PartePago, type ProductoVenta,
@@ -78,6 +83,19 @@ export const medioPrincipal = (partes: PartePago[]): MedioPago =>
 
 export const esCajaCerrada = (e: unknown) => e instanceof Error && e.message.includes('CAJA_CERRADA')
 export const cajaCerradaError = () => conflicto('caja_cerrada', 'La caja está cerrada. Abrila para seguir.')
+
+/** Si la caja abierta es de un día anterior (se olvidaron de cerrarla a la noche). */
+export const esDeOtroDia = (caja: { dia: string }) => caja.dia < ahora().dia
+
+/**
+ * Caja abierta otro día (evaluación ronda 4, hallazgo 1): no se vende ni se carga a las mesas hasta cerrarla, así cada
+ * venta queda en la caja de su día y «Cajas» y «Ventas» del reporte coinciden. Las mesas que quedaron abiertas sí se
+ * cobran, se liberan o se corrigen (si no, la caja del comedor no se podría cerrar).
+ */
+export function controlarCajaDelDia(caja: { dia: string }, para = 'vender hoy') {
+  if (!esDeOtroDia(caja)) return
+  throw conflicto('caja_de_otro_dia', `Esta caja se abrió el ${diaLegible(caja.dia).slice(0, 5)}. Cerrala (contá el efectivo) y abrí una nueva para ${para}.`)
+}
 
 /**
  * Caja de quien pide: el cajero maneja la del frente y Caja Comedor la del comedor. El administrador (que no vende)
@@ -151,7 +169,7 @@ const SQL_CAJA = `SELECT c.id, c.punto, a.nombre AS abierta_por_nombre, c.abiert
   FROM cajas c JOIN usuarios a ON a.id = c.abierta_por LEFT JOIN usuarios z ON z.id = c.cerrada_por`
 
 /** Totales por medio de varias cajas: fondo (efectivo) + ventas + ingresos − retiros. */
-async function totalesDe(db: BaseD1, cajas: FilaCaja[]): Promise<Map<string, { totales: TotalesMedio[]; cantidad: number; ventas: number }>> {
+async function totalesDe(db: BaseD1, cajas: FilaCaja[]): Promise<Map<string, { totales: TotalesMedio[]; cantidad: number; sinCobro: number; ventas: number }>> {
   const ids = cajas.map((c) => c.id)
   const [ventas, cantidades, movs] = await Promise.all([
     // Por medio, con cada parte de un cobro híbrido en su medio.
@@ -161,9 +179,12 @@ async function totalesDe(db: BaseD1, cajas: FilaCaja[]): Promise<Map<string, { t
                 FROM venta_pagos p JOIN ventas v ON v.id = p.venta_id
                WHERE v.anulada_en IS NULL AND v.caja_id IN (${m}) GROUP BY v.caja_id, p.medio`,
     ),
-    todasPorTrozos<{ caja_id: string; cantidad: number; total: number }>(
+    // Se cuentan las ventas cobradas, como en Finanzas y en el reporte detallado (M7): sin las anuladas ni las de
+    // Gs. 0 (descuento total con motivo), que van aparte.
+    todasPorTrozos<{ caja_id: string; cantidad: number; sin_cobro: number; total: number }>(
       db, ids,
-      (m) => `SELECT caja_id, COUNT(*) AS cantidad, SUM(total) AS total FROM ventas
+      (m) => `SELECT caja_id, SUM(CASE WHEN total > 0 THEN 1 ELSE 0 END) AS cantidad, SUM(CASE WHEN total > 0 THEN 0 ELSE 1 END) AS sin_cobro,
+                     SUM(total) AS total FROM ventas
                WHERE anulada_en IS NULL AND caja_id IN (${m}) GROUP BY caja_id`,
     ),
     todasPorTrozos<{ caja_id: string; medio: MedioPago; tipo: 'ingreso' | 'retiro'; total: number }>(
@@ -172,7 +193,7 @@ async function totalesDe(db: BaseD1, cajas: FilaCaja[]): Promise<Map<string, { t
                WHERE anulado_en IS NULL AND caja_id IN (${m}) GROUP BY caja_id, medio, tipo`,
     ),
   ])
-  const r = new Map<string, { totales: TotalesMedio[]; cantidad: number; ventas: number }>()
+  const r = new Map<string, { totales: TotalesMedio[]; cantidad: number; sinCobro: number; ventas: number }>()
   for (const c of cajas) {
     const totales = MEDIOS_PAGO.map((medio) => {
       const v = ventas.find((x) => x.caja_id === c.id && x.medio === medio)?.total ?? 0
@@ -181,7 +202,7 @@ async function totalesDe(db: BaseD1, cajas: FilaCaja[]): Promise<Map<string, { t
       return { medio, ventas: v, ingresos: ing, retiros: ret, esperado: (medio === 'efectivo' ? c.fondo_inicial : 0) + v + ing - ret }
     })
     const propias = cantidades.find((x) => x.caja_id === c.id)
-    r.set(c.id, { totales, cantidad: propias?.cantidad ?? 0, ventas: propias?.total ?? 0 })
+    r.set(c.id, { totales, cantidad: propias?.cantidad ?? 0, sinCobro: propias?.sin_cobro ?? 0, ventas: propias?.total ?? 0 })
   }
   return r
 }
@@ -203,6 +224,7 @@ export async function leerCajas(db: BaseD1, where = '', ...params: ValorSQL[]): 
       cerradaPorNombre: f.cerrada_por_nombre,
       cerradaEn: f.cerrada_en,
       cantidadVentas: t.cantidad,
+      ventasSinCobro: t.sinCobro,
       totalVentas: t.ventas,
       totales: t.totales.filter((x) => x.medio === 'efectivo' || x.ventas || x.ingresos || x.retiros),
       esperadoEfectivo: f.esperado_efectivo ?? esperado,
@@ -217,9 +239,9 @@ async function detalleCaja(db: BaseD1, id: string): Promise<Caja> {
   const [caja] = await leerCajas(db, 'WHERE c.id = ?', id)
   if (!caja) throw noEncontrado('No se encontró esa caja.')
   const [movs, arqueos] = await Promise.all([
-    todas<{ id: string; tipo: 'ingreso' | 'retiro'; medio: MedioPago; importe: number; concepto: string; origen: MovimientoCaja['origen']; usuario_nombre: string; fecha: string; anulado_en: string | null }>(
+    todas<{ id: string; tipo: 'ingreso' | 'retiro'; medio: MedioPago; importe: number; concepto: string; origen: MovimientoCaja['origen']; usuario_nombre: string; fecha: string; anulado_en: string | null; motivo_anulacion: string | null }>(
       db,
-      `SELECT m.id, m.tipo, m.medio, m.importe, m.concepto, m.origen, u.nombre AS usuario_nombre, m.fecha, m.anulado_en
+      `SELECT m.id, m.tipo, m.medio, m.importe, m.concepto, m.origen, u.nombre AS usuario_nombre, m.fecha, m.anulado_en, m.motivo_anulacion
          FROM caja_movimientos m JOIN usuarios u ON u.id = m.usuario_id WHERE m.caja_id = ? ORDER BY m.fecha DESC`,
       id,
     ),
@@ -232,7 +254,7 @@ async function detalleCaja(db: BaseD1, id: string): Promise<Caja> {
   ])
   caja.movimientos = movs.map((m) => ({
     id: m.id, tipo: m.tipo, medio: m.medio, importe: m.importe, concepto: m.concepto, origen: m.origen, usuarioNombre: m.usuario_nombre,
-    fecha: m.fecha, anulado: m.anulado_en !== null,
+    fecha: m.fecha, anulado: m.anulado_en !== null, motivoAnulacion: m.motivo_anulacion,
   }))
   caja.arqueos = arqueos.map((a): Arqueo => ({
     id: a.id, usuarioNombre: a.usuario_nombre, fecha: a.fecha, esperado: a.esperado, contado: a.contado, diferencia: a.diferencia,
@@ -247,12 +269,34 @@ async function cajaAbiertaObligatoria(db: BaseD1, punto: PuntoCaja) {
   return c
 }
 
+/**
+ * La caja del comedor no se cierra con mesas sin cobrar ni con pagos parciales: esa plata ya está en el cajón pero
+ * todavía no es una venta. Cada mesa se cobra entera (o se libera vacía) antes de cerrar.
+ */
+async function sinMesasAbiertas(db: BaseD1, cajaId: string) {
+  const abiertas = await todas<{ nombre: string; total: number; pagado: number }>(
+    db,
+    `SELECT m.nombre,
+            COALESCE((SELECT SUM(i.subtotal) FROM mesa_items i WHERE i.cuenta_id = mc.id AND i.quitado_en IS NULL), 0) AS total,
+            COALESCE((SELECT SUM(p.importe) FROM mesa_pagos p WHERE p.cuenta_id = mc.id AND p.anulado_en IS NULL), 0) AS pagado
+       FROM mesa_cuentas mc JOIN mesas m ON m.id = mc.mesa_id
+      WHERE mc.caja_id = ? AND mc.cerrada_en IS NULL ORDER BY m.orden, m.nombre`,
+    cajaId,
+  )
+  if (!abiertas.length) return
+  const conPagos = abiertas.filter((x) => x.pagado > 0)
+  const lista = abiertas.map((x) => x.nombre).join(', ')
+  throw conflicto('mesas_abiertas', abiertas.length === 1
+    ? `No se puede cerrar la caja: la ${lista} sigue abierta${conPagos.length ? ` con un pago parcial de ${gs(conPagos[0].pagado)} (faltan ${gs(conPagos[0].total - conPagos[0].pagado)})` : ''}. Cobrala o liberala antes de cerrar.`
+    : `No se puede cerrar la caja: hay ${abiertas.length} mesas abiertas (${lista})${conPagos.length ? `, ${conPagos.length === 1 ? 'una' : conPagos.length} con pagos parciales` : ''}. Cobralas o liberalas antes de cerrar.`)
+}
+
 const SOLO_CAJA = 'La caja la manejan el cajero, la caja del comedor y el administrador.'
 
 /** La caja abierta con sus movimientos y arqueos, o null si está cerrada. */
 rutasCaja.get('/caja', requiere('caja.operar', SOLO_CAJA), async (c) => {
   const abierta = await cajaAbierta(c.env.DB, puntoDelPedido(c))
-  return c.json<Caja | null>(abierta ? await detalleCaja(c.env.DB, abierta.id) : null)
+  return c.json<Caja | null>(abierta ? { ...await detalleCaja(c.env.DB, abierta.id), deOtroDia: esDeOtroDia(abierta) } : null)
 })
 
 rutasCaja.post('/caja/abrir', requiere('caja.operar', SOLO_CAJA), async (c) => {
@@ -284,6 +328,13 @@ rutasCaja.post('/caja/movimientos', requiere('caja.operar', SOLO_CAJA), async (c
   const importe = importeGs(b.importe, 'el importe')
   const medio = vacio(b.medio) ? 'efectivo' : medioPago(b.medio)
   const concepto = texto(b.concepto, 'el concepto', { max: 200 })
+  // Un cero de más no se guarda sin que nadie lo note (revisión 2026-11-30, I9): no sale más efectivo del que hay.
+  if (b.tipo === 'retiro' && medio === 'efectivo') {
+    const [actual] = await leerCajas(db, 'WHERE c.id = ?', caja.id)
+    if (importe > actual.esperadoEfectivo) {
+      throw invalido(`En la caja hay ${gs(Math.max(0, actual.esperadoEfectivo))}. No se pueden retirar ${gs(importe)}. Revisá el importe.`)
+    }
+  }
   const { fecha, dia } = ahora()
   try {
     await db.batch([sentenciaMovimientoCaja(db, {
@@ -307,14 +358,20 @@ rutasCaja.post('/caja/movimientos/:id/anular', requiere('caja.operar', SOLO_CAJA
   if (m.origen !== 'manual') throw conflicto('movimiento_automatico', 'Ese movimiento viene de otro módulo: anulalo desde ahí (pago a proveedor o Ingresos y egresos).')
   if (m.cerrada_en) throw cajaCerradaError()
   if (m.anulado_en) throw conflicto('ya_anulado', 'Ese movimiento ya está anulado.')
-  await db.batch([sentencia(db, 'UPDATE caja_movimientos SET anulado_por = ?, anulado_en = ? WHERE id = ?', u.id, ahora().fecha, c.req.param('id'))])
+  // Es plata: se anula con motivo (revisión 2026-11-30, I10).
+  const motivo = texto((await cuerpo(c)).motivo, 'el motivo', { max: 300 })
+  await db.batch([sentencia(db, 'UPDATE caja_movimientos SET anulado_por = ?, anulado_en = ?, motivo_anulacion = ? WHERE id = ? AND anulado_en IS NULL',
+    u.id, ahora().fecha, motivo, c.req.param('id'))])
   return c.json<Caja>(await detalleCaja(db, m.caja_id))
 })
 
 /** Arqueo (o cierre): compara el efectivo contado con el esperado. */
 async function arquear(db: BaseD1, punto: PuntoCaja, usuarioId: string, b: Record<string, unknown>, esCierre: boolean) {
   const caja = await cajaAbiertaObligatoria(db, punto)
+  // Sin importe no se guarda un arqueo de Gs. 0 por un toque accidental (I10); contar 0 a propósito sí se puede.
+  if (vacio(b.contado)) throw invalido('Cargá cuánto efectivo contaste.')
   const contado = importeGs(b.contado, 'el efectivo contado', 0)
+  if (esCierre && punto === 'comedor') await sinMesasAbiertas(db, caja.id)
   const nota = textoOpcional(b.nota, 'La nota', 300) ?? ''
   const [actual] = await leerCajas(db, 'WHERE c.id = ?', caja.id)
   const esperado = actual.esperadoEfectivo
@@ -385,7 +442,7 @@ export async function alertasCaja(db: BaseD1, rol: Rol): Promise<Alerta[]> {
 
 // ---------- Ventas (M11) ----------
 
-interface FilaProductoVenta {
+export interface FilaProductoVenta {
   id: string
   nombre: string
   sector: SectorId
@@ -395,6 +452,8 @@ interface FilaProductoVenta {
   activo: number
   con_lotes: number
   sin_stock: number
+  /** Producto por kilo del comedor: se cobra pesando el plato. */
+  por_kilo: number
   /** Depósito del que sale al venderlo: Venta frente (o Venta comedor), o Materia prima para la materia prima que se vende (la leche). */
   deposito_id: string
   /** La caja del comedor vende solo las categorías de Venta comedor. */
@@ -409,16 +468,134 @@ interface FilaProductoVenta {
 const depositoDeVenta = (punto: PuntoCaja) =>
   `CASE p.tipo WHEN 'materia_prima' THEN '${DEPOSITO.materiaPrima}' ELSE '${punto === 'comedor' ? DEPOSITO.comedor : DEPOSITO.venta}' END`
 // La caja del comedor vende solo lo de las categorías que recibe Venta comedor (buffet, bebidas…); sin categoría
-// cuenta como «Otros». La del frente vende todo lo que tiene precio, como siempre.
-const sqlProductoVenta = (punto: PuntoCaja) => `SELECT p.id, p.nombre, p.sector, s.nombre AS sector_nombre, p.precio_venta, p.iva, p.activo, s.con_lotes, p.sin_stock,
+// cuenta como «Otros». La del frente vende todo lo que tiene precio, menos los productos por kilo (son del comedor).
+const sqlProductoVenta = (punto: PuntoCaja) => `SELECT p.id, p.nombre, p.sector, s.nombre AS sector_nombre, p.precio_venta, p.iva, p.activo, s.con_lotes, p.sin_stock, p.por_kilo,
     ${depositoDeVenta(punto)} AS deposito_id,
     ${punto === 'comedor'
       ? `EXISTS (SELECT 1 FROM deposito_categorias dc WHERE dc.deposito_id = '${DEPOSITO.comedor}'
            AND dc.categoria_id = COALESCE(p.categoria_id, (SELECT id FROM categorias WHERE sistema = 1 ORDER BY orden LIMIT 1)))`
-      : '1'} AS en_esta_caja,
+      : 'p.por_kilo = 0'} AS en_esta_caja,
     (SELECT nombre FROM categorias WHERE id = p.categoria_id) AS categoria,
     COALESCE((SELECT SUM(m.cantidad) FROM movimientos m WHERE m.sector = p.sector AND m.producto_id = p.id AND m.deposito_id = ${depositoDeVenta(punto)}), 0) AS stock
   FROM productos p JOIN sectores s ON s.id = p.sector`
+
+/** Los productos pedidos, como los ve la caja de `punto` (precio, depósito del que salen, si los vende). */
+export async function productosDeVenta(db: BaseD1, punto: PuntoCaja, ids: string[]): Promise<Map<string, FilaProductoVenta>> {
+  return new Map((await todasPorTrozos<FilaProductoVenta>(db, ids, (m) => `${sqlProductoVenta(punto)} WHERE p.id IN (${m})`)).map((p) => [p.id, p]))
+}
+
+/** Que un producto se pueda vender en esta caja (activo, con precio y de una categoría que la caja vende). */
+export function controlarVendible(p: FilaProductoVenta, punto: PuntoCaja) {
+  if (!p.activo) throw invalido(`${p.nombre} está desactivado.`)
+  if (p.precio_venta === null) throw invalido(`${p.nombre} no tiene precio de venta. Pedile al administrador que lo cargue.`)
+  if (!p.en_esta_caja) {
+    if (p.por_kilo) throw invalido(`${p.nombre} se cobra por kilo en la caja del comedor.`)
+    throw invalido(`La caja del comedor no vende ${p.categoria ?? 'Otros'}, así que ${p.nombre} no va acá. ` +
+      'Lo vende la caja del frente, o el administrador suma esa categoría a «Venta comedor» en Depósitos.')
+  }
+  if (punto === 'frente' && p.por_kilo) throw invalido(`${p.nombre} se cobra por kilo en la caja del comedor.`)
+}
+
+/**
+ * Peso de un plato, en gramos: lo que marca la balanza, que ya descuenta el plato (el cajero pone en tara el tipo de
+ * plato antes de pesar; Mati, 10/12). El sistema no resta nada. No hay integración con la balanza: se escribe a mano.
+ */
+export function pesoPlato(gramos: unknown): number {
+  if (typeof gramos !== 'number' || !Number.isInteger(gramos) || gramos <= 0) throw invalido('Escribí el peso que marca la balanza, en gramos (por ejemplo 452) o en kilos (0,452).')
+  if (gramos > MAX_PESO_PLATO) throw invalido(`Un plato de ${(gramos / 1000).toLocaleString('es-PY')} kg es demasiado. Revisá el peso (¿un cero de más?).`)
+  return gramos
+}
+
+/** Un renglón de una venta: por unidad (cantidad y precio) o un plato pesado (cantidad 1, precio del kilo y peso). */
+export interface LineaVenta {
+  p: FilaProductoVenta
+  cantidad: number
+  precioUnitario: number
+  subtotal: number
+  pesoGramos: number | null
+  comensal: string
+  /** Nombre e IVA copiados cuando se cargó (en una mesa); si no, los del catálogo. */
+  nombre?: string
+  iva?: Iva
+}
+
+/** Las sentencias que registran una venta: la venta, sus partes de cobro, sus renglones y lo que sale del stock. */
+export async function sentenciasVenta(db: BaseD1, v: {
+  id: string; cajaId: string; usuarioId: string; fecha: string; dia: string; lineas: LineaVenta[]
+  descuento: number; motivoDescuento: string; partes: PartePago[]; medio: MedioPago; recibido: number | null
+  cliente: { nombre: string; ruc: string; direccion: string }
+}): Promise<SentenciaD1[]> {
+  const subtotal = v.lineas.reduce((s, l) => s + l.subtotal, 0)
+  const total = subtotal - v.descuento
+  // Lo vendido sale de Venta frente (o Venta comedor; la materia prima, de Materia prima); en un sector con lotes, de
+  // los más viejos primero. Lo «sin stock» (el buffet) y los platos pesados solo quedan en la venta. Un producto en
+  // varios renglones (en una mesa, uno por comensal) sale junto, así los lotes se reparten bien.
+  const porProducto = new Map<string, { p: FilaProductoVenta; cantidad: number }>()
+  for (const l of v.lineas) {
+    if (l.p.sin_stock || l.pesoGramos !== null) continue
+    const x = porProducto.get(l.p.id) ?? { p: l.p, cantidad: 0 }
+    x.cantidad += l.cantidad
+    porProducto.set(l.p.id, x)
+  }
+  const salidas = (await Promise.all([...porProducto.values()].map(async (l) => (
+    l.p.con_lotes ? await repartirPorLotes(db, l.p.sector, l.p.id, l.p.deposito_id, l.cantidad) : [{ lote: null, cantidad: l.cantidad }]
+  ).map((parte) => ({ p: l.p, ...parte }))))).flat()
+  return [
+    sentencia(
+      db,
+      `INSERT INTO ventas (id, numero, caja_id, cliente_nombre, cliente_ruc, cliente_direccion, subtotal, descuento, motivo_descuento, total, medio, recibido, usuario_id, fecha, dia)
+       VALUES (?, (SELECT COALESCE(MAX(numero), 0) + 1 FROM ventas), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      v.id, v.cajaId, v.cliente.nombre, v.cliente.ruc, v.cliente.direccion, subtotal, v.descuento, v.motivoDescuento, total, v.medio, v.recibido, v.usuarioId, v.fecha, v.dia,
+    ),
+    ...v.partes.map((x, i) => sentencia(
+      db,
+      'INSERT INTO venta_pagos (id, venta_id, orden, medio, importe, banco, cheque_numero) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      nuevoId(), v.id, i, x.medio, x.importe, x.banco, x.chequeNumero,
+    )),
+    ...v.lineas.map((l, i) => sentencia(
+      db,
+      'INSERT INTO venta_items (id, venta_id, orden, producto_id, nombre, cantidad, precio_unitario, subtotal, iva, peso_gramos, comensal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      nuevoId(), v.id, i, l.p.id, l.nombre ?? l.p.nombre, l.cantidad, l.precioUnitario, l.subtotal, l.iva ?? l.p.iva, l.pesoGramos, l.comensal,
+    )),
+    ...salidas.map((x) => sentenciaMovimiento(db, {
+      id: nuevoId(), sector: x.p.sector, productoId: x.p.id, depositoId: x.p.deposito_id, lote: x.lote, tipo: 'venta', cantidad: -x.cantidad,
+      motivo: 'Venta en caja', ventaId: v.id, usuarioId: v.usuarioId, fecha: v.fecha, dia: v.dia,
+    })),
+  ]
+}
+
+/**
+ * Cobro de una venta: un solo medio por el total (`medio`) o varias partes (`pagos`, pago híbrido) que suman justo
+ * `total`; y lo que entregó el cliente en efectivo (para el vuelto).
+ */
+export function leerCobro(b: Record<string, unknown>, total: number): { partes: PartePago[]; medio: MedioPago; recibido: number | null } {
+  const partes = total === 0
+    ? []
+    : vacio(b.pagos)
+      ? partesPago([{ medio: medioPago(b.medio), importe: total }])
+      : partesPago(b.pagos)
+  const cobrado = partes.reduce((s, x) => s + x.importe, 0)
+  if (cobrado !== total) {
+    throw invalido(cobrado < total
+      ? `Las partes del cobro suman ${gs(cobrado)}: faltan ${gs(total - cobrado)} para el total (${gs(total)}).`
+      : `Las partes del cobro suman ${gs(cobrado)}: pasan el total (${gs(total)}) por ${gs(cobrado - total)}.`)
+  }
+  const medio: MedioPago = partes.length ? medioPrincipal(partes) : vacio(b.medio) ? 'efectivo' : medioPago(b.medio)
+  const efectivo = partes.filter((x) => x.medio === 'efectivo').reduce((s, x) => s + x.importe, 0)
+  let recibido: number | null = null
+  if (efectivo > 0 && !vacio(b.recibido)) {
+    recibido = importeGs(b.recibido, 'lo que entregó el cliente', 0)
+    const que = efectivo === total ? 'el total' : 'la parte en efectivo'
+    if (recibido < efectivo) throw invalido(`Lo que entregó el cliente (${gs(recibido)}) no alcanza para ${que} (${gs(efectivo)}).`)
+  }
+  return { partes, medio, recibido }
+}
+
+export const leerCliente = (b: Record<string, unknown>) => ({
+  nombre: textoOpcional(b.clienteNombre, 'El nombre del cliente', 120) ?? '',
+  ruc: textoOpcional(b.clienteRuc, 'El RUC o CI del cliente', 30) ?? '',
+  direccion: textoOpcional(b.clienteDireccion, 'La dirección del cliente', 120) ?? '',
+})
 
 /** Ver las ventas: el cajero (las de la caja abierta) y quien ve los reportes detallados (el administrador). */
 const verVentas: MiddlewareHandler<Entorno> = async (c, next) => {
@@ -427,6 +604,10 @@ const verVentas: MiddlewareHandler<Entorno> = async (c, next) => {
   await next()
 }
 
+/**
+ * Lo que vende la caja, con lo que queda en SU depósito (Venta frente o Venta comedor) para el «Quedan N»: las cajas
+ * no tienen `stock.ver` (no ven Depósitos), así que el stock que necesitan para vender se lo da esta ruta.
+ */
 rutasCaja.get('/ventas/productos', requiere('ventas.registrar'), async (c) => {
   const filas = await todas<FilaProductoVenta>(
     c.env.DB, `${sqlProductoVenta(puntoDelPedido(c))} WHERE p.activo = 1 AND p.precio_venta IS NOT NULL AND en_esta_caja ORDER BY s.orden, p.orden, p.nombre`,
@@ -435,6 +616,7 @@ rutasCaja.get('/ventas/productos', requiere('ventas.registrar'), async (c) => {
     id: f.id, nombre: f.nombre, sector: f.sector, sectorNombre: f.sector_nombre, precio: f.precio_venta!, iva: f.iva,
     stock: f.stock,
     sinStock: !!f.sin_stock,
+    porKilo: !!f.por_kilo,
   })))
 })
 
@@ -447,6 +629,7 @@ interface FilaVenta {
   cliente_direccion: string
   subtotal: number
   descuento: number
+  motivo_descuento: string
   total: number
   medio: MedioPago
   recibido: number | null
@@ -455,10 +638,12 @@ interface FilaVenta {
   dia: string
   anulada_en: string | null
   motivo_anulacion: string | null
+  mesa: string | null
 }
 
-const SQL_VENTA = `SELECT v.id, v.numero, v.caja_id, v.cliente_nombre, v.cliente_ruc, v.cliente_direccion, v.subtotal, v.descuento, v.total, v.medio, v.recibido,
-    u.nombre AS usuario_nombre, v.fecha, v.dia, v.anulada_en, v.motivo_anulacion
+const SQL_VENTA = `SELECT v.id, v.numero, v.caja_id, v.cliente_nombre, v.cliente_ruc, v.cliente_direccion, v.subtotal, v.descuento, v.motivo_descuento, v.total, v.medio, v.recibido,
+    u.nombre AS usuario_nombre, v.fecha, v.dia, v.anulada_en, v.motivo_anulacion,
+    (SELECT me.nombre FROM mesa_cuentas mc JOIN mesas me ON me.id = mc.mesa_id WHERE mc.venta_id = v.id) AS mesa
   FROM ventas v JOIN usuarios u ON u.id = v.usuario_id`
 
 export const numeroFactura = (prefijo: string, numero: number) => `${prefijo}-${String(numero).padStart(7, '0')}`
@@ -467,8 +652,8 @@ export async function leerVentas(db: BaseD1, where = '', ...params: ValorSQL[]):
   const filas = await todas<FilaVenta>(db, `${SQL_VENTA} ${where} ORDER BY v.numero DESC LIMIT 2000`, ...params)
   const ids = filas.map((f) => f.id)
   const [items, facturas, pagos] = await Promise.all([
-    todasPorTrozos<{ venta_id: string; producto_id: string; nombre: string; cantidad: number; precio_unitario: number; subtotal: number; iva: Iva; codigo: string | null }>(
-      db, ids, (m) => `SELECT i.venta_id, i.producto_id, i.nombre, i.cantidad, i.precio_unitario, i.subtotal, i.iva, p.codigo
+    todasPorTrozos<{ venta_id: string; producto_id: string; nombre: string; cantidad: number; precio_unitario: number; subtotal: number; iva: Iva; codigo: string | null; peso_gramos: number | null; comensal: string }>(
+      db, ids, (m) => `SELECT i.venta_id, i.producto_id, i.nombre, i.cantidad, i.precio_unitario, i.subtotal, i.iva, p.codigo, i.peso_gramos, i.comensal
         FROM venta_items i LEFT JOIN productos p ON p.id = i.producto_id WHERE i.venta_id IN (${m}) ORDER BY i.orden`,
     ),
     todasPorTrozos<FilaFactura>(db, ids, (m) => `${SQL_FACTURA} WHERE venta_id IN (${m})`),
@@ -487,6 +672,7 @@ export async function leerVentas(db: BaseD1, where = '', ...params: ValorSQL[]):
       clienteDireccion: f.cliente_direccion,
       subtotal: f.subtotal,
       descuento: f.descuento,
+      motivoDescuento: f.motivo_descuento,
       total: f.total,
       medio: f.medio,
       pagos: pagos.filter((x) => x.venta_id === f.id).map((x) => ({ medio: x.medio, importe: x.importe, banco: x.banco, chequeNumero: x.cheque_numero })),
@@ -503,15 +689,17 @@ export async function leerVentas(db: BaseD1, where = '', ...params: ValorSQL[]):
       anulada: f.anulada_en !== null,
       anuladaEn: f.anulada_en,
       motivoAnulacion: f.motivo_anulacion,
+      mesa: f.mesa,
       items: items.filter((i) => i.venta_id === f.id).map((i): VentaItem => ({
         productoId: i.producto_id, nombre: i.nombre, cantidad: i.cantidad, precioUnitario: i.precio_unitario, subtotal: i.subtotal, iva: i.iva, codigo: i.codigo ?? '',
+        pesoGramos: i.peso_gramos, comensal: i.comensal,
       })),
       factura: fac ? aFactura(fac) : null,
     }
   })
 }
 
-async function unaVenta(db: BaseD1, id: string): Promise<Venta> {
+export async function unaVenta(db: BaseD1, id: string): Promise<Venta> {
   const [v] = await leerVentas(db, 'WHERE v.id = ?', id)
   if (!v) throw noEncontrado('No se encontró esa venta.')
   return v
@@ -536,8 +724,30 @@ rutasCaja.get('/ventas', verVentas, async (c) => {
   const hasta = diaOpcional(q.hasta, 'La fecha hasta')
   if (desde) { partes.push('v.dia >= ?'); params.push(desde) }
   if (hasta) { partes.push('v.dia <= ?'); params.push(hasta) }
-  return c.json<Venta[]>(await leerVentas(db, partes.length ? `WHERE ${partes.join(' AND ')}` : '', ...params))
+  const ventas = await leerVentas(db, partes.length ? `WHERE ${partes.join(' AND ')}` : '', ...params)
+  // Las cajas (Mati, 10/12): en su última venta, hasta cuándo la pueden anular ellas mismas.
+  const u = c.get('usuario')
+  if (puede(u.rol, 'ventas.anular_propia') && !puede(u.rol, 'ventas.anular')) {
+    const abierta = await cajaAbierta(db, puntoDe(u.rol))
+    const ultima = abierta ? await ultimaVentaPropia(db, abierta.id, u.id) : null
+    for (const v of ventas) v.anulableHasta = v.cajaId === abierta?.id ? anulablePropiaHasta(v, ultima) : null
+  }
+  return c.json<Venta[]>(ventas)
 })
+
+/** La última venta (anulada o no) que registró un usuario en una caja, o null. */
+async function ultimaVentaPropia(db: BaseD1, cajaId: string, usuarioId: string): Promise<string | null> {
+  return (await una<{ id: string }>(db, 'SELECT id FROM ventas WHERE caja_id = ? AND usuario_id = ? ORDER BY numero DESC LIMIT 1', cajaId, usuarioId))?.id ?? null
+}
+
+export const MENSAJE_ANULAR_PROPIA = `Solo podés anular tu última venta durante ${MINUTOS_ANULAR_PROPIA} minutos. Pedile al administrador que la anule.`
+
+/** Anular: el administrador cualquier venta (`ventas.anular`); las cajas, solo su última y por poco tiempo (`ventas.anular_propia`). */
+const puedeAnular: MiddlewareHandler<Entorno> = async (c, next) => {
+  const rol = c.get('usuario').rol
+  if (!puede(rol, 'ventas.anular') && !puede(rol, 'ventas.anular_propia')) throw prohibido('Una venta mal hecha la anula el administrador: pedíselo.')
+  await next()
+}
 
 rutasCaja.get('/ventas/:id', verVentas, async (c) => c.json<Venta>(await unaVenta(c.env.DB, c.req.param('id'))))
 
@@ -547,87 +757,47 @@ rutasCaja.post('/ventas', requiere('ventas.registrar'), async (c) => {
   const b = await cuerpo(c)
   const punto = puntoDe(u.rol)
   const caja = await cajaAbiertaObligatoria(db, punto)
+  controlarCajaDelDia(caja)
   if (!Array.isArray(b.items) || b.items.length === 0) throw invalido('Agregá al menos un producto a la venta.')
   if (b.items.length > MAX_RENGLONES) throw invalido('Son demasiados productos en una sola venta.')
   const crudos = (b.items as unknown[]).map((x) => (x && typeof x === 'object' ? x : {}) as Record<string, unknown>)
   const ids = crudos.map((x) => texto(x.productoId, 'el producto', { max: 100 }))
-  const productos = new Map((await todasPorTrozos<FilaProductoVenta>(db, ids, (m) => `${sqlProductoVenta(punto)} WHERE p.id IN (${m})`)).map((p) => [p.id, p]))
-  // Un mismo producto en varias líneas se junta.
+  const productos = await productosDeVenta(db, punto, ids)
+  // Un mismo producto en varias líneas se junta; cada plato pesado va en su renglón.
   const juntas = new Map<string, number>()
+  const platos: LineaVenta[] = []
   crudos.forEach((x, i) => {
     const p = productos.get(ids[i])
     if (!p) throw invalido('Ese producto no existe. Recargá la página y probá de nuevo.')
-    if (!p.activo) throw invalido(`${p.nombre} está desactivado.`)
-    if (p.precio_venta === null) throw invalido(`${p.nombre} no tiene precio de venta. Pedile al administrador que lo cargue.`)
-    if (!p.en_esta_caja) {
-      throw invalido(`La caja del comedor no vende ${p.categoria ?? 'Otros'}, así que ${p.nombre} no va acá. ` +
-        'Lo vende la caja del frente, o el administrador suma esa categoría a «Venta comedor» en Depósitos.')
+    controlarVendible(p, punto)
+    if (p.por_kilo) {
+      const gramos = pesoPlato(x.pesoGramos)
+      platos.push({ p, cantidad: 1, precioUnitario: p.precio_venta!, subtotal: montoPlato(gramos, p.precio_venta!), pesoGramos: gramos, comensal: '' })
+      return
     }
+    if (!vacio(x.pesoGramos)) throw invalido(`${p.nombre} se vende por unidad, no por peso.`)
     const n = x.cantidad
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 100_000) throw invalido(`La cantidad de ${p.nombre} tiene que ser un número entero mayor que cero.`)
     juntas.set(p.id, (juntas.get(p.id) ?? 0) + n)
   })
-  const lineas = [...juntas.entries()].map(([id, cantidad]) => {
+  const lineas: LineaVenta[] = [...juntas.entries()].map(([id, cantidad]): LineaVenta => {
     const p = productos.get(id)!
-    return { p, cantidad, subtotal: cantidad * p.precio_venta! }
-  })
+    return { p, cantidad, precioUnitario: p.precio_venta!, subtotal: cantidad * p.precio_venta!, pesoGramos: null, comensal: '' }
+  }).concat(platos)
   const subtotal = lineas.reduce((s, l) => s + l.subtotal, 0)
   const descuento = vacio(b.descuento) ? 0 : importeGs(b.descuento, 'el descuento', 0)
   if (descuento > subtotal) throw invalido('El descuento no puede ser mayor que el total.')
   const total = subtotal - descuento
-  // Cobro: un solo medio por el total (`medio`) o varias partes (`pagos`, pago híbrido) que suman justo el total.
-  const partes = total === 0
-    ? []
-    : vacio(b.pagos)
-      ? partesPago([{ medio: medioPago(b.medio), importe: total }])
-      : partesPago(b.pagos)
-  const cobrado = partes.reduce((s, x) => s + x.importe, 0)
-  if (cobrado !== total) {
-    throw invalido(cobrado < total
-      ? `Las partes del cobro suman ${gs(cobrado)}: faltan ${gs(total - cobrado)} para el total (${gs(total)}).`
-      : `Las partes del cobro suman ${gs(cobrado)}: pasan el total (${gs(total)}) por ${gs(cobrado - total)}.`)
-  }
-  const medio: MedioPago = partes.length ? medioPrincipal(partes) : vacio(b.medio) ? 'efectivo' : medioPago(b.medio)
-  const efectivo = partes.filter((x) => x.medio === 'efectivo').reduce((s, x) => s + x.importe, 0)
-  let recibido: number | null = null
-  if (efectivo > 0 && !vacio(b.recibido)) {
-    recibido = importeGs(b.recibido, 'lo que entregó el cliente', 0)
-    const que = efectivo === total ? 'el total' : 'la parte en efectivo'
-    if (recibido < efectivo) throw invalido(`Lo que entregó el cliente (${gs(recibido)}) no alcanza para ${que} (${gs(efectivo)}).`)
-  }
-  const clienteNombre = textoOpcional(b.clienteNombre, 'El nombre del cliente', 120) ?? ''
-  const clienteRuc = textoOpcional(b.clienteRuc, 'El RUC o CI del cliente', 30) ?? ''
-  const clienteDireccion = textoOpcional(b.clienteDireccion, 'La dirección del cliente', 120) ?? ''
-
+  // Un descuento (o una venta de Gs. 0) lleva su motivo: no se regala mercadería como si fuera una venta normal (I12).
+  const motivoDescuento = textoOpcional(b.motivoDescuento, 'El motivo del descuento', 200) ?? ''
+  if (total === 0 && !motivoDescuento) throw invalido('Una venta de Gs. 0 necesita un motivo (por ejemplo, «cortesía de la casa»).')
+  if (descuento > 0 && !motivoDescuento) throw invalido('Escribí el motivo del descuento.')
+  const { partes, medio, recibido } = leerCobro(b, total)
   const id = nuevoId()
   const { fecha, dia } = ahora()
-  // Lo vendido sale de Venta frente (la materia prima, de Materia prima); en un sector con lotes, de los más viejos
-  // primero. Lo «sin stock» (el buffet) solo queda en la venta.
-  const salidas = (await Promise.all(lineas.filter((l) => !l.p.sin_stock).map(async (l) => (
-    l.p.con_lotes ? await repartirPorLotes(db, l.p.sector, l.p.id, l.p.deposito_id, l.cantidad) : [{ lote: null, cantidad: l.cantidad }]
-  ).map((parte) => ({ p: l.p, ...parte }))))).flat()
-  const sentencias: SentenciaD1[] = [
-    sentencia(
-      db,
-      `INSERT INTO ventas (id, numero, caja_id, cliente_nombre, cliente_ruc, cliente_direccion, subtotal, descuento, total, medio, recibido, usuario_id, fecha, dia)
-       VALUES (?, (SELECT COALESCE(MAX(numero), 0) + 1 FROM ventas), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      id, caja.id, clienteNombre, clienteRuc, clienteDireccion, subtotal, descuento, total, medio, recibido, u.id, fecha, dia,
-    ),
-    ...partes.map((x, i) => sentencia(
-      db,
-      'INSERT INTO venta_pagos (id, venta_id, orden, medio, importe, banco, cheque_numero) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      nuevoId(), id, i, x.medio, x.importe, x.banco, x.chequeNumero,
-    )),
-    ...lineas.map((l, i) => sentencia(
-      db,
-      'INSERT INTO venta_items (id, venta_id, orden, producto_id, nombre, cantidad, precio_unitario, subtotal, iva) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      nuevoId(), id, i, l.p.id, l.p.nombre, l.cantidad, l.p.precio_venta, l.subtotal, l.p.iva,
-    )),
-    ...salidas.map((x) => sentenciaMovimiento(db, {
-      id: nuevoId(), sector: x.p.sector, productoId: x.p.id, depositoId: x.p.deposito_id, lote: x.lote, tipo: 'venta', cantidad: -x.cantidad,
-      motivo: 'Venta en caja', ventaId: id, usuarioId: u.id, fecha, dia,
-    })),
-  ]
+  const sentencias = await sentenciasVenta(db, {
+    id, cajaId: caja.id, usuarioId: u.id, fecha, dia, lineas, descuento, motivoDescuento, partes, medio, recibido, cliente: leerCliente(b),
+  })
   try {
     await db.batch(sentencias)
   } catch (e) {
@@ -637,7 +807,10 @@ rutasCaja.post('/ventas', requiere('ventas.registrar'), async (c) => {
   return c.json<Venta>(await unaVenta(db, id))
 })
 
-rutasCaja.post('/ventas/:id/anular', requiere('ventas.anular'), async (c) => {
+// Anular una venta es del administrador (acordado con Mati). Mati (10/12): cada caja anula además SU última venta
+// durante 15 minutos, con la caja abierta; cualquier otra se la pide al administrador. Es la misma anulación (devuelve
+// el stock y anula la factura). Una venta de mesa se anula entera y la mesa no se reabre.
+rutasCaja.post('/ventas/:id/anular', puedeAnular, async (c) => {
   const db = c.env.DB
   const u = c.get('usuario')
   const b = await cuerpo(c)
@@ -647,18 +820,27 @@ rutasCaja.post('/ventas/:id/anular', requiere('ventas.anular'), async (c) => {
   const caja = await una<{ cerrada_en: string | null; punto: PuntoCaja }>(db, 'SELECT cerrada_en, punto FROM cajas WHERE id = ?', venta.cajaId)
   if (caja) soloSuCaja(u.rol, caja.punto)
   if (caja?.cerrada_en) throw conflicto('caja_cerrada', 'Esa venta es de una caja que ya se cerró: no se puede anular.')
+  if (!puede(u.rol, 'ventas.anular') && !anulablePropiaHasta(venta, await ultimaVentaPropia(db, venta.cajaId, u.id))) {
+    throw prohibido(MENSAJE_ANULAR_PROPIA)
+  }
   const movs = await todas<{ sector: SectorId; producto_id: string; deposito_id: string; lote: string | null; cantidad: number }>(
     db, `SELECT sector, producto_id, deposito_id, lote, cantidad FROM movimientos WHERE venta_id = ? AND tipo = 'venta'`, venta.id,
   )
   const { fecha, dia } = ahora()
   await db.batch([
+    // Vuelve al stock lo que la venta había descontado (con el mismo tipo, en positivo), solo si la venta sigue sin
+    // anular: el UPDATE que la anula va después en el mismo batch. Con dos anulaciones a la vez (doble clic, reintento)
+    // las dos pasan el control de arriba, pero la segunda ya no devuelve el stock otra vez (M15).
+    ...movs.filter((m) => m.cantidad < 0).map((m) => sentencia(
+      db,
+      `INSERT INTO movimientos (id, sector, producto_id, deposito_id, lote, tipo, cantidad, motivo, venta_id, usuario_id, fecha, dia)
+       SELECT ?, ?, ?, ?, ?, 'venta', ?, ?, ?, ?, ?, ?
+        WHERE EXISTS (SELECT 1 FROM ventas WHERE id = ? AND anulada_en IS NULL)`,
+      nuevoId(), m.sector, m.producto_id, m.deposito_id, m.lote, -m.cantidad, `Anulación de la venta N° ${venta.numero}`, venta.id, u.id, fecha, dia,
+      venta.id,
+    )),
     sentencia(db, 'UPDATE ventas SET anulada_por = ?, anulada_en = ?, motivo_anulacion = ? WHERE id = ? AND anulada_en IS NULL', u.id, fecha, motivo, venta.id),
     sentencia(db, 'UPDATE facturas SET anulada_en = ? WHERE venta_id = ? AND anulada_en IS NULL', fecha, venta.id),
-    // Vuelve al stock lo que la venta había descontado (con el mismo tipo, en positivo).
-    ...movs.filter((m) => m.cantidad < 0).map((m) => sentenciaMovimiento(db, {
-      id: nuevoId(), sector: m.sector, productoId: m.producto_id, depositoId: m.deposito_id, lote: m.lote, tipo: 'venta', cantidad: -m.cantidad,
-      motivo: `Anulación de la venta N° ${venta.numero}`, ventaId: venta.id, usuarioId: u.id, fecha, dia,
-    })),
     sentenciaAuditoria(db, { tabla: 'ventas', registroId: venta.id, accion: 'anular', usuarioId: u.id, antes: venta, despues: { anulada: true, motivo } }),
   ])
   return c.json<Venta>(await unaVenta(db, venta.id))
@@ -880,6 +1062,8 @@ async function emitirFactura(db: BaseD1, config: ConfigFactura, de: { ventaId: s
       return
     } catch (e) {
       if (intento < 2 && e instanceof Error && /UNIQUE/i.test(e.message) && !/venta_id|envio_id/.test(e.message)) continue
+      // Otro pedido (doble clic en «Imprimir») ya la registró recién: es la misma factura, no un error (M15).
+      if (e instanceof Error && /UNIQUE/i.test(e.message) && /venta_id|envio_id/.test(e.message)) return
       throw e
     }
   }
@@ -889,19 +1073,31 @@ async function emitirFactura(db: BaseD1, config: ConfigFactura, de: { ventaId: s
  * Factura de una venta: la primera vez le asigna el número siguiente del talonario de su caja (o el inicial
  * configurado); las siguientes la reimprimen con el mismo número y el mismo talonario.
  */
+/** Con qué talonario sale (o salió) la factura de una venta: el de su caja, o el que ya tiene. */
+async function configDeVenta(db: BaseD1, venta: Venta): Promise<ConfigFactura> {
+  if (venta.factura) return leerConfigFactura(db, venta.factura.talonario)
+  const caja = await una<{ punto: PuntoCaja }>(db, 'SELECT punto FROM cajas WHERE id = ?', venta.cajaId)
+  return leerConfigFactura(db, (await leerUsosFactura(db))[caja?.punto ?? 'frente'])
+}
+
+/**
+ * La factura de una venta lista para imprimir, sin registrar nada (M8): la venta queda «facturada» recién cuando se
+ * confirma la impresión con el POST.
+ */
+rutasCaja.get('/ventas/:id/factura', requiere('facturas.generar'), async (c) => {
+  const venta = await unaVenta(c.env.DB, c.req.param('id'))
+  if (venta.anulada) throw conflicto('venta_anulada', 'Esa venta está anulada: no se le puede imprimir factura.')
+  return c.json<{ venta: Venta; config: ConfigFactura }>({ venta, config: await configDeVenta(c.env.DB, venta) })
+})
+
 rutasCaja.post('/ventas/:id/factura', requiere('facturas.generar'), async (c) => {
   const db = c.env.DB
   const u = c.get('usuario')
   const venta = await unaVenta(db, c.req.param('id'))
   if (venta.anulada) throw conflicto('venta_anulada', 'Esa venta está anulada: no se le puede imprimir factura.')
-  if (venta.factura) {
-    await db.batch([sentencia(db, 'UPDATE facturas SET impresiones = impresiones + 1 WHERE id = ?', venta.factura.id)])
-    return c.json<{ venta: Venta; config: ConfigFactura }>({ venta: await unaVenta(db, venta.id), config: await leerConfigFactura(db, venta.factura.talonario) })
-  }
-  const caja = await una<{ punto: PuntoCaja }>(db, 'SELECT punto FROM cajas WHERE id = ?', venta.cajaId)
-  const talonario = (await leerUsosFactura(db))[caja?.punto ?? 'frente']
-  const config = await leerConfigFactura(db, talonario)
-  await emitirFactura(db, config, { ventaId: venta.id }, u.id)
+  const config = await configDeVenta(db, venta)
+  if (venta.factura) await db.batch([sentencia(db, 'UPDATE facturas SET impresiones = impresiones + 1 WHERE id = ?', venta.factura.id)])
+  else await emitirFactura(db, config, { ventaId: venta.id }, u.id)
   return c.json<{ venta: Venta; config: ConfigFactura }>({ venta: await unaVenta(db, venta.id), config })
 })
 
@@ -910,22 +1106,34 @@ rutasCaja.post('/ventas/:id/factura', requiere('facturas.generar'), async (c) =>
  * producto: si es de Chipitas, con su talonario (ChipaSticks); si no, con el de los envíos (Chipa Tía). Se arma como una venta para
  * imprimirla con la misma hoja.
  */
-rutasCaja.post('/envios/:id/factura', async (c) => {
-  const db = c.env.DB
+const facturaEnvios: MiddlewareHandler<Entorno> = async (c, next) => {
   const u = c.get('usuario')
   if (!puede(u.rol, 'stock.mover') && !puede(u.rol, 'facturas.generar')) throw prohibido('No tenés permiso para facturar envíos.')
+  await next()
+}
+
+/** Talonario de la factura de un envío: el que ya tiene, el de Chipitas (ChipaSticks) o el de los demás envíos. */
+async function configDeEnvio(db: BaseD1, envioId: string, doc: Venta): Promise<ConfigFactura> {
+  if (doc.factura) return leerConfigFactura(db, doc.factura.talonario)
+  const usos = await leerUsosFactura(db)
+  const sectores = await todas<{ sector: SectorId }>(db, "SELECT DISTINCT sector FROM movimientos WHERE envio_id = ? AND tipo = 'envio'", envioId)
+  return leerConfigFactura(db, sectores.length && sectores.every((x) => x.sector === 'chipitas') ? usos.chipitas : usos.envios)
+}
+
+/** La factura de un envío lista para imprimir, sin registrarla (M8). */
+rutasCaja.get('/envios/:id/factura', facturaEnvios, async (c) => {
+  const doc = await documentoEnvio(c.env.DB, c.req.param('id'))
+  return c.json<{ venta: Venta; config: ConfigFactura }>({ venta: doc, config: await configDeEnvio(c.env.DB, c.req.param('id'), doc) })
+})
+
+rutasCaja.post('/envios/:id/factura', facturaEnvios, async (c) => {
+  const db = c.env.DB
+  const u = c.get('usuario')
   const envioId = c.req.param('id')
   let doc = await documentoEnvio(db, envioId)
-  let config: ConfigFactura
-  if (doc.factura) {
-    await db.batch([sentencia(db, 'UPDATE facturas SET impresiones = impresiones + 1 WHERE id = ?', doc.factura.id)])
-    config = await leerConfigFactura(db, doc.factura.talonario)
-  } else {
-    const usos = await leerUsosFactura(db)
-    const sectores = await todas<{ sector: SectorId }>(db, "SELECT DISTINCT sector FROM movimientos WHERE envio_id = ? AND tipo = 'envio'", envioId)
-    config = await leerConfigFactura(db, sectores.length && sectores.every((x) => x.sector === 'chipitas') ? usos.chipitas : usos.envios)
-    await emitirFactura(db, config, { envioId }, u.id)
-  }
+  const config = await configDeEnvio(db, envioId, doc)
+  if (doc.factura) await db.batch([sentencia(db, 'UPDATE facturas SET impresiones = impresiones + 1 WHERE id = ?', doc.factura.id)])
+  else await emitirFactura(db, config, { envioId }, u.id)
   doc = await documentoEnvio(db, envioId)
   return c.json<{ venta: Venta; config: ConfigFactura }>({ venta: doc, config })
 })

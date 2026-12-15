@@ -50,7 +50,7 @@ export default function CambiarClave() {
       </label>
       {error && <p className="error" role="alert">{error}</p>}
       <button className="btn-primario" type="submit" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar contraseña'}</button>
-      {obligatorio && <BotonIcono icono="salir" texto="Salir" onClick={() => void salir()} />}
+      {obligatorio && <BotonIcono icono="salir" texto="Salir" palabra="Salir" onClick={() => void salir()} />}
     </form>
   )
 

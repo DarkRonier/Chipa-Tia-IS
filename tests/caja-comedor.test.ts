@@ -25,8 +25,9 @@ async function escenario() {
 }
 
 describe('rol Caja Comedor', () => {
-  it('tiene los mismos permisos que el cajero y entra a la caja', async () => {
-    expect(permisosDe('caja_comedor')).toEqual(permisosDe('cajero'))
+  it('tiene los mismos permisos que el cajero, más las mesas, y entra a la caja', async () => {
+    expect(permisosDe('caja_comedor')).toEqual([...permisosDe('cajero'), 'mesas.operar'])
+    expect(puede('cajero', 'mesas.operar')).toBe(false)
     expect(puede('caja_comedor', 'compras.registrar')).toBe(false)
     expect(inicioDe('caja_comedor')).toBe('/caja')
     const p = await nuevaPrueba()
@@ -73,10 +74,28 @@ describe('rol Caja Comedor', () => {
     expect((await p.pedir<Venta[]>(cajero, 'GET', '/ventas')).body).toEqual([])
     expect((await p.pedir<Caja>(cajero, 'GET', '/caja')).body.totalVentas).toBe(0)
     expect((await p.pedir<Caja>(comedor, 'GET', '/caja')).body.totalVentas).toBe(14000)
-    // El cajero no anula una venta del comedor; la caja del comedor sí.
+    // El cajero no anula ventas de la otra caja; la caja del comedor anularía su última venta (tests/anular-propia.test.ts),
+    // pero acá la anula el administrador.
     expect((await p.pedir(cajero, 'POST', `/ventas/${venta.body.id}/anular`, { motivo: 'x' })).status).toBe(403)
-    expect((await p.pedir(comedor, 'POST', `/ventas/${venta.body.id}/anular`, { motivo: 'Error' })).status).toBe(200)
+    expect((await p.pedir(admin, 'POST', `/ventas/${venta.body.id}/anular`, { motivo: 'Error' })).status).toBe(200)
     expect(await stockDe(p, admin, gaseosa.id, 'comedor')).toBe(7)
+  })
+
+  it('«Vendido hoy» pone lo de cada caja en su depósito: el comedor en Venta comedor, el frente en Venta frente (I2, ronda 2)', async () => {
+    const { p, admin, gaseosa, cajero, comedor } = await escenario()
+    const buffet = (await p.pedir<Producto>(admin, 'POST', '/productos', {
+      sector: 'cocina', nombre: 'Buffet de prueba', unidad: 'kg', sinStock: true, precioVenta: 1000, categoriaId: 'cat-buffet',
+    })).body
+    expect(buffet.categoriaId).toBe('cat-buffet')
+    expect((await p.pedir(cajero, 'POST', '/caja/abrir', { fondoInicial: 0 })).status).toBe(200)
+    expect((await p.pedir(comedor, 'POST', '/caja/abrir', { fondoInicial: 0 })).status).toBe(200)
+    const v1 = await p.pedir(comedor, 'POST', '/ventas', { items: [{ productoId: gaseosa.id, cantidad: 3 }, { productoId: buffet.id, cantidad: 1 }], medio: 'efectivo' })
+    expect(v1.status, JSON.stringify(v1.body)).toBe(200)
+    expect((await p.pedir(cajero, 'POST', '/ventas', { items: [{ productoId: gaseosa.id, cantidad: 2 }], medio: 'efectivo' })).status).toBe(200)
+    const vendido = (await p.pedir<{ productoId: string; depositoId: string; cantidad: number }[]>(admin, 'GET', '/stock/vendido')).body
+    expect(vendido.map((v) => [v.productoId, v.depositoId, v.cantidad]).sort()).toEqual([
+      [gaseosa.id, 'comedor', 3], [buffet.id, 'comedor', 1], [gaseosa.id, 'venta', 2],
+    ].sort())
   })
 
   it('el administrador mira y opera cada caja con ?punto=, y ve las dos en el historial', async () => {
@@ -90,7 +109,7 @@ describe('rol Caja Comedor', () => {
     expect(mov.body.esperadoEfectivo).toBe(8000)
     // El cajero no toca un movimiento de la caja del comedor.
     const movId = mov.body.movimientos![0].id
-    expect((await p.pedir(await p.entrar('cajero'), 'POST', `/caja/movimientos/${movId}/anular`)).status).toBe(403)
+    expect((await p.pedir(await p.entrar('cajero'), 'POST', `/caja/movimientos/${movId}/anular`, { motivo: 'x' })).status).toBe(403)
     const cierre = await p.pedir<Caja>(admin, 'POST', '/caja/cerrar?punto=comedor', { contado: 8000 })
     expect(cierre.body).toMatchObject({ abierta: false, diferencia: 0 })
     await p.pedir(admin, 'POST', '/caja/abrir', { fondoInicial: 0 })

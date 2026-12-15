@@ -223,10 +223,10 @@ function FilaMaquina({ m }: { m: Maquina }) {
       </div>
       {!editando && !confirmando && (
         <div className="acciones-cat con-botones">
-          <BotonIcono icono="editar" texto={`Editar ${m.nombre}`} onClick={abrir} />
+          <BotonIcono icono="editar" texto={`Editar ${m.nombre}`} palabra="Editar" onClick={abrir} />
           {esSuper && (
             <BotonIcono
-              icono={m.activo ? 'desactivar' : 'activar'} texto={`${m.activo ? 'Desactivar' : 'Activar'} ${m.nombre}`} tono={m.activo ? 'peligro' : 'positivo'}
+              icono={m.activo ? 'desactivar' : 'activar'} texto={`${m.activo ? 'Desactivar' : 'Activar'} ${m.nombre}`} palabra={m.activo ? 'Desactivar' : 'Activar'} tono={m.activo ? 'peligro' : 'positivo'}
               disabled={accion.enviando}
               onClick={() => { accion.limpiarError(); if (m.activo) setConfirmando(true); else void accion.ejecutar({ activo: true }) }}
             />

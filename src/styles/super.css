@@ -1,0 +1,17 @@
+/* Etiqueta del modo super-administrador (EtiquetaSuper): arriba del contenido de cada pantalla. */
+.etiqueta-super {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  margin: 0 0 0.75rem;
+  padding: 0.45rem 0.75rem;
+  border: 2px solid var(--acento);
+  border-radius: 10px;
+  background: var(--marca-claro);
+  color: var(--texto);
+  font-size: 0.95rem;
+}
+.etiqueta-super .btn-discreto { min-height: 40px; }
+.etiqueta-super-error { color: var(--error); font-size: 0.85rem; }

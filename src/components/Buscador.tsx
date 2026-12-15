@@ -50,10 +50,12 @@ interface Props<T extends OpcionBuscador> {
   className?: string
   /** id del campo de texto (para enfocarlo desde afuera). */
   inputId?: string
+  /** Qué decir cuando no hay nada con lo escrito (por defecto «No hay nada con «…»»). */
+  sinResultados?: (texto: string) => React.ReactNode
 }
 
 function BuscadorBase<T extends OpcionBuscador>(
-  { etiqueta, sinEtiqueta, opciones, elegido, onElegir, placeholder = 'Buscá por nombre o código…', extra, vaciable, autoFocus, className, inputId }: Props<T>,
+  { etiqueta, sinEtiqueta, opciones, elegido, onElegir, placeholder = 'Buscá por nombre o código…', extra, vaciable, autoFocus, className, inputId, sinResultados }: Props<T>,
   ref: React.ForwardedRef<HTMLInputElement>,
 ) {
   const propio = useId()
@@ -115,7 +117,7 @@ function BuscadorBase<T extends OpcionBuscador>(
               {(o.codigo || o.detalle) && <span className="suave chico">{[o.codigo, o.detalle].filter(Boolean).join(' · ')}</span>}
             </li>
           ))}
-          {!resultados.length && <li className="suave chico buscador-nada" role="presentation">No hay nada con «{texto}».</li>}
+          {!resultados.length && <li className="suave chico buscador-nada" role="presentation">{sinResultados ? sinResultados(texto ?? '') : <>No hay nada con «{texto}».</>}</li>}
           {extra && (
             <li id={`${id}-${resultados.length}`} data-i={resultados.length} role="option" aria-selected={marcado === resultados.length}
               className={`buscador-extra${marcado === resultados.length ? ' marcado' : ''}`}

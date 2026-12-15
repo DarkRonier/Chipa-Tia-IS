@@ -19,7 +19,7 @@ export default function Usuarios() {
   const consulta = useConsulta<Usuario[]>('/usuarios')
   const sectores = useSectores()
   const rolTexto: NombreDeRol = (r) => nombreRol(r, sectores.nombre)
-  // «Administrar usuarios»: la lista pasa a elegir usuarios para borrar (los administradores no se pueden elegir).
+  // «Borrar usuarios»: la lista pasa a elegir usuarios para borrar (los administradores no se pueden elegir).
   const [administrando, setAdministrando] = useState(false)
   const [elegidos, setElegidos] = useState<string[]>([])
   const alternar = (id: string) => setElegidos((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]))
@@ -46,7 +46,7 @@ export default function Usuarios() {
           <>
             <NuevoUsuario rolTexto={rolTexto} />
             <button type="button" className="btn-secundario btn-administrar" onClick={() => setAdministrando(true)}>
-              Administrar usuarios
+              Borrar usuarios
             </button>
           </>
         )}
@@ -201,12 +201,12 @@ function FilaUsuario({ u, esYo, rolTexto }: { u: Usuario; esYo: boolean; rolText
 
       {modo === null && (
         <div className="acciones-cat con-botones">
-          <BotonIcono icono="editar" texto={esYo ? 'Cambiar mi nombre' : `Editar ${u.usuario}`} onClick={() => abrir('editar')} />
+          <BotonIcono icono="editar" texto={esYo ? 'Cambiar mi nombre' : `Editar ${u.usuario}`} palabra={esYo ? 'Cambiar mi nombre' : 'Editar'} onClick={() => abrir('editar')} />
           {!esYo && u.activo && (
-            <BotonIcono icono="clave" texto={`Cambiar la contraseña de ${u.usuario}`} onClick={() => abrir('clave')} />
+            <BotonIcono icono="clave" texto={`Cambiar la contraseña de ${u.usuario}`} palabra="Contraseña" onClick={() => abrir('clave')} />
           )}
           {!u.activo && (
-            <BotonIcono icono="activar" texto={`Activar ${u.usuario}`} tono="positivo" disabled={enviando} onClick={() => void activar()} />
+            <BotonIcono icono="activar" texto={`Activar ${u.usuario}`} palabra="Activar" tono="positivo" disabled={enviando} onClick={() => void activar()} />
           )}
         </div>
       )}

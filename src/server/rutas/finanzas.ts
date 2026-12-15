@@ -213,8 +213,13 @@ rutasFinanzas.post('/ie', requiere('ie.completo', SOLO_ADMIN), async (c) => {
   const diaMov = diaOpcional(b.dia, 'La fecha') ?? hoy
   if (diaMov > hoy) throw invalido('La fecha no puede ser posterior a hoy.')
   const id = nuevoId()
+  const concepto = texto(b.concepto, 'el concepto', { max: 200 })
+  // Sin categoría, se dice cuáles hay (revisión 2026-11-30, M10).
+  if (typeof b.categoria !== 'string' || !b.categoria.trim()) {
+    throw invalido(`Elegí una categoría: ${CATEGORIAS_IE[b.tipo].join(', ')}.`)
+  }
   await correr(db, await sentenciasIE(db, {
-    id, tipo: b.tipo, diaMov, concepto: texto(b.concepto, 'el concepto', { max: 200 }), categoria: texto(b.categoria, 'la categoría', { max: 60 }),
+    id, tipo: b.tipo, diaMov, concepto, categoria: texto(b.categoria, 'la categoría', { max: 60 }),
     importe: importeGs(b.importe, 'el importe'), medio: medioPago(b.medio), gastoFijoId: null, periodo: null, desdeCaja: b.desdeCaja === true,
     usuarioId: c.get('usuario').id,
   }))
@@ -345,6 +350,9 @@ rutasFinanzas.get('/reportes/detallado', requiere('reportes.detallados', 'El rep
     reporteCompras(db, desde, hasta),
   ])
   const vigentes = ventas.filter((v) => !v.anulada)
+  // Se cuentan las ventas cobradas, igual que la caja y «Ventas del día» (M7): las de Gs. 0 (descuento total, con
+  // motivo) no suman ventas.
+  const cobradas = vigentes.filter((v) => v.total > 0)
   const total = vigentes.reduce((s, v) => s + v.total, 0)
   const productos = new Map<string, { productoId: string; nombre: string; cantidad: number; importe: number }>()
   for (const v of vigentes) {
@@ -358,7 +366,7 @@ rutasFinanzas.get('/reportes/detallado', requiere('reportes.detallados', 'El rep
   const dias = new Map<string, { dia: string; cantidad: number; importe: number }>()
   for (const v of vigentes) {
     if (!dias.has(v.dia)) dias.set(v.dia, { dia: v.dia, cantidad: 0, importe: 0 })
-    dias.get(v.dia)!.cantidad++
+    if (v.total > 0) dias.get(v.dia)!.cantidad++
     dias.get(v.dia)!.importe += v.total
   }
   // Sueldos y gastos fijos de los meses del rango.
@@ -372,12 +380,12 @@ rutasFinanzas.get('/reportes/detallado', requiere('reportes.detallados', 'El rep
     desde,
     hasta,
     ventas: {
-      cantidad: vigentes.length,
+      cantidad: cobradas.length,
       bruto: vigentes.reduce((s, v) => s + v.subtotal, 0),
       descuentos: vigentes.reduce((s, v) => s + v.descuento, 0),
       total,
       anuladas: ventas.length - vigentes.length,
-      ticketPromedio: vigentes.length ? Math.round(total / vigentes.length) : 0,
+      ticketPromedio: cobradas.length ? Math.round(total / cobradas.length) : 0,
       porMedio: MEDIOS_PAGO.map((medio) => {
         // Una venta con pago híbrido cuenta en cada medio que usó, con el importe de esa parte.
         const l = vigentes.filter((v) => v.pagos.some((x) => x.medio === medio))

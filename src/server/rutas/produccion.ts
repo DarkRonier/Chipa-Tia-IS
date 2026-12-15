@@ -1,12 +1,13 @@
 // C01–C04, E02–E04: registros de producción. Un registro junta todos los productos de una carga;
 // lo cocinado entra en un depósito de venta (Venta frente si no se elige), lo guardado en el almacén elegido (si no, Frío) y, en Chipería, cada registro es una amasada con su lote CH-AAMMDD-N.
 import { Hono } from 'hono'
-import { DEPOSITO, type Produccion, type ProduccionItem, type SectorId, type Turno } from '../../shared/tipos'
+import { DEPOSITO, textoNoRecibeEnCorreccion, type Produccion, type ProduccionItem, type SectorId, type Turno } from '../../shared/tipos'
 import { sentenciaAuditoria } from '../auditoria'
 import { leerLotesMP, leerProducciones } from '../consultas'
-import { ahora, nuevoId, sentencia, todas, todasPorTrozos } from '../db'
+import { ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1 } from '../entorno'
 import { conflicto, esSaldoLoteInsuficiente, esStockInsuficiente, invalido, noEncontrado, prohibido } from '../errores'
+import { puede, puedeCorregirPropia, MINUTOS_CORRECCION_PROPIA } from '../../shared/permisos'
 import { requiere, sectorPara } from '../sesion'
 import { idsDelSector } from '../productosDelSector'
 import { cuerpo, diaOpcional, entero, numero, opcion, texto } from '../validar'
@@ -85,6 +86,42 @@ function controlarProductos(items: ItemPedido[], productos: Map<string, FilaProd
     if (!p.activo && !yaEstaban.has(p.id)) throw invalido(`${p.nombre} está desactivado y no se puede cargar.`)
     if (p.tipo !== 'elaborado' && !yaEstaban.has(p.id)) throw invalido(`${p.nombre} no se produce: es de compra.`)
   }
+}
+
+/**
+ * Lo del horno entra en el depósito de venta elegido, que recibe solo los productos de sus categorías (sin categoría
+ * cuenta como «Otros»). Si alguno no va ahí, se frena todo con un mensaje que dice adónde sí va (I4, revisión del
+ * 30/11): «Venta comedor no recibe Chipas y bocaditos. Elegí Venta frente.». Los «sin stock» (buffet) no se controlan:
+ * no tienen movimientos.
+ */
+async function controlarCategoriasVenta(db: BaseD1, venta: { id: string; nombre: string }, productoIds: string[], correccion?: { conLotes: boolean }) {
+  if (!productoIds.length) return
+  const filas = await todas<{ id: string; nombre: string; categoria: string; categoria_id: string; admite: number }>(db,
+    `SELECT p.id, p.nombre, COALESCE(c.nombre, o.nombre, 'Otros') AS categoria, COALESCE(p.categoria_id, o.id) AS categoria_id,
+            EXISTS (SELECT 1 FROM deposito_categorias dc WHERE dc.deposito_id = ? AND dc.categoria_id = COALESCE(p.categoria_id, o.id)) AS admite
+       FROM productos p
+       LEFT JOIN categorias c ON c.id = p.categoria_id
+       LEFT JOIN (SELECT id, nombre FROM categorias WHERE sistema = 1 ORDER BY orden LIMIT 1) o ON 1 = 1
+      WHERE p.id IN (SELECT value FROM json_each(?))`,
+    venta.id, JSON.stringify(productoIds))
+  const malo = filas.find((f) => !f.admite)
+  if (!malo) return
+  const fuera = [...new Set(filas.filter((f) => !f.admite).map((f) => f.categoria))]
+  // Otro depósito de venta que reciba todo lo que no entra en el elegido.
+  const necesarias = [...new Set(filas.filter((f) => !f.admite).map((f) => f.categoria_id))]
+  const otros = await todas<{ nombre: string }>(db,
+    `SELECT d.nombre FROM depositos d
+      WHERE d.tipo = 'venta' AND d.activo = 1 AND d.id <> ?
+        AND (SELECT COUNT(*) FROM deposito_categorias dc WHERE dc.deposito_id = d.id AND dc.categoria_id IN (SELECT value FROM json_each(?))) = ?
+      ORDER BY d.orden`,
+    venta.id, JSON.stringify(necesarias), necesarias.length)
+  const lista = fuera.length === 1 ? fuera[0] : `${fuera.slice(0, -1).join(', ')} ni ${fuera[fuera.length - 1]}`
+  // En la corrección el depósito de venta de la carga no se cambia: lo que no entra va como guardado o en otra carga
+  // (ronda 3). El mismo texto lo muestra la pantalla en la fila, antes de guardar (`textoNoRecibeEnCorreccion`).
+  if (correccion) throw invalido(textoNoRecibeEnCorreccion(venta.nombre, lista, filas.filter((f) => !f.admite).length, otros[0]?.nombre ?? null, correccion.conLotes))
+  throw invalido(otros.length
+    ? `${venta.nombre} no recibe ${lista}. Elegí ${otros[0].nombre}.`
+    : `${venta.nombre} no recibe ${lista}, y ningún otro depósito de venta los recibe. Pedile al administrador que sume la categoría a un depósito de venta.`)
 }
 
 interface UsoPedido {
@@ -225,6 +262,7 @@ rutasProduccion.post('/producciones', requiere('produccion.cargar', 'La producci
 
   const productos = await leerProductos(db, items.map((i) => i.productoId))
   controlarProductos(items, productos, sector)
+  await controlarCategoriasVenta(db, venta, items.filter((i) => i.cocinado > 0 && !productos.get(i.productoId)!.sin_stock).map((i) => i.productoId))
 
   // E02/E03: Chipería elige los lotes de materia prima usados y cuánto de cada uno; tienen que estar disponibles (E07)
   // y la cantidad no puede pasar del saldo que le queda al lote.
@@ -303,19 +341,39 @@ rutasProduccion.post('/producciones', requiere('produccion.cargar', 'La producci
   return c.json<Produccion>(await unaProduccion(db, id))
 })
 
-// ---------- Corregir (C04) · solo admin ----------
+// ---------- Corregir (C04): el administrador y, lo propio y reciente, cada sector ----------
 
-rutasProduccion.patch('/producciones/:id', requiere('produccion.corregir', 'Solo el administrador puede hacer esto.'), async (c) => {
+// El administrador corrige cualquier carga. Un sector, solo lo que cargó él mismo, el mismo día y dentro del plazo
+// (revisión 2026-11-30: «a definir» del mapa de funciones). Queda anotado quién corrigió y cuándo, con el antes y el
+// después en el registro de cambios.
+rutasProduccion.patch('/producciones/:id', async (c) => {
+  const rol = c.get('usuario').rol
+  if (!puede(rol, 'produccion.corregir') && !puede(rol, 'produccion.corregir_propia')) throw prohibido('Solo el administrador puede hacer esto.')
   const db = c.env.DB
   const u = c.get('usuario')
   const id = c.req.param('id')
   const b = await cuerpo(c)
   const original = await unaProduccion(db, id)
+  if (!puede(u.rol, 'produccion.corregir')) {
+    if (original.sector !== u.sector || original.usuarioId !== u.id) {
+      throw prohibido('Solo podés corregir lo que cargaste vos. Para corregir otra carga, avisale al administrador.')
+    }
+    if (!puedeCorregirPropia(original, u.id)) {
+      throw prohibido(`Pasó el plazo para corregir esta carga (el mismo día, hasta ${MINUTOS_CORRECCION_PROPIA / 60} horas después de cargarla). Avisale al administrador.`)
+    }
+  }
   const pedidos = leerItems(b.items)
 
   const antes = new Map(original.items.map((i) => [i.productoId, i]))
   const productos = await leerProductos(db, pedidos.map((i) => i.productoId))
   controlarProductos(pedidos, productos, original.sector, new Set(antes.keys()))
+  // Lo que se agrega con cocinado (un producto nuevo, o uno que solo tenía guardado) tiene que poder entrar en el depósito
+  // de venta de la carga, como al registrar (I5, ronda 2).
+  const nuevosAlHorno = pedidos.filter((i) => !antes.get(i.productoId)?.cocinado && i.cocinado > 0 && !productos.get(i.productoId)!.sin_stock)
+  if (nuevosAlHorno.length) {
+    const venta = await una<{ id: string; nombre: string }>(db, 'SELECT id, nombre FROM depositos WHERE id = ?', original.depositoVentaId)
+    await controlarCategoriasVenta(db, venta ?? { id: original.depositoVentaId, nombre: 'El depósito de venta' }, nuevosAlHorno.map((i) => i.productoId), { conLotes: original.sector === SECTOR_CON_LOTES })
+  }
 
   // El depósito de lo que ya estaba guardado no se cambia desde acá (para eso está «Transferir» en Stock).
   // Solo cuenta el del pedido cuando no había nada guardado todavía.

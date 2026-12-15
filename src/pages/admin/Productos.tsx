@@ -227,7 +227,7 @@ function MenuDescarga({ cantidad, conFiltro, alPDF, alCSV }: { cantidad: number;
   const elegir = (f: () => void) => { setAbierto(false); f() }
   return (
     <div className="prod-descarga" ref={caja}>
-      <BotonIcono icono="descargar" texto="Descargar la lista de productos" presionado={abierto} disabled={!cantidad}
+      <BotonIcono icono="descargar" texto="Descargar la lista de productos" palabra="Descargar" presionado={abierto} disabled={!cantidad}
         aria-haspopup="menu" aria-expanded={abierto} onClick={() => setAbierto(!abierto)} />
       {abierto && (
         <div className="prod-menu" role="menu">
@@ -250,6 +250,8 @@ function MenuDescarga({ cantidad, conFiltro, alPDF, alCSV }: { cantidad: number;
 
 function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres; alEditar: () => void }) {
   const activar = useAccion((activo: boolean) => patch<Producto>(`/productos/${p.id}`, { activo }))
+  // M12: desactivar pide confirmación (deja de aparecer en la caja y en compras); activar va directo.
+  const [confirmando, setConfirmando] = useState(false)
   const nada = <span className="suave">—</span>
   const categoria = nombres.categoria(p.categoriaId)
   return (
@@ -273,15 +275,32 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
         </td>
         <td className="acciones">
           <Acciones>
-            <BotonIcono icono="editar" texto={`Editar ${p.nombre}`} onClick={alEditar} />
+            <BotonIcono icono="editar" texto={`Editar ${p.nombre}`} palabra="Editar" onClick={alEditar} />
             <BotonIcono
-              icono={p.activo ? 'desactivar' : 'activar'} texto={`${p.activo ? 'Desactivar' : 'Activar'} ${p.nombre}`}
-              tono={p.activo ? 'peligro' : 'positivo'} disabled={activar.enviando} onClick={() => void activar.ejecutar(!p.activo)}
+              icono={p.activo ? 'desactivar' : 'activar'} texto={`${p.activo ? 'Desactivar' : 'Activar'} ${p.nombre}`} palabra={p.activo ? 'Desactivar' : 'Activar'}
+              tono={p.activo ? 'peligro' : 'positivo'} disabled={activar.enviando}
+              onClick={() => { activar.limpiarError(); if (p.activo) setConfirmando(true); else void activar.ejecutar(true) }}
             />
           </Acciones>
+          {confirmando && (
+            <Modal titulo="Desactivar producto" alCerrar={() => { if (!activar.enviando) setConfirmando(false) }}>
+              <p><strong>¿Desactivar «{p.nombre}»?</strong> Deja de aparecer en la caja y en compras.</p>
+              <p className="suave chico">No se borra nada: lo vendido y su stock quedan, y lo podés volver a activar cuando quieras.</p>
+              <Aviso>{activar.error}</Aviso>
+              <div className="fila-acciones">
+                <button
+                  type="button" className="btn-primario peligro" disabled={activar.enviando}
+                  onClick={() => void activar.ejecutar(false).then((r) => { if (r) setConfirmando(false) })}
+                >
+                  {activar.enviando ? 'Desactivando…' : 'Sí, desactivar'}
+                </button>
+                <button type="button" className="btn-secundario" disabled={activar.enviando} onClick={() => setConfirmando(false)}>Cancelar</button>
+              </div>
+            </Modal>
+          )}
         </td>
       </tr>
-      {activar.error && (
+      {activar.error && !confirmando && (
         <tr className="fila-detalle"><td colSpan={7}><Aviso>{activar.error}</Aviso></td></tr>
       )}
     </>

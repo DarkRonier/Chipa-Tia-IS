@@ -283,11 +283,14 @@ function ListaLotesMP({ lotes, esAdmin }: { lotes: LoteMP[]; esAdmin: boolean })
         <p className="lot-vacio">No hay lotes {nombres[filtro].toLowerCase()}.</p>
       ) : (
         <table className="tabla lot-tabla">
-          <thead><tr><th>Lote</th><th>Vence</th><th className="lot-col-estado">Estado</th></tr></thead>
+          <thead><tr><th>Lote</th><th className="lot-col-vence">Vence</th><th className="lot-col-estado">Estado</th></tr></thead>
           <tbody>
             {visibles.slice(0, cuantos).map((l) => {
               const faltan = diasEntre(hoy, l.vencimiento)
               const abierto = confirmando === l.id
+              const pronto = l.disponible && faltan <= DIAS_AVISO_VENCIMIENTO
+                ? (faltan === 0 ? 'vence hoy' : faltan === 1 ? 'vence mañana' : `faltan ${faltan} días`)
+                : null
               return [
                 <tr key={l.id} className={abierto ? 'lot-con-confirmacion' : ''}>
                   <td className={l.disponible ? '' : 'apagado'}>
@@ -296,20 +299,22 @@ function ListaLotesMP({ lotes, esAdmin }: { lotes: LoteMP[]; esAdmin: boolean })
                       {l.numeroLote ? `lote ${l.numeroLote} · ` : ''}{cantidadMP(l)} · ingresó {diaLegible(l.fechaIngreso)}{l.compraId ? ' con una compra' : ''}
                     </div>
                     <div className="lot-sub lot-uso">{usoLoteMP(l)}</div>
+                    {/* En el celular no hay columna «Vence»: va acá, debajo de los datos del lote. */}
+                    <div className="lot-vence-cel">
+                      Vence {diaLegible(l.vencimiento)}{pronto && <span className="lot-pronto"> · {pronto}</span>}
+                    </div>
                     <Link className="btn-discreto chico" to={enlaceTrazaMP(l.id)}>Ver trazabilidad</Link>
                   </td>
-                  <td className={l.disponible ? '' : 'apagado'}>
+                  <td className={`lot-col-vence${l.disponible ? '' : ' apagado'}`}>
                     {diaLegible(l.vencimiento)}
-                    {l.disponible && faltan <= DIAS_AVISO_VENCIMIENTO && (
-                      <div className="lot-sub lot-pronto">{faltan === 0 ? 'vence hoy' : faltan === 1 ? 'vence mañana' : `en ${faltan} días`}</div>
-                    )}
+                    {pronto && <div className="lot-sub lot-pronto">{faltan > 1 ? `en ${faltan} días` : pronto}</div>}
                   </td>
                   <td>
                     <EstadoLoteMP lote={l} />
                     {esAdmin && !vencido(l, hoy) && !abierto && (
                       <div>
                         <BotonIcono
-                          icono={l.bloqueado ? 'candadoAbierto' : 'candado'} texto={l.bloqueado ? `Desbloquear ${l.insumo} ${l.numeroLote}` : `Bloquear ${l.insumo} ${l.numeroLote}`}
+                          icono={l.bloqueado ? 'candadoAbierto' : 'candado'} texto={l.bloqueado ? `Desbloquear ${l.insumo} ${l.numeroLote}` : `Bloquear ${l.insumo} ${l.numeroLote}`} palabra={l.bloqueado ? 'Desbloquear' : 'Bloquear'}
                           tono={l.bloqueado ? 'positivo' : 'peligro'}
                           onClick={() => { setConfirmando(l.id); setAviso(null); cambiar.limpiarError() }}
                         />
@@ -330,7 +335,7 @@ function ListaLotesMP({ lotes, esAdmin }: { lotes: LoteMP[]; esAdmin: boolean })
                         <button type="button" className="btn-primario" disabled={cambiar.enviando} onClick={() => void confirmar(l)}>
                           {cambiar.enviando ? 'Guardando…' : l.bloqueado ? 'Sí, desbloquear' : 'Sí, bloquear'}
                         </button>
-                        <BotonIcono icono="cancelar" texto="Cancelar" disabled={cambiar.enviando} onClick={() => setConfirmando(null)} />
+                        <BotonIcono icono="cancelar" texto="Cancelar" palabra="Cancelar" disabled={cambiar.enviando} onClick={() => setConfirmando(null)} />
                       </div>
                     </td>
                   </tr>

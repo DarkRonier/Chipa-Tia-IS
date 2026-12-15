@@ -164,14 +164,30 @@ button.stk-item-nuevo { border-style: dashed; color: var(--marca-texto); font-we
 
 .stk-general-dep {
   font: inherit; color: var(--marca-texto); background: none; border: none; padding: 0.2rem 0; cursor: pointer;
-  display: inline-flex; align-items: center; gap: 0.3rem; text-align: right; min-height: 32px;
+  display: inline-flex; align-items: center; gap: 0.3rem; text-align: right; min-height: 44px;
 }
 .stk-general-dep:hover { color: var(--texto); }
 .stk-general-dep:focus-visible { outline: 3px solid var(--acento); outline-offset: 2px; border-radius: 4px; }
 @media (max-width: 639px) {
   .tabla.stk-general .stk-general-prod { min-width: 130px; max-width: 160px; }
   .tabla.stk-general td.num { min-width: 64px; }
+  /* M5: en el celular el Total también queda fijo, a la derecha. */
+  .tabla.stk-general .stk-total-col { position: sticky; right: 0; z-index: 1; background: var(--superficie); box-shadow: -1px 0 0 var(--borde); }
+  .tabla.stk-general thead .stk-total-col { background: var(--neutro); }
 }
+/* M5: señal de que la tabla sigue a la derecha (se va cuando se llega al final). */
+.stk-general-envoltura { position: relative; }
+@media (max-width: 639px) {
+  .stk-general-envoltura.sigue .tabla.stk-general .stk-total-col { box-shadow: -7px 0 8px -5px rgba(0, 0, 0, 0.35); }
+  .stk-general-envoltura.sigue.con-total::after { display: none; }
+}
+.stk-general-envoltura.sigue::after {
+  content: ''; position: absolute; top: 0; bottom: 1rem; right: 0; width: 18px; pointer-events: none; border-radius: 0 12px 12px 0;
+  background: linear-gradient(to right, transparent, rgba(0, 0, 0, 0.18));
+}
+.stk-desliza { display: flex; align-items: center; gap: 0.3rem; margin: 0 0 0.35rem; font-weight: 600; color: var(--marca-texto); }
+/* M1: de qué lotes sale lo que se saca o se envía. */
+.aviso-lotes { background: var(--aviso); color: var(--texto); border-radius: 8px; padding: 0.5rem 0.7rem; margin: 0.4rem 0; font-size: 0.9rem; }
 .stk-general-filtros { display: grid; gap: 0.6rem; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin-bottom: 0.6rem; }
 .stk-general-filtros .campo:first-child { grid-column: 1 / -1; }
 .stk-general-filtros input, .stk-general-filtros select { min-width: 0; }

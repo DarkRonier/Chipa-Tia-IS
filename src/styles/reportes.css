@@ -18,6 +18,9 @@
 .rep-seccion > h2 { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
 .rep-seccion > h2 .chico { font-weight: 400; }
 .tabla.rep-tabla { margin-bottom: 0.25rem; }
+.rep-marco { position: relative; overflow-x: auto; border-radius: 12px; box-shadow: var(--sombra); margin-bottom: 0.25rem; }
+.rep-marco > .tabla.rep-tabla { box-shadow: none; margin-bottom: 0; }
+@media print { .rep-marco { overflow: visible; box-shadow: none; border-radius: 0; } }
 .tabla.rep-tabla th.num { white-space: normal; }
 .tabla .rep-grupo td { background: var(--marca-claro); font-weight: 600; color: var(--texto); }
 .tabla .rep-total td { font-weight: 700; border-bottom: none; }

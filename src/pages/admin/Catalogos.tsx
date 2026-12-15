@@ -59,9 +59,8 @@ function Categorias({ sectores }: { sectores: Sector[] }) {
   return (
     <>
       <p className="suave">
-        Cada producto puede tener una categoría (por ejemplo, «Bebidas» o «Insumos de limpieza»). Los sectores marcados en
-        una categoría pueden cargar compras de los productos de su sector con esa categoría. El supervisor y el
-        administrador compran cualquier producto.
+        Cada producto puede tener una categoría (por ejemplo, «Bebidas» o «Insumos de limpieza»). Los sectores marcados
+        pueden comprar cualquier producto de esa categoría. El supervisor y el administrador compran cualquier producto.
       </p>
       <ConDatos consulta={c}>
         {(lista) => (

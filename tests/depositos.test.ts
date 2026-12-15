@@ -46,8 +46,8 @@ describe('catálogo de depósitos', () => {
       [],
     ])
     expect(r.body.every((d) => d.maquina === null)).toBe(true)
-    // El cajero también los ve (cuánto hay y cuánto se vendió).
-    expect((await p.pedir(await p.entrar('cajero'), 'GET', '/stock?todos=1')).status).toBe(200)
+    // Las cajas ya no ven Stock (revisión del 30/11): el «Quedan N» les llega con /ventas/productos.
+    expect((await p.pedir(await p.entrar('cajero'), 'GET', '/stock?todos=1')).status).toBe(403)
     expect((await p.pedir(cocina, 'POST', '/depositos', { nombre: 'Cámara 2' })).status).toBe(403)
     expect((await p.pedir(cocina, 'PATCH', '/depositos/frio', { nombre: 'Heladera' })).status).toBe(403)
     const admin = await p.entrar('admin')
@@ -188,7 +188,7 @@ describe('stock por depósito, sin separar por sector', () => {
     await cargar(p, admin, EMPANADA, 4, 'frio')
     await cargar(p, admin, CHIPA, 6, 'frio', 'chiperia', 'CH-261101-1')
     const buffet = (await p.pedir<Producto>(admin, 'POST', '/productos', {
-      sector: 'cocina', nombre: 'Buffet por kilo', unidad: 'kg', sinStock: true, subcategoria: 'Comedor', precioVenta: 60000,
+      sector: 'cocina', nombre: 'Buffet de prueba', unidad: 'kg', sinStock: true, subcategoria: 'Comedor', precioVenta: 60000,
     })).body
     expect(buffet).toMatchObject({ sinStock: true, subcategoria: 'Comedor', unidad: 'kg', categoriaId: 'cat-otros' })
     const cocina = await p.entrar('cocina')
@@ -252,7 +252,7 @@ describe('sacar para la venta y envíos', () => {
     // Desde un depósito de venta, no.
     expect((await p.pedir(cocina, 'POST', '/envios', { ...envio, desde: 'venta' })).status).toBe(400)
     expect(await fila(p, cocina, 'cocina', EMPANADA)).toMatchObject({ total: 7, porDeposito: { frio: 3, venta: 4 } })
-    const resumen = await p.pedir(await p.entrar('cajero'), 'GET', '/envios')
+    const resumen = await p.pedir(admin, 'GET', '/envios')
     expect(resumen.status).toBe(200)
     expect(resumen.body.map((e: any) => [e.sucursalId, e.productoId, e.cantidad, e.envios])).toEqual([
       ['suc-centro', EMPANADA, 4, 2],
@@ -266,7 +266,7 @@ describe('lo vendido', () => {
     const p = await nuevaPrueba()
     const admin = await p.entrar('admin')
     const buffet = (await p.pedir<Producto>(admin, 'POST', '/productos', {
-      sector: 'cocina', nombre: 'Buffet por kilo', unidad: 'kg', sinStock: true, precioVenta: 1000,
+      sector: 'cocina', nombre: 'Buffet de prueba', unidad: 'kg', sinStock: true, precioVenta: 1000,
     })).body
     await cargar(p, admin, EMPANADA, 5, 'venta')
     await p.pedir(admin, 'PATCH', `/productos/${EMPANADA}`, { precioVenta: 2000 })
@@ -278,8 +278,8 @@ describe('lo vendido', () => {
     expect(venta.status, JSON.stringify(venta.body)).toBe(200)
     // El buffet no mueve stock; la empanada sí.
     expect(await p.sql(`SELECT 1 FROM movimientos WHERE producto_id = '${buffet.id}'`)).toEqual([])
-    expect(await fila(p, cajero, 'cocina', EMPANADA)).toMatchObject({ porDeposito: { venta: 3 } })
-    const vendido = await p.pedir(cajero, 'GET', '/stock/vendido')
+    expect(await fila(p, admin, 'cocina', EMPANADA)).toMatchObject({ porDeposito: { venta: 3 } })
+    const vendido = await p.pedir(admin, 'GET', '/stock/vendido')
     expect(vendido.status).toBe(200)
     expect(vendido.body.map((v: any) => [v.productoId, v.depositoId, v.cantidad]).sort()).toEqual([
       [buffet.id, 'venta', 3], [EMPANADA, 'venta', 2],
