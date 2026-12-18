@@ -27,7 +27,7 @@ describe('purga para la entrega', () => {
     expect(p.d1.db.exec('PRAGMA foreign_key_check')).toEqual([])
 
     for (const t of ['limpiezas', 'limpieza_marcas', 'lecturas', 'incidencias', 'movimientos', 'producciones', 'produccion_items',
-      'lotes_chipa', 'lote_chipa_mp', 'lotes_mp', 'compras', 'compra_items', 'pagos_proveedor', 'ventas', 'venta_items',
+      'lotes_chipa', 'lote_mp_usos', 'lotes_proveedor', 'lotes_mp', 'compras', 'compra_items', 'pagos_proveedor', 'ventas', 'venta_items',
       'venta_pagos', 'facturas', 'cajas', 'caja_movimientos', 'arqueos', 'ie_movimientos', 'auditoria']) {
       expect(await cuenta(t), t).toBe(0)
     }

@@ -1,5 +1,5 @@
-// E06: trazabilidad de Chipería. Desde un lote de materia prima hasta las sucursales donde terminó,
-// desde un lote de chipa (de qué materia prima salió y adónde fue) y desde una sucursal de vuelta a la
+// E06: trazabilidad de los sectores con lotes (CH, CS, PN). Desde un lote de materia prima (del proveedor) hasta las
+// sucursales donde terminó, desde un lote producido (de qué materia prima salió y adónde fue) y desde una sucursal de vuelta a la
 // materia prima. Acepta ?mp=, ?lote= y ?sucursal= (con ?desde= y ?hasta=) para que otras pantallas enlacen acá.
 import { cifra } from '../../shared/dinero'
 import { useEffect, useState, type FormEvent } from 'react'
@@ -18,13 +18,13 @@ import {
   type LoteChipa, type LoteMP, type Movimiento, type Sucursal,
   type TrazabilidadLote, type TrazabilidadMP, type TrazabilidadSucursal,
 } from '../../shared/tipos'
-import { cantidadMP, enlaceTrazaLote, enlaceTrazaMP, EstadoLoteMP, usoLoteMP, vencido } from './Lotes'
+import { cantidadMP, enlaceTrazaLote, enlaceTrazaMP, EstadoLoteMP, usoLoteMP } from './Lotes'
 import '../../styles/lotes.css'
 
 type Modo = 'mp' | 'lote' | 'sucursal'
 const MODOS: { id: Modo; nombre: string }[] = [
   { id: 'mp', nombre: 'Materia prima' },
-  { id: 'lote', nombre: 'Lote de chipa' },
+  { id: 'lote', nombre: 'Lote producido' },
   { id: 'sucursal', nombre: 'Sucursal' },
 ]
 
@@ -46,7 +46,7 @@ export default function Trazabilidad() {
   return (
     <>
       <Volver titulo="Trazabilidad" a={inicioDe(usuario.rol)} icono={<IconoTrazabilidad />} />
-      {puede(usuario, 'trazabilidad.ver') ? <PantallaTrazabilidad /> : <Aviso>Los lotes y la trazabilidad son solo de Chipería.</Aviso>}
+      {puede(usuario, 'trazabilidad.ver') ? <PantallaTrazabilidad /> : <Aviso>Los lotes y la trazabilidad son de Chipería, Chipitas y Panadería.</Aviso>}
     </>
   )
 }
@@ -137,14 +137,14 @@ function Destinos({ envios }: { envios: Movimiento[] }) {
 function Cifras({ lote }: { lote: LoteChipa }) {
   return (
     <div className="lot-cifras">
-      <span>Horno <strong>{lote.horno}</strong></span>
-      <span>Congelador <strong>{lote.congelador}</strong></span>
+      <span>A la venta <strong>{lote.horno}</strong></span>
+      <span>Guardado <strong>{lote.congelador}</strong></span>
       <span>Queda <strong>{lote.stock}</strong></span>
     </div>
   )
 }
 
-const datosLote = (l: LoteChipa) => (l.produccionId ? `${diaLegible(l.dia)} · amasada ${l.amasada}` : `desde ${diaLegible(l.dia)} · sin registro de producción`)
+const datosLote = (l: LoteChipa) => (l.produccionId ? `${diaLegible(l.dia)} · lote ${l.amasada} del día` : `desde ${diaLegible(l.dia)} · sin registro de producción`)
 
 function MateriaPrimaDe({ lote }: { lote: Pick<LoteChipa, 'lotesMP'> }) {
   if (!lote.lotesMP.length) return <p className="suave chico">Sin materia prima registrada.</p>
@@ -162,7 +162,7 @@ function MateriaPrimaDe({ lote }: { lote: Pick<LoteChipa, 'lotesMP'> }) {
 
 function nombreOpcion(l: LoteMP) {
   if (l.disponible) return l.descripcion
-  return `${l.descripcion} (${[vencido(l) && 'vencido', l.bloqueado && 'bloqueado'].filter(Boolean).join(', ')})`
+  return `${l.descripcion} (${[l.bloqueado && 'bloqueado', l.agotado && 'agotado'].filter(Boolean).join(', ')})`
 }
 
 function DesdeMP({ id, elegir }: { id: string; elegir: (id: string) => void }) {
@@ -199,13 +199,12 @@ function CadenaMP({ t }: { t: TrazabilidadMP }) {
         <div className="lot-cifras">
           <span><strong>{cantidadMP(l)}</strong></span>
           <span>ingresó {diaLegible(l.fechaIngreso)}{l.compraId ? ' con una compra' : ''}</span>
-          <span>vence {diaLegible(l.vencimiento)}</span>
         </div>
         <p className="suave chico">{usoLoteMP(l)}</p>
       </section>
-      <div className="lot-flecha">Se usó en {plural(t.lotesChipa.length, 'lote de chipa', 'lotes de chipa')}</div>
+      <div className="lot-flecha">Se usó en {plural(t.lotesChipa.length, 'lote producido', 'lotes producidos')}</div>
       {t.lotesChipa.length === 0 ? (
-        <p className="lot-vacio">Este lote todavía no se usó en ninguna amasada.</p>
+        <p className="lot-vacio">Este lote todavía no se usó en ninguna producción con lote.</p>
       ) : (
         <>
           <div className="lot-grupo">
@@ -213,7 +212,7 @@ function CadenaMP({ t }: { t: TrazabilidadMP }) {
               const envios = t.envios.filter((m) => m.lote === lc.codigo)
               const uso = lc.lotesMP.find((mp) => mp.id === l.id)
               return (
-                <section key={lc.id} className="tarjeta lot-paso" aria-label={`Lote de chipa ${lc.codigo}`}>
+                <section key={lc.id} className="tarjeta lot-paso" aria-label={`Lote ${lc.codigo}`}>
                   <div className="lot-cabeza">
                     <Link className="lot-codigo btn-discreto chico" to={enlaceTrazaLote(lc.codigo)}>Lote {lc.codigo}</Link>
                     <span className="suave chico">{datosLote(lc)}</span>
@@ -238,7 +237,7 @@ function CadenaMP({ t }: { t: TrazabilidadMP }) {
   )
 }
 
-// ---------- Desde un lote de chipa ----------
+// ---------- Desde un lote producido ----------
 
 function DesdeLote({ codigo, buscar }: { codigo: string; buscar: (c: string) => void }) {
   const [texto, setTexto] = useState(codigo)
@@ -254,7 +253,7 @@ function DesdeLote({ codigo, buscar }: { codigo: string; buscar: (c: string) => 
     <>
       <form className="lot-buscar" onSubmit={enviar}>
         <label className="campo">
-          <span>Código del lote de chipa</span>
+          <span>Código del lote (CH, CS o PN)</span>
           <input value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Ej.: CH-261010-1" list="lot-codigos"
             autoComplete="off" autoCapitalize="characters" spellCheck={false} />
           <datalist id="lot-codigos">{(recientes.datos ?? []).map((l) => <option key={l.id} value={l.codigo} />)}</datalist>
@@ -279,14 +278,14 @@ function CadenaLote({ t }: { t: TrazabilidadLote }) {
   const { lote, produccion } = t
   return (
     <>
-    <ParaImprimir titulo={`Trazabilidad del lote ${lote.codigo}`} que={`lote ${lote.codigo}`} detalle="Lote de chipa: de qué materia prima salió y adónde fue" />
+    <ParaImprimir titulo={`Trazabilidad del lote ${lote.codigo}`} que={`lote ${lote.codigo}`} detalle="Lote producido: de qué materia prima salió y adónde fue" />
     <div className="lot-cadena">
       <section className="tarjeta lot-paso" aria-label="Materia prima usada">
         <p className="lot-titulo-seccion">Materia prima usada</p>
         <MateriaPrimaDe lote={lote} />
       </section>
       <div className="lot-flecha">Con eso se hizo</div>
-      <section className="tarjeta lot-paso principal" aria-label={`Lote de chipa ${lote.codigo}`}>
+      <section className="tarjeta lot-paso principal" aria-label={`Lote ${lote.codigo}`}>
         <div className="lot-cabeza">
           <h3 className="lot-codigo">Lote {lote.codigo}</h3>
           <span className="suave chico">{datosLote(lote)}</span>
@@ -298,7 +297,7 @@ function CadenaLote({ t }: { t: TrazabilidadLote }) {
               {produccion.corregidoEn && ` · corregido por ${produccion.corregidoPorNombre ?? 'el administrador'} el ${fechaHoraPY(produccion.corregidoEn)}`}
             </p>
             <table className="tabla">
-              <thead><tr><th>Producto</th><th className="num">Horno</th><th className="num">Congelador</th></tr></thead>
+              <thead><tr><th>Producto</th><th className="num">A la venta</th><th className="num">Guardado</th></tr></thead>
               <tbody>
                 {produccion.items.map((i) => (
                   <tr key={i.productoId}><td>{i.productoNombre}</td><td className="num">{cifra(i.cocinado)}</td><td className="num">{cifra(i.guardado)}</td></tr>
@@ -400,22 +399,22 @@ function CadenaSucursal({ t, desde, hasta }: { t: TrazabilidadSucursal; desde: s
           {!t.sucursal.activo && <span className="lot-estado bloqueado">Desactivada</span>}
         </div>
         <div className="lot-cifras">
-          <span>Recibió <strong>{cifra(total)}</strong> chipas</span>
+          <span>Recibió <strong>{cifra(total)}</strong> unidades</span>
           <span><strong>{t.envios.length}</strong> {t.envios.length === 1 ? 'envío' : 'envíos'}</span>
           <span>de <strong>{grupos.size}</strong> {grupos.size === 1 ? 'lote' : 'lotes'}</span>
         </div>
       </section>
       {t.envios.length === 0 ? (
-        <p className="lot-vacio">No hay envíos de chipa a esta sucursal{conFechas ? ' en estas fechas' : ''}.</p>
+        <p className="lot-vacio">No hay envíos con lote a esta sucursal{conFechas ? ' en estas fechas' : ''}.</p>
       ) : (
         <>
-          <div className="lot-flecha arriba">Vino de estos lotes de chipa</div>
+          <div className="lot-flecha arriba">Vino de estos lotes</div>
           <div className="lot-grupo">
             {[...grupos].map(([codigo, envios]) => {
               const lc = t.lotesChipa.find((l) => l.codigo === codigo)
               const recibido = envios.reduce((s, m) => s - m.cantidad, 0)
               return (
-                <section key={codigo} className="tarjeta lot-paso" aria-label={`Lote de chipa ${codigo}`}>
+                <section key={codigo} className="tarjeta lot-paso" aria-label={`Lote ${codigo}`}>
                   <div className="lot-cabeza">
                     {codigo ? <Link className="lot-codigo btn-discreto chico" to={enlaceTrazaLote(codigo)}>Lote {codigo}</Link> : <span className="lot-codigo">Sin lote</span>}
                     <span>recibió <strong>{recibido}</strong></span>

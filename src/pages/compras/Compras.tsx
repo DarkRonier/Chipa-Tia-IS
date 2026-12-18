@@ -249,9 +249,9 @@ export function NuevaCompra() {
         return setAviso(`${nombre} se vende por unidad: cargá un número entero.`)
       }
       if (r.precio <= 0) { enfocar(`precio-${r.clave}`); return setAviso(`Cargá el precio de ${nombre}.`) }
-      // El mismo producto va en dos renglones solo si entra en depósitos de venta distintos (o, la materia prima, con lotes distintos).
+      // El mismo producto va en dos renglones solo si entra en depósitos de venta distintos.
       const p = porId.get(r.productoId)
-      const repetido = p && usados.find((o) => o !== r && o.productoId === r.productoId && o.lote.trim().toUpperCase() === r.lote.trim().toUpperCase()
+      const repetido = p && usados.find((o) => o !== r && o.productoId === r.productoId
         && (p.tipo !== 'reventa' || o.deposito === r.deposito))
       if (p && repetido && usados.indexOf(repetido) < usados.indexOf(r)) {
         enfocar(`cant-${r.clave}`)
@@ -259,10 +259,6 @@ export function NuevaCompra() {
         return setAviso(destino
           ? `${nombre} está dos veces para ${destino}: juntá las cantidades en un solo renglón o elegí otro depósito en «Entra en».`
           : `${nombre} está repetido en la compra: juntá las cantidades en un solo renglón.`)
-      }
-      if (r.productoId && porId.get(r.productoId)?.loteMP && !r.vence) {
-        enfocar(`vence-${r.clave}`)
-        return setAviso(`Cargá cuándo vence ${nombre}: con eso queda su lote en «Materia prima y lotes».`)
       }
     }
     const r = await guardar.ejecutar({
@@ -276,8 +272,6 @@ export function NuevaCompra() {
         detalle: x.productoId ? null : x.detalle.trim(),
         cantidad: cantidadDe(x),
         precioUnitario: x.precio,
-        lote: x.lote || null,
-        vencimiento: porId.get(x.productoId)?.loteMP ? x.vence || null : null,
         depositoId: porId.get(x.productoId)?.tipo === 'reventa' ? x.deposito || null : null,
       })),
     })
@@ -439,19 +433,11 @@ export function NuevaCompra() {
                       </div>
                     </div>
                   )}
-                  {p.conLotes && <>
-                  <label className="campo">
-                    <span>{p.loteMP ? 'N° de lote' : 'Lote'} <span className="opcional">{p.loteMP ? 'si el envase lo trae' : 'opcional'}</span></span>
-                    <input value={r.lote} maxLength={40} onChange={(e) => cambiar(r.clave, { lote: e.target.value })} />
-                  </label>
                   {p.loteMP && (
-                    <label className="campo">
-                      <span>Vence</span>
-                      <input id={`vence-${r.clave}`} type="date" value={r.vence} min={hoy} required onChange={(e) => cambiar(r.clave, { vence: e.target.value })} />
-                    </label>
+                    <span className="suave chico">
+                      Entra con el lote del proveedor: {proveedor?.codigo ? `${proveedor.codigo}-${hoy.slice(2).replaceAll('-', '')}-…` : `VAR-${hoy.slice(2).replaceAll('-', '')}`} (el mismo para toda esta factura).
+                    </span>
                   )}
-                  {p.loteMP && <span className="suave chico">Queda como lote de materia prima, para elegirlo en la amasada.</span>}
-                  </>}
                 </div>
               )}
             </div>
@@ -764,13 +750,28 @@ function Pagos({ compra }: { compra: Compra }) {
 
 // ---------- Proveedores ----------
 
-interface DatosProveedor { nombre: string; ruc: string; telefono: string; notas: string }
-const VACIO: DatosProveedor = { nombre: '', ruc: '', telefono: '', notas: '' }
+interface DatosProveedor { nombre: string; codigo: string; ruc: string; telefono: string; notas: string }
+const VACIO: DatosProveedor = { nombre: '', codigo: '', ruc: '', telefono: '', notas: '' }
+
+/** Las 3 primeras letras del nombre, sin acentos ni Ñ: «Lácteos Trébol» → LAC. */
+const codigoSugerido = (nombre: string) =>
+  nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3)
 
 function CamposProveedor({ d, set }: { d: DatosProveedor; set: (d: DatosProveedor) => void }) {
+  // Mientras no se toque el código, sigue al nombre.
+  const [tocado, setTocado] = useState(!!d.codigo)
   return (
     <>
-      <label className="campo"><span>Nombre</span><input value={d.nombre} maxLength={100} required autoFocus onChange={(e) => set({ ...d, nombre: e.target.value })} /></label>
+      <label className="campo"><span>Nombre</span><input value={d.nombre} maxLength={100} required autoFocus
+        onChange={(e) => set({ ...d, nombre: e.target.value, ...(tocado ? {} : { codigo: codigoSugerido(e.target.value) }) })} /></label>
+      <label className="campo">
+        <span>Código de lote (3 letras)</span>
+        <input value={d.codigo} maxLength={3} required autoCapitalize="characters" spellCheck={false} placeholder="LAC"
+          onChange={(e) => { setTocado(true); set({ ...d, codigo: e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) }) }} />
+        <span className="suave chico">
+          Va en los lotes de lo que trae: {d.codigo.length === 3 ? d.codigo : 'LAC'}-AAMMDD-1, -2… (una por factura del día, hasta 9). VAR es para lo que entra sin proveedor.
+        </span>
+      </label>
       <label className="campo"><span>RUC <span className="opcional">opcional</span></span><input value={d.ruc} maxLength={30} onChange={(e) => set({ ...d, ruc: e.target.value })} /></label>
       <label className="campo"><span>Teléfono <span className="opcional">opcional</span></span><input value={d.telefono} maxLength={40} onChange={(e) => set({ ...d, telefono: e.target.value })} /></label>
       <label className="campo"><span>Notas <span className="opcional">opcional</span></span><textarea value={d.notas} maxLength={300} rows={3} onChange={(e) => set({ ...d, notas: e.target.value })} /></label>
@@ -799,7 +800,7 @@ function Proveedores() {
         {(lista) => {
           if (!lista.length) return <p className="suave">Todavía no hay proveedores. Agregá el primero con «+ Nuevo proveedor».</p>
           const q = normalizar(busca)
-          const vistos = q ? lista.filter((p) => normalizar([p.nombre, p.ruc, p.telefono, p.notas].join(' ')).includes(q)) : lista
+          const vistos = q ? lista.filter((p) => normalizar([p.nombre, p.codigo, p.ruc, p.telefono, p.notas].join(' ')).includes(q)) : lista
           const conSaldo = lista.some((p) => p.saldo !== null)
           return (
             <>
@@ -814,7 +815,7 @@ function Proveedores() {
                   <table className="tabla tabla-tarjetas">
                     <thead>
                       <tr>
-                        <th>Proveedor</th><th>RUC</th><th>Teléfono</th><th>Notas</th>
+                        <th>Proveedor</th><th>Código</th><th>RUC</th><th>Teléfono</th><th>Notas</th>
                         {conSaldo && <th className="num">Se le debe</th>}
                         <th className="acciones"><span className="solo-lector">Acciones</span></th>
                       </tr>
@@ -845,6 +846,7 @@ function FilaProveedor({ p, conSaldo, conCuenta, abrir }: {
   return (
     <tr className={p.activo ? '' : 'apagado'}>
       <td data-etiqueta="Proveedor"><strong>{p.nombre}</strong>{!p.activo && <span className="etiqueta apagada">Desactivado</span>}</td>
+      <td data-etiqueta="Código" className="sin-cortar">{p.codigo ? <strong>{p.codigo}</strong> : <span className="error">Falta</span>}</td>
       <td data-etiqueta="RUC" className={p.ruc ? 'sin-cortar' : 'vacia'}>{p.ruc || nada}</td>
       <td data-etiqueta="Teléfono" className={p.telefono ? 'sin-cortar' : 'vacia'}>{p.telefono || nada}</td>
       <td data-etiqueta="Notas" className={`texto-largo${p.notas ? '' : ' vacia'}`}>{p.notas || nada}</td>
@@ -869,7 +871,7 @@ function FilaProveedor({ p, conSaldo, conCuenta, abrir }: {
 /** Alta y edición de un proveedor, en ventana. */
 function ModalProveedor({ original, alCerrar, alGuardar }: { original?: Proveedor; alCerrar: () => void; alGuardar: (texto: string) => void }) {
   const [d, setD] = useState<DatosProveedor>(original
-    ? { nombre: original.nombre, ruc: original.ruc, telefono: original.telefono, notas: original.notas }
+    ? { nombre: original.nombre, codigo: original.codigo, ruc: original.ruc, telefono: original.telefono, notas: original.notas }
     : VACIO)
   const guardar = useAccion((datos: DatosProveedor) =>
     original ? patch<Proveedor>(`/proveedores/${original.id}`, datos) : post<Proveedor>('/proveedores', datos))

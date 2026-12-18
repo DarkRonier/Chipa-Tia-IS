@@ -1,5 +1,5 @@
-// C01–C03, E02–E04: el operador carga en un solo registro lo que usó (ENTRA: materia prima, o en Chipería sus lotes) y
-// lo que salió (SALE: cada producto con su destino, un depósito de venta o uno frío). En Chipería el sistema le devuelve
+// C01–C03, E02–E04: el operador carga en un solo registro lo que usó (ENTRA: materia prima, o en los sectores con lotes sus lotes) y
+// lo que salió (SALE: cada producto con su destino, un depósito de venta o uno frío). En los sectores con lotes (CH, CS, PN) el sistema le devuelve
 // el código del lote de chipa. Pantalla en tres columnas pensada para tablet (Mati, 2026-12-18).
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -44,7 +44,7 @@ type Tabla = 'entra' | 'sale'
 // productos por categoría y a la derecha lo que SALE (el resultado), cada fila con su destino. Se toca una de las dos
 // tablas para elegir dónde se agrega lo que se toca en el medio; lo que no corresponde se bloquea con un aviso.
 function Formulario() {
-  const { id: sector, conLotes } = useSectorActivo()
+  const { id: sector, conLotes, nombre: nombreSector, prefijoLote } = useSectorActivo()
   const hoy = diaPY()
   // Lo que el sector elabora y compra, más toda la materia prima (para «Entra»).
   const productos = useConsulta<Producto[]>('/productos', { sector, materiaPrima: 'todas' })
@@ -83,6 +83,7 @@ function Formulario() {
   }
   const amasadas = (deHoy.datos ?? []).map((p) => p.lote?.amasada ?? 0)
   const proximaAmasada = deHoy.datos ? Math.max(0, ...amasadas) + 1 : null
+  const proximoLote = proximaAmasada !== null && prefijoLote ? `${prefijoLote}-${hoy.slice(2).replaceAll('-', '')}-${proximaAmasada}` : null
   const recibe = (depositoId: string, p: Producto) => p.sinStock || !!depositos.venta.find((d) => d.id === depositoId)?.categorias.includes(categoriaDe(p))
   /** Si el destino de venta no recibe la categoría del producto, el texto que lo dice; si no, null. */
   const problemaDestino = (f: FilaSale): string | null => {
@@ -97,7 +98,7 @@ function Formulario() {
     setAviso(null)
     if (tabla === 'entra') {
       if (p.tipo !== 'materia_prima') return avisar(`«${p.nombre}» no es materia prima: no va en ENTRA. Para el resultado, tocá la tabla SALE.`)
-      if (conLotes) return avisar(`En Chipería lo usado se elige por lote: entrá a «Materia prima» y tocá el lote de ${p.nombre}.`)
+      if (conLotes) return avisar(`En ${nombreSector || 'este sector'} lo usado se elige por lote: entrá a «Materia prima» y tocá el lote de ${p.nombre}.`)
       if (entra.some((f) => f.id === p.id)) return avisar(`«${p.nombre}» ya está en ENTRA.`)
       setEntra((x) => [...x, { id: p.id, cantidad: '' }])
       return
@@ -228,7 +229,7 @@ function Formulario() {
             <div className="prod-lote">
               <span>Lote</span>
               <strong>{listo.lote.codigo}</strong>
-              <span className="suave chico">amasada N° {listo.lote.amasada} de hoy</span>
+              <span className="suave chico">lote N° {listo.lote.amasada} de hoy</span>
             </div>
           )}
           <ul>
@@ -279,7 +280,7 @@ function Formulario() {
             <strong>ENTRA · Lo usado</strong>
             <span>{tabla === 'entra' ? '● agregando acá' : 'tocá para agregar acá'}</span>
           </button>
-          {conLotes && proximaAmasada !== null && <p className="suave chico prod-tabla-nota">Amasada N° {proximaAmasada} de hoy · lotes de materia prima</p>}
+          {conLotes && proximoLote && <p className="suave chico prod-tabla-nota">Va a quedar como lote {proximoLote} · elegí los lotes de materia prima</p>}
           <div className="prod-tabla-cuerpo">
             {entra.length === 0 ? (
               <p className="suave prod-vacia">
@@ -467,7 +468,7 @@ function Formulario() {
       {confirmando && (
         <Modal titulo="¿Guardar esta producción?" alCerrar={() => { if (!guardarProduccion.enviando) setConfirmando(false) }}>
           <div className="prod-resumen">
-            <p>{NOMBRE_TURNO[turno]}{conLotes && proximaAmasada !== null ? ` · amasada N° ${proximaAmasada}` : ''}</p>
+            <p>{NOMBRE_TURNO[turno]}{conLotes && proximoLote ? ` · lote ${proximoLote}` : ''}</p>
             <h3 className="prod-resumen-entra">Entra (se descuenta)</h3>
             <ul>{entra.map((f) => <li key={f.id}>{nombreFilaEntra(f)}: {cantidadConUnidad(cantidadEntra(f)!, unidadFilaEntra(f))}</li>)}</ul>
             <h3 className="prod-resumen-sale">Sale (se suma)</h3>

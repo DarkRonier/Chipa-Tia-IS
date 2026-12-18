@@ -3,6 +3,7 @@
 // stock por tipo, lotes de Chipería, temperaturas fuera de rango, máquinas con fallas (lecturas, fallas e incidencias) y
 // limpiezas. La materia prima (kg, l…) va aparte de los productos y con su unidad: nunca se suman (revisión 2026-11-30, I2).
 // Lo usan GET /reportes, el resumen por correo (H04) y el Excel (H03, en el navegador).
+import { SECTORES_CON_LOTES } from '../shared/permisos'
 import type { Reporte, SectorId, TipoMovimiento } from '../shared/tipos'
 import { leerDepositos, leerLotesChipa } from './consultas'
 import { todas, una } from './db'
@@ -33,7 +34,7 @@ export async function armarReporte(db: BaseD1, p: PedidoReporte): Promise<Report
   const mov = periodo('m', p)
   const lim = periodo('l', p)
   const soloSector = p.sector ? 'WHERE m.sector = ?' : ''
-  const conLotes = !p.sector || p.sector === 'chiperia'
+  const conLotes = !p.sector || SECTORES_CON_LOTES.includes(p.sector)
 
   const [produccion, cargas, stock, envios, salidas, limpiezas, lotesChipa, lecturas, incidencias] = await Promise.all([
     todas<{ sector: SectorId; producto_id: string; nombre: string; cocinado: number; guardado: number }>(
@@ -108,7 +109,7 @@ export async function armarReporte(db: BaseD1, p: PedidoReporte): Promise<Report
         ORDER BY s.orden, a.orden, a.nombre`,
       ...lim.params,
     ),
-    conLotes ? leerLotesChipa(db, { desde: p.desde, hasta: p.hasta }) : Promise.resolve([]),
+    conLotes ? leerLotesChipa(db, { desde: p.desde, hasta: p.hasta }).then((ls) => ls.filter((l) => !p.sector || l.sector === p.sector)) : Promise.resolve([]),
     // Fuera de rango y con fallas en una sola consulta (el correo de los lunes arma tres reportes: menos de 50 consultas).
     leerLecturas(db, { sector: p.sector, desde: p.desde, hasta: p.hasta, paraReporte: true }),
     // I3: las fallas e incidencias que reporta el supervisor (o el sector): las del período y las de antes sin resolver.

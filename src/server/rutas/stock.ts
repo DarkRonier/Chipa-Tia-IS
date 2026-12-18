@@ -274,12 +274,12 @@ async function movimientosEnOrden(db: BaseD1, ids: string[]): Promise<Movimiento
   return ids.map((id) => leidos.get(id)!).filter(Boolean)
 }
 
-/** Orden de los lotes, el más viejo primero: día y amasada del lote (o de su código CH-AAMMDD-N). */
+/** Orden de los lotes, el más viejo primero: día y número del lote (o de su código CH/CS/PN-AAMMDD-N). */
 function claveLote(f: { lote: string; lote_dia: string | null; amasada: number | null; primera_dia: string; primera: string }) {
   let dia = f.lote_dia
   let amasada = f.amasada
   if (!dia) {
-    const m = /^CH-(\d{2})(\d{2})(\d{2})-(\d+)$/i.exec(f.lote)
+    const m = /^[A-Z]{2}-(\d{2})(\d{2})(\d{2})-(\d+)$/i.exec(f.lote)
     if (m) {
       dia = `20${m[1]}-${m[2]}-${m[3]}`
       amasada = Number(m[4])

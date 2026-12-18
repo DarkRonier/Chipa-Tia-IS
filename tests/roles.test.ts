@@ -39,13 +39,13 @@ describe('tabla de permisos', () => {
     expect(puede(q('cajero'), 'ventas.registrar')).toBe(true)
   })
 
-  it('los sectores siguen igual: cargan lo suyo, sin reportes, ventas ni administración; lotes solo Chipería', () => {
+  it('los sectores siguen igual: cargan lo suyo, sin reportes, ventas ni administración; lotes en Chipería, Chipitas y Panadería', () => {
     for (const s of ['chiperia', 'chipitas', 'panaderia', 'cocina'] as const) {
       for (const p of ['produccion.cargar', 'stock.mover', 'maquinas.lectura', 'limpieza.cargar'] as const) expect(puede(q(s), p)).toBe(true)
       for (const p of ['reportes.ver', 'ventas.registrar', 'caja.operar', 'usuarios.gestionar', 'stock.ajustar', 'compras.pagar'] as const) {
         expect(puede(q(s), p)).toBe(false)
       }
-      expect(puede(q(s), 'lotes.ver')).toBe(s === 'chiperia')
+      expect(puede(q(s), 'lotes.ver')).toBe(s !== 'cocina')
     }
   })
 
@@ -100,7 +100,7 @@ describe('supervisor', () => {
     expect(prod.body).toHaveLength(1)
     for (const ruta of [
       '/stock?sector=cocina', '/depositos', '/movimientos?sector=cocina', '/lecturas', '/incidencias', '/limpiezas',
-      '/limpieza/alertas', '/lotes-mp', '/lotes-chipa', '/lotes/alertas', '/reportes', '/reportes/serie', '/alertas',
+      '/limpieza/alertas', '/lotes-mp', '/lotes-chipa', '/reportes', '/reportes/serie', '/alertas',
     ]) {
       expect((await p.pedir(sup, 'GET', ruta)).status, ruta).toBe(200)
     }

@@ -35,14 +35,17 @@ describe('productor con varios sectores', () => {
     // Un sector ajeno en la cabecera no cuenta: vuelve al primero de los suyos.
     const ajeno = (await p.pedir<Producto[]>(t, 'GET', '/productos', undefined, { 'X-Sector': 'cocina' })).body
     expect(ajeno.filter((x) => x.tipo === 'elaborado').every((x) => x.sector === 'chipitas')).toBe(true)
-    // Ninguno de los dos es Chipería: sin lotes.
-    expect((await p.pedir(t, 'GET', '/lotes-mp')).status).toBe(403)
+    // Chipitas y Panadería llevan lotes (CS, PN): ve los lotes.
+    expect((await p.pedir(t, 'GET', '/lotes-mp')).status).toBe(200)
+    // Cocina no lleva lote.
+    expect((await p.pedir(await p.entrar('cocina'), 'GET', '/lotes-mp')).status).toBe(403)
   })
 
-  it('lotes y trazabilidad solo si uno de sus sectores es Chipería; el menú le ofrece elegir entre los suyos', () => {
+  it('lotes y trazabilidad si uno de sus sectores lleva lote (Chipería, Chipitas, Panadería); el menú le ofrece elegir entre los suyos', () => {
     const conChiperia = { rol: 'productor' as const, sectores: ['chiperia', 'cocina'] as const }
     expect(puede(conChiperia, 'lotes.ver')).toBe(true)
-    expect(puede({ rol: 'productor', sectores: ['chipitas', 'panaderia'] }, 'lotes.ver')).toBe(false)
+    expect(puede({ rol: 'productor', sectores: ['chipitas', 'panaderia'] }, 'lotes.ver')).toBe(true)
+    expect(puede({ rol: 'productor', sectores: ['cocina'] }, 'lotes.ver')).toBe(false)
     const sectores = [{ id: 'chipitas' as const, nombre: 'Chipitas' }, { id: 'panaderia' as const, nombre: 'Panadería' }]
     const grupos = menuDe({ rol: 'productor', sectores: ['chipitas', 'panaderia'] }, false, sectores)
     expect(grupos[0]).toMatchObject({ titulo: 'Mis sectores' })

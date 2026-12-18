@@ -6,8 +6,6 @@ import type { Alerta, TipoAlerta } from '../shared/alertas'
 import type { SectorId } from '../shared/tipos'
 
 const TITULO: Record<TipoAlerta, string> = {
-  lote_por_vencer: 'Por vencer',
-  lote_vencido: 'Vencido',
   limpieza_atrasada: 'Limpieza atrasada',
   temperatura_fuera_de_rango: 'Temperatura fuera de rango',
   incidencia_maquina: 'Máquina',
@@ -37,7 +35,7 @@ export default function Avisos({ sector, nombreSector, tipos }: { sector?: Secto
   return (
     <section className="avisos" aria-label="Avisos">
       {lista.map((a) => (
-        <Link key={`${a.tipo}-${a.texto}`} to={destino(a, admin)} className={`aviso-item ${a.tipo === 'lote_vencido' || a.tipo === 'incidencia_maquina' || a.tipo === 'temperatura_fuera_de_rango' || a.tipo === 'compra_vencida' ? 'grave' : ''}`}>
+        <Link key={`${a.tipo}-${a.texto}`} to={destino(a, admin)} className={`aviso-item ${a.tipo === 'incidencia_maquina' || a.tipo === 'temperatura_fuera_de_rango' || a.tipo === 'compra_vencida' ? 'grave' : ''}`}>
           <strong>{TITULO[a.tipo]}{admin && a.sector && nombreSector ? ` · ${nombreSector(a.sector)}` : ''}</strong>
           <span>{a.texto}</span>
         </Link>
