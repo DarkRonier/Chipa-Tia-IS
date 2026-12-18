@@ -135,7 +135,7 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
     admin: await entrar('admin'),
     supervisor: await entrar('supervisor'),
     chiperia: await entrar('chiperia'),
-    chipitas: await entrar('chipitas'),
+    chipitas: await entrar('sticks'),
     panaderia: await entrar('panaderia'),
     cocina: await entrar('cocina'),
   }

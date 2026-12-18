@@ -19,8 +19,8 @@ Hay dos formas de publicar el sistema. Las dos usan exactamente el mismo código
 ## 1. Demo en GitHub Pages
 
 La demo corre la API completa dentro del navegador (SQLite en WebAssembly), con datos de ejemplo y
-usuarios `chiperia`, `chipitas`, `panaderia`, `cocina` y `produccion` (Productor; el último en Chipitas y Panadería),
-`cajero`, `comedor` y `vendedor` (Vendedor del frente, del comedor y de las dos cajas), `supervisor`, `admin` y `dev`
+usuarios `chiperia`, `sticks` (Chipitas), `panaderia`, y `cocina` (Productor),
+`cajero` y `comedor` (Vendedor del frente y del comedor), `supervisor`, `admin` y `dev`
 (contraseña `1234`). Lo que se carga queda solo
 en ese navegador; para volver al estado inicial, borrar los datos del sitio en el navegador. La interfaz es la misma
 que la del sistema real y no muestra avisos de demo.

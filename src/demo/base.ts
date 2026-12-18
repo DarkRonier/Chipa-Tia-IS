@@ -12,14 +12,12 @@ export const CLAVE_DEMO = '1234'
 /** `alcance`: los sectores (productor) o las cajas (vendedor) que tiene permitidos. */
 export const USUARIOS_DEMO = [
   { id: 'usr-chiperia', nombre: 'Encargado Chipería', usuario: 'chiperia', rol: 'productor', alcance: ['chiperia'] },
-  { id: 'usr-chipitas', nombre: 'Encargado Chipitas', usuario: 'chipitas', rol: 'productor', alcance: ['chipitas'] },
+  { id: 'usr-chipitas', nombre: 'Encargado Chipitas', usuario: 'sticks', rol: 'productor', alcance: ['chipitas'] },
   { id: 'usr-panaderia', nombre: 'Encargado Panadería', usuario: 'panaderia', rol: 'productor', alcance: ['panaderia'] },
   { id: 'usr-cocina', nombre: 'Encargado Cocina', usuario: 'cocina', rol: 'productor', alcance: ['cocina'] },
-  { id: 'usr-produccion', nombre: 'Producción Chipitas y Panadería', usuario: 'produccion', rol: 'productor', alcance: ['chipitas', 'panaderia'] },
   { id: 'usr-supervisor', nombre: 'Supervisión', usuario: 'supervisor', rol: 'supervisor', alcance: [] },
   { id: 'usr-cajero', nombre: 'Caja', usuario: 'cajero', rol: 'vendedor', alcance: ['frente'] },
   { id: 'usr-comedor', nombre: 'Caja Comedor', usuario: 'comedor', rol: 'vendedor', alcance: ['comedor'] },
-  { id: 'usr-vendedor', nombre: 'Vendedor de las dos cajas', usuario: 'vendedor', rol: 'vendedor', alcance: ['frente', 'comedor'] },
   { id: 'usr-admin', nombre: 'Administración', usuario: 'admin', rol: 'admin', alcance: [] },
   { id: 'usr-dev', nombre: 'Dev', usuario: 'dev', rol: 'dev', alcance: [] },
 ] as const
