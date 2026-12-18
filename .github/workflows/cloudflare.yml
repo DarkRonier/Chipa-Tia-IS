@@ -17,7 +17,7 @@ on:
         type: boolean
         default: false
       clave_encargados:
-        description: 'Crear encargados de sector, supervisor, cajero y caja comedor con esta contraseña temporal (vacío = no crear)'
+        description: 'Crear productores de cada sector, supervisor, vendedores (frente y comedor) y dev con esta contraseña temporal (vacío = no crear)'
         type: string
         default: ''
       purgar_entrega:
