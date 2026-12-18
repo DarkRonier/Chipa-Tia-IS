@@ -234,7 +234,7 @@ describe('menores', () => {
     expect(producto.titulo).toBe('Creó un producto «Gaseosa»')
     const texto = [producto.titulo, ...producto.detalle].join(' ')
     expect(texto).not.toMatch(/[{}[\]]|categoriaId|subcategoria|sinStock|Sector|chipitas/)
-    expect(producto.detalle).toContain('Precio de venta: Gs. 8.000.')
+    expect(producto.detalle).toContain('Precio frente: Gs. 8.000.')
     expect(texto).not.toContain('reventa')
 
     const venta = describirCambio({ ...base, tabla: 'ventas', accion: 'anular', antes: JSON.stringify({ numero: 7, total: 10000 }), despues: JSON.stringify({ anulada: true, motivo: 'Error' }) }, sector)

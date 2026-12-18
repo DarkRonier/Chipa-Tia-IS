@@ -28,7 +28,7 @@ export function useDepositos() {
   }
 }
 
-/** Categorías de productos (Chipas y bocaditos, Chipa Sticks, Buffet, Panificados, Materia prima, Bebidas, Amandau, Otros). `nombre(id)` para mostrarlas. */
+/** Categorías de productos (Materia prima, Chipas, Cocina, Minutas, Postres, Buffet, Bebidas, Panificados, Amandau, Chipa Sticks, Otros). `nombre(id)` para mostrarlas. */
 export function useCategorias() {
   const c = useConsulta<Categoria[]>('/categorias')
   const lista = c.datos ?? []

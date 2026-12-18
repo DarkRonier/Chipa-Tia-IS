@@ -104,6 +104,7 @@ interface FilaProducto {
   activo: number
   categoria_id: string | null
   precio_venta: number | null
+  precio_comedor: number | null
   iva: Iva
   codigo: string
   tipo: TipoProducto
@@ -112,9 +113,9 @@ interface FilaProducto {
 }
 const aProducto = (f: FilaProducto): Producto => ({
   id: f.id, sector: f.sector, nombre: f.nombre, unidad: f.unidad, activo: !!f.activo, categoriaId: f.categoria_id,
-  subcategoria: f.subcategoria, sinStock: !!f.sin_stock, precioVenta: f.precio_venta, iva: f.iva, codigo: f.codigo, tipo: f.tipo,
+  subcategoria: f.subcategoria, sinStock: !!f.sin_stock, precioVenta: f.precio_venta, precioComedor: f.precio_comedor, iva: f.iva, codigo: f.codigo, tipo: f.tipo,
 })
-const COLUMNAS_PRODUCTO = 'p.id, p.sector, p.nombre, p.unidad, p.activo, p.categoria_id, p.precio_venta, p.iva, p.codigo, p.tipo, p.subcategoria, p.sin_stock'
+const COLUMNAS_PRODUCTO = 'p.id, p.sector, p.nombre, p.unidad, p.activo, p.categoria_id, p.precio_venta, p.precio_comedor, p.iva, p.codigo, p.tipo, p.subcategoria, p.sin_stock'
 
 /** Precio de venta (M11): entero ≥ 0 en guaraníes, o vacío / null = no se vende. Acepta "12.000". */
 function precioOpcional(v: unknown): number | null {
@@ -194,21 +195,22 @@ rutasCatalogos.post('/productos', editaProductos, async (c) => {
   await productoSinRepetir(db, sector, tipo, nombre, null)
   const categoriaId = await categoriaOpcional(db, b.categoriaId, tipo)
   const precioVenta = precioOpcional(b.precioVenta)
+  const precioComedor = precioOpcional(b.precioComedor)
   const iva = b.iva === undefined ? 10 : ivaDe(b.iva)
   // El supervisor da de alta productos, pero sin precio: lo pone el administrador.
-  if (precioVenta !== null && !tienePermiso(c.get('usuario'), 'catalogos.editar')) throw prohibido(SOLO_ADMIN_PRECIO)
+  if ((precioVenta !== null || precioComedor !== null) && !tienePermiso(c.get('usuario'), 'catalogos.editar')) throw prohibido(SOLO_ADMIN_PRECIO)
   const codigo = textoOpcional(b.codigo, 'El código', 30) ?? ''
   const subcategoria = textoOpcional(b.subcategoria, 'La subcategoría', 60) ?? ''
   const sinStock = b.sinStock === undefined ? false : booleano(b.sinStock, 'sin stock')
   const nuevo: Producto = {
-    id: nuevoId(), sector, nombre, unidad, activo: true, categoriaId, subcategoria, sinStock, precioVenta, iva, codigo, tipo,
+    id: nuevoId(), sector, nombre, unidad, activo: true, categoriaId, subcategoria, sinStock, precioVenta, precioComedor, iva, codigo, tipo,
   }
   await db.batch([
     sentencia(
       db,
-      `INSERT INTO productos (id, sector, nombre, unidad, activo, categoria_id, subcategoria, sin_stock, precio_venta, iva, codigo, tipo, orden)
-       VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(orden), -1) + 1 FROM productos WHERE sector = ?))`,
-      nuevo.id, sector, nombre, unidad, categoriaId, subcategoria, sinStock ? 1 : 0, precioVenta, iva, codigo, tipo, sector,
+      `INSERT INTO productos (id, sector, nombre, unidad, activo, categoria_id, subcategoria, sin_stock, precio_venta, precio_comedor, iva, codigo, tipo, orden)
+       VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(orden), -1) + 1 FROM productos WHERE sector = ?))`,
+      nuevo.id, sector, nombre, unidad, categoriaId, subcategoria, sinStock ? 1 : 0, precioVenta, precioComedor, iva, codigo, tipo, sector,
     ),
     sentenciaAuditoria(db, { tabla: 'productos', registroId: nuevo.id, accion: 'crear', usuarioId: c.get('usuario').id, despues: nuevo }),
   ])
@@ -218,7 +220,7 @@ rutasCatalogos.post('/productos', editaProductos, async (c) => {
 rutasCatalogos.patch('/productos/:id', editaProductos, async (c) => {
   const b = await cuerpo(c)
   const db = c.env.DB
-  algoParaCambiar(b, ['nombre', 'unidad', 'activo', 'categoriaId', 'subcategoria', 'sinStock', 'precioVenta', 'iva', 'codigo', 'tipo'])
+  algoParaCambiar(b, ['nombre', 'unidad', 'activo', 'categoriaId', 'subcategoria', 'sinStock', 'precioVenta', 'precioComedor', 'iva', 'codigo', 'tipo'])
   const antes = aProducto(await leerProducto(db, c.req.param('id')))
   const despues: Producto = { ...antes }
   if (b.nombre !== undefined) despues.nombre = texto(b.nombre, 'el nombre del producto', { max: 100 })
@@ -226,12 +228,13 @@ rutasCatalogos.patch('/productos/:id', editaProductos, async (c) => {
   if (b.activo !== undefined) despues.activo = booleano(b.activo, 'activo')
   if (b.categoriaId !== undefined) despues.categoriaId = await categoriaOpcional(db, b.categoriaId)
   if (b.precioVenta !== undefined) despues.precioVenta = precioOpcional(b.precioVenta)
+  if (b.precioComedor !== undefined) despues.precioComedor = precioOpcional(b.precioComedor)
   if (b.iva !== undefined) despues.iva = ivaDe(b.iva)
   if (b.codigo !== undefined) despues.codigo = textoOpcional(b.codigo, 'El código', 30) ?? ''
   if (b.tipo !== undefined) despues.tipo = tipoProducto(b.tipo)
   if (b.subcategoria !== undefined) despues.subcategoria = textoOpcional(b.subcategoria, 'La subcategoría', 60) ?? ''
   if (b.sinStock !== undefined) despues.sinStock = booleano(b.sinStock, 'sin stock')
-  if ((despues.precioVenta !== antes.precioVenta || despues.iva !== antes.iva) && !tienePermiso(c.get('usuario'), 'catalogos.editar')) {
+  if ((despues.precioVenta !== antes.precioVenta || despues.precioComedor !== antes.precioComedor || despues.iva !== antes.iva) && !tienePermiso(c.get('usuario'), 'catalogos.editar')) {
     throw prohibido(SOLO_ADMIN_PRECIO)
   }
   if (despues.sinStock && !antes.sinStock) {
@@ -243,9 +246,9 @@ rutasCatalogos.patch('/productos/:id', editaProductos, async (c) => {
   if (despues.nombre !== antes.nombre || despues.tipo !== antes.tipo) await productoSinRepetir(db, antes.sector, despues.tipo, despues.nombre, antes.id)
   await db.batch([
     sentencia(db,
-      `UPDATE productos SET nombre = ?, unidad = ?, activo = ?, categoria_id = ?, subcategoria = ?, sin_stock = ?, precio_venta = ?, iva = ?,
+      `UPDATE productos SET nombre = ?, unidad = ?, activo = ?, categoria_id = ?, subcategoria = ?, sin_stock = ?, precio_venta = ?, precio_comedor = ?, iva = ?,
               codigo = ?, tipo = ? WHERE id = ?`,
-      despues.nombre, despues.unidad, despues.activo, despues.categoriaId, despues.subcategoria, despues.sinStock ? 1 : 0, despues.precioVenta,
+      despues.nombre, despues.unidad, despues.activo, despues.categoriaId, despues.subcategoria, despues.sinStock ? 1 : 0, despues.precioVenta, despues.precioComedor,
       despues.iva, despues.codigo, despues.tipo, antes.id),
     sentenciaAuditoria(db, {
       tabla: 'productos', registroId: antes.id, accion: accionDe(antes.activo, despues.activo), usuarioId: c.get('usuario').id, antes, despues,

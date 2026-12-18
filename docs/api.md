@@ -132,7 +132,7 @@ Los `PATCH` sin ningún campo editable dan `400`.
 | GET | `/sectores` | | `Sector[]` (los cuatro, en orden) |
 | PATCH | `/sectores/:id` | `{ nombre }` | `Sector` |
 | GET | `/productos` | `?sector&todos` | `Producto[]` (con `sector`: lo que elabora y lo comprado de sus categorías habilitadas) |
-| POST | `/productos` | `{ sector, nombre, unidad? }` (más lo de compras y venta: `tipo`, `categoriaId`, `codigo`, `precioVenta`, `iva`) | `Producto` (`unidad` por defecto `unidades`; queda al final de su sector). En lo elaborado, `sector` es el que lo elabora; en la materia prima, un sector con lotes (Chipería) si lleva lote de materia prima. El nombre no se repite en lo elaborado del sector ni entre todo lo comprado (`409`) |
+| POST | `/productos` | `{ sector, nombre, unidad? }` (más lo de compras y venta: `tipo`, `categoriaId`, `codigo`, `precioVenta` (caja del frente), `precioComedor` (caja del comedor), `iva`) | `Producto` (`unidad` por defecto `unidades`; queda al final de su sector). En lo elaborado, `sector` es el que lo elabora; en la materia prima, un sector con lotes (Chipería) si lleva lote de materia prima. El nombre no se repite en lo elaborado del sector ni entre todo lo comprado (`409`) |
 | PATCH | `/productos/:id` | `{ nombre?, unidad?, activo? }` (y los mismos campos opcionales) | `Producto` |
 | GET | `/maquinas` | `?sector&todos` | `Maquina[]` (por sector y N°) |
 | POST | `/maquinas` | `{ sector, numero?, nombre, tipo, tempMin?, tempMax? }` · dev | `Maquina` |
@@ -189,7 +189,7 @@ acepta igual al editar.
   un almacén o ya no existe), los dos como movimiento `produccion`. Los productos «sin stock» no generan movimientos. Al corregir,
   lo guardado sigue en su depósito.
 - El depósito de venta tiene que recibir la categoría de cada producto con `cocinado` > 0 (los «sin stock» no se
-  controlan): si no, `400` «Venta comedor no recibe Chipas y bocaditos. Elegí Venta frente.» (o, si ningún otro depósito
+  controlan): si no, `400` «Venta comedor no recibe Chipas. Elegí Venta frente.» (o, si ningún otro depósito
   de venta la recibe, pide sumar la categoría).
 - **Chipería**: exige `lotesMP` (de 1 a 50 objetos `{ id, cantidad }`; `400` si falta) disponibles (`409
   lote_mp_no_disponible` si alguno está bloqueado, vencido, sin saldo o no existe). `cantidad` es lo usado de ese
@@ -212,7 +212,7 @@ acepta igual al editar.
   `ajuste` (con `produccionId`, el lote si es de Chipería y motivo "Corrección de producción"); si dejaría negativo,
   `409 stock_insuficiente`. Estos ajustes no cuentan como salidas en los reportes. Lo que pasa a tener `cocinado` (un
   producto agregado o uno que solo tenía `guardado`) tiene que entrar en el depósito de venta de la carga, que no se
-  cambia: si no, `400` «Venta comedor no recibe Chipas y bocaditos: cargalo como guardado o hacé una carga nueva a Venta
+  cambia: si no, `400` «Venta comedor no recibe Cocina: cargalo como guardado o hacé una carga nueva a Venta
   frente.» (`textoNoRecibeEnCorreccion` en `shared/tipos.ts`; Chipería dice «en el congelador»). Guarda
   `corregidoPor`/`corregidoEn` y una fila de `auditoria` (`corregir`, ítems antes y después). El turno y los
   lotes de materia prima no se corrigen.
@@ -387,8 +387,9 @@ cada una. Cada caja usa la suya; el administrador elige con `?punto=frente|comed
 decirlo, la del frente). Un cajero no toca movimientos de la otra caja (`403`). Los pagos a proveedores e
 I/E «desde la caja» usan la del frente. Sin caja abierta no se vende. Al cerrar se cuenta el efectivo: esperado = fondo
 inicial + ventas en efectivo + ingresos − retiros; la diferencia queda guardada. Una caja cerrada no se toca (trigger
-`CAJA_CERRADA`). Cada producto tiene `precioVenta` (sin precio no se vende; cualquier tipo con precio se vende, también la materia
-prima como la leche) e `iva` (0, 5 o 10). Toda venta descuenta del depósito «Venta frente», o de «Venta comedor» en la caja del comedor (la materia prima, de
+`CAJA_CERRADA`). Cada producto tiene un precio por caja: `precioVenta` (caja del frente) y `precioComedor` (caja del comedor; migración 0030).
+Sin precio en una caja, esa caja no lo vende; cualquier tipo con precio se vende, también la materia
+prima como la leche. También lleva `iva` (0, 5 o 10). Toda venta descuenta del depósito «Venta frente», o de «Venta comedor» en la caja del comedor (la materia prima, de
 «Materia prima»; movimiento `venta`), sin frenarse nunca; en Chipería, por lote, el más viejo primero
 (lo que no alcanza sale sin lote). Solo el **cajero** y la **caja del comedor** registran ventas (`ventas.registrar`); el administrador opera la
 caja, ve las ventas, anula cualquiera (`ventas.anular`, solo él) y factura, pero no vende. Las cajas anulan solo su
@@ -431,7 +432,7 @@ comedor no se cierra con mesas abiertas o con pagos parciales (`409 mesas_abiert
 Buffet por kilo, autoservicio, sin mozos ni comandas. Se pesan tres productos por kilo (Mati, 10/12), que la migración
 0028 crea con la marca `productos.por_kilo = 1` (Cocina y buffet, categoría Buffet, unidad kg, sin stock):
 `prod-kilo-buffet` «Buffet general» (Gs. 75.000 el kilo), `prod-kilo-asados` «Buffet Asados» (Gs. 110.000) y
-`prod-kilo-ensaladas` «Ensaladas» (Gs. 40.000). El precio del kilo es el `precioVenta` de cada uno (se cambia en
+`prod-kilo-ensaladas` «Ensaladas» (Gs. 40.000). El precio del kilo es el `precioComedor` de cada uno (se cambia en
 Productos). No hay tara en el sistema: la balanza ya descuenta el plato (el cajero la pone antes de pesar) y el peso
 que se escribe es el final (no hay conexión con la balanza). Cada renglón de una mesa puede ser de un `comensal` (texto; vacío = de la mesa). Los
 pagos parciales quedan en la cuenta; al completar el total se registra **una** venta con todos los renglones (cada

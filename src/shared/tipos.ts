@@ -169,14 +169,16 @@ export interface Producto {
   nombre: string
   unidad: string
   activo: boolean
-  /** Categoría (Chipas y bocaditos, Chipa Sticks, Buffet, Panificados, Materia prima, Bebidas, Amandau, Otros). También decide qué sectores la compran (M10). */
+  /** Categoría (Materia prima, Chipas, Cocina, Minutas, Postres, Buffet, Bebidas, Panificados, Amandau, Chipa Sticks, Otros). También decide qué sectores la compran (M10). */
   categoriaId: string | null
   /** Subcategoría, texto libre (ej.: Gaseosas). */
   subcategoria: string
   /** Sin stock: solo se registran sus ventas (el buffet por kilo). */
   sinStock: boolean
-  /** Precio de venta en caja (M11), en guaraníes; null = no se vende en caja. */
+  /** Precio en la caja del frente (M11), en guaraníes; null = la caja del frente no lo vende. */
   precioVenta: number | null
+  /** Precio en la caja del comedor (Mati, 2026-12-18), en guaraníes; null = la caja del comedor no lo vende. Por kilo: el precio del kilo. */
+  precioComedor: number | null
   /** IVA de la factura: 10, 5 o 0 (exenta). */
   iva: Iva
   /** Código del producto (opcional), para buscarlo. */
@@ -537,7 +539,7 @@ export function nombreSalida(s: Pick<Reporte['salidas'][number], 'tipo' | 'unida
 
 /**
  * Corrección de una producción (ronda 3): el depósito de venta de la carga no se cambia, así que lo que no recibe va como
- * guardado o en una carga nueva. «Venta comedor no recibe Chipas y bocaditos: cargalo como guardado o hacé una carga nueva
+ * guardado o en una carga nueva. «Venta comedor no recibe Cocina: cargalo como guardado o hacé una carga nueva
  * a Venta frente.» Lo usan el servidor y la pantalla, en la fila, antes de guardar.
  */
 export function textoNoRecibeEnCorreccion(venta: string, categorias: string, productos: number, otraVenta: string | null, conLotes = false): string {

@@ -37,7 +37,7 @@ describe('productos (B01)', () => {
     // Sin categoría elegida queda en «Otros».
     expect(r.body).toEqual({
       id: expect.any(String), sector: 'cocina', nombre: 'Hamburguesa doble', unidad: 'unidades', activo: true, categoriaId: 'cat-otros',
-      subcategoria: '', sinStock: false, precioVenta: null, iva: 10, codigo: '', tipo: 'elaborado',
+      subcategoria: '', sinStock: false, precioVenta: null, precioComedor: null, iva: 10, codigo: '', tipo: 'elaborado',
     })
     const id = r.body.id
 

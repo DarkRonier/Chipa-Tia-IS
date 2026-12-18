@@ -110,8 +110,8 @@ describe('registrar producción (C01–C03)', () => {
     const p = await nuevaPrueba()
     const t = await p.entrar('cocina')
     await p.sql("INSERT INTO depositos (id, nombre, descripcion, sistema, activo, orden, tipo) VALUES ('camara2', 'Cámara 2', '', 0, 1, 11, 'almacen')")
-    // Este comedor también recibe bocaditos (en la demo solo recibe Buffet y Bebidas).
-    await p.sql("INSERT INTO deposito_categorias (deposito_id, categoria_id) VALUES ('comedor', 'cat-bocaditos')")
+    // Este comedor también recibe Cocina (en la demo solo recibe Postres, Buffet y Bebidas).
+    await p.sql("INSERT INTO deposito_categorias (deposito_id, categoria_id) VALUES ('comedor', 'cat-cocina')")
     const r = await p.pedir<Produccion>(t, 'POST', '/producciones', {
       turno: 'dia', depositoVentaId: 'comedor',
       items: [{ productoId: EMPANADA, cocinado: 4, guardado: 6, depositoId: 'camara2' }, { productoId: MARINERA, cocinado: 0, guardado: 2 }],
@@ -142,7 +142,7 @@ describe('registrar producción (C01–C03)', () => {
       turno: 'dia', depositoVentaId: 'comedor', lotesMP: lotes, items: [{ productoId: CHIPA, cocinado: 5, guardado: 0 }],
     })
     expect(r.status).toBe(400)
-    expect(r.body.error.mensaje).toBe('Venta comedor no recibe Chipas y bocaditos. Elegí Venta frente.')
+    expect(r.body.error.mensaje).toBe('Venta comedor no recibe Chipas. Elegí Venta frente.')
     expect((await p.sql("SELECT COUNT(*) AS n FROM producciones"))[0].n).toBe(0)
     // Lo guardado (congelador) no pasa por la venta: con el horno en 0 se puede elegir cualquier venta.
     const soloFrio = await p.pedir(chiperia, 'POST', '/producciones', {
@@ -150,11 +150,11 @@ describe('registrar producción (C01–C03)', () => {
     })
     expect(soloFrio.status).toBe(200)
     // Si ningún depósito de venta la recibe, lo dice.
-    await p.sql("DELETE FROM deposito_categorias WHERE categoria_id = 'cat-bocaditos'")
+    await p.sql("DELETE FROM deposito_categorias WHERE categoria_id = 'cat-cocina'")
     const cocina = await p.entrar('cocina')
     const ninguno = await p.pedir(cocina, 'POST', '/producciones', { turno: 'dia', items: [{ productoId: EMPANADA, cocinado: 2, guardado: 0 }] })
     expect(ninguno.body.error.mensaje).toBe(
-      'Venta frente no recibe Chipas y bocaditos, y ningún otro depósito de venta los recibe. Pedile al administrador que sume la categoría a un depósito de venta.')
+      'Venta frente no recibe Cocina, y ningún otro depósito de venta los recibe. Pedile al administrador que sume la categoría a un depósito de venta.')
   })
 
   it('valida turno, cantidades y productos', async () => {
@@ -451,7 +451,7 @@ describe('corrección del administrador (C04)', () => {
       const r = await p.pedir(quien, 'PATCH', ruta, { items: [{ productoId: EMPANADA, cocinado: 3, guardado: 0 }] })
       expect(r.status).toBe(400)
       // Ronda 3: en la corrección no se elige el depósito de venta; el mensaje dice lo que sí se puede hacer.
-      expect(r.body.error.mensaje).toBe('Venta comedor no recibe Chipas y bocaditos: cargalo como guardado o hacé una carga nueva a Venta frente.')
+      expect(r.body.error.mensaje).toBe('Venta comedor no recibe Cocina: cargalo como guardado o hacé una carga nueva a Venta frente.')
     }
     expect(await stock(p, 'cocina', EMPANADA, undefined, 'comedor')).toBe(0)
     // Lo guardado no va a la venta: eso sí se puede agregar.

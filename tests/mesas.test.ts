@@ -21,7 +21,7 @@ async function escenario() {
   const p = await nuevaPrueba()
   const admin = await p.entrar('admin')
   const gaseosa = (await p.pedir<Producto>(admin, 'POST', '/productos', {
-    sector: 'cocina', nombre: 'Gaseosa 500 ml', precioVenta: 8000, tipo: 'reventa', categoriaId: 'cat-bebidas',
+    sector: 'cocina', nombre: 'Gaseosa 500 ml', precioVenta: 8000, precioComedor: 8000, tipo: 'reventa', categoriaId: 'cat-bebidas',
   })).body
   await p.pedir(admin, 'POST', '/ajustes', { sector: 'cocina', tipo: 'stock_inicial', productoId: gaseosa.id, cantidad: 10, motivo: 'Inicial', depositoId: 'comedor' })
   await p.sql("UPDATE usuarios SET rol = 'dev' WHERE id = 'usr-admin'") // lo que antes era el modo super-administrador
@@ -69,7 +69,7 @@ describe('pesaje', () => {
       { id: ENSALADAS, unidad: 'kg', sin_stock: 1, categoria_id: 'cat-buffet' },
     ])
     // El precio del kilo es el precio de venta del producto: se cambia en Productos.
-    expect((await p.pedir(admin, 'PATCH', `/productos/${ASADOS}`, { precioVenta: 120_000 })).status).toBe(200)
+    expect((await p.pedir(admin, 'PATCH', `/productos/${ASADOS}`, { precioComedor: 120_000 })).status).toBe(200)
     expect((await p.pedir<ConfigComedor>(admin, 'GET', '/comedor/config')).body.productos[1].precioKilo).toBe(120_000)
     // Ya no hay «plato vacío» para configurar.
     expect((await p.pedir(admin, 'PUT', '/comedor/config', { taraGramos: 300 })).status).not.toBe(200)
@@ -253,8 +253,8 @@ describe('mesas', () => {
     await p.pedir(comedor, 'POST', '/caja/cerrar', { contado: 50_000 })
     expect((await p.pedir(comedor, 'POST', `/mesas/${m1.id}/items`, { productoId: BUFFET, pesoGramos: 700 })).status).toBe(409)
     await p.pedir(comedor, 'POST', '/caja/abrir', { fondoInicial: 0 })
-    await p.pedir(admin, 'PATCH', `/productos/${ASADOS}`, { precioVenta: null })
-    expect((await p.pedir(comedor, 'POST', `/mesas/${m1.id}/items`, { productoId: ASADOS, pesoGramos: 700 })).body.error.mensaje).toContain('no tiene precio de venta')
+    await p.pedir(admin, 'PATCH', `/productos/${ASADOS}`, { precioComedor: null })
+    expect((await p.pedir(comedor, 'POST', `/mesas/${m1.id}/items`, { productoId: ASADOS, pesoGramos: 700 })).body.error.mensaje).toContain('no tiene precio en la caja del comedor')
     // Los otros dos se siguen pesando.
     expect((await p.pedir(comedor, 'POST', `/mesas/${m1.id}/items`, { productoId: ENSALADAS, pesoGramos: 700 })).status).toBe(200)
   })

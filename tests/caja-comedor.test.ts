@@ -15,7 +15,7 @@ async function escenario() {
   const admin = await p.entrar('admin')
   await p.pedir(admin, 'PATCH', '/productos/prod-chiperia-01', { precioVenta: 3000 })
   const gaseosa = (await p.pedir<Producto>(admin, 'POST', '/productos', {
-    sector: 'cocina', nombre: 'Gaseosa 500 ml', precioVenta: 7000, tipo: 'reventa', categoriaId: 'cat-bebidas',
+    sector: 'cocina', nombre: 'Gaseosa 500 ml', precioVenta: 7000, precioComedor: 7000, tipo: 'reventa', categoriaId: 'cat-bebidas',
   })).body
   expect(gaseosa.categoriaId).toBe('cat-bebidas')
   for (const depositoId of ['venta', 'comedor']) {
@@ -54,13 +54,13 @@ describe('rol Caja Comedor', () => {
     const ver = async (t: string) => (await p.pedir<ProductoVenta[]>(t, 'GET', '/ventas/productos')).body.find((x) => x.id === gaseosa.id)!.stock
     expect(await ver(cajero)).toBe(10)
     expect(await ver(comedor)).toBe(7)
-    // El comedor vende solo lo que recibe Venta comedor (buffet y bebidas): la chipa no.
+    // El comedor vende solo lo que tiene precio comedor: la chipa (solo precio frente) no.
     const lista = (await p.pedir<ProductoVenta[]>(comedor, 'GET', '/ventas/productos')).body
     expect(lista.some((x) => x.id === 'prod-chiperia-01')).toBe(false)
     expect((await p.pedir<ProductoVenta[]>(cajero, 'GET', '/ventas/productos')).body.some((x) => x.id === 'prod-chiperia-01')).toBe(true)
     const chipa = await p.pedir(comedor, 'POST', '/ventas', { items: [{ productoId: 'prod-chiperia-01', cantidad: 1 }], medio: 'efectivo' })
     expect(chipa.status).toBe(400)
-    expect(chipa.body.error.mensaje).toContain('La caja del comedor no vende Chipas y bocaditos')
+    expect(chipa.body.error.mensaje).toContain('Chipa tradicional no tiene precio en la caja del comedor')
 
     const venta = await p.pedir<Venta>(comedor, 'POST', '/ventas', { items: [{ productoId: gaseosa.id, cantidad: 2 }], medio: 'efectivo' })
     expect(venta.status, JSON.stringify(venta.body)).toBe(200)
@@ -85,7 +85,7 @@ describe('rol Caja Comedor', () => {
   it('«Vendido hoy» pone lo de cada caja en su depósito: el comedor en Venta comedor, el frente en Venta frente (I2, ronda 2)', async () => {
     const { p, admin, gaseosa, cajero, comedor } = await escenario()
     const buffet = (await p.pedir<Producto>(admin, 'POST', '/productos', {
-      sector: 'cocina', nombre: 'Buffet de prueba', unidad: 'kg', sinStock: true, precioVenta: 1000, categoriaId: 'cat-buffet',
+      sector: 'cocina', nombre: 'Buffet de prueba', unidad: 'kg', sinStock: true, precioComedor: 1000, categoriaId: 'cat-buffet',
     })).body
     expect(buffet.categoriaId).toBe('cat-buffet')
     expect((await p.pedir(cajero, 'POST', '/caja/abrir', { fondoInicial: 0 })).status).toBe(200)
@@ -97,6 +97,43 @@ describe('rol Caja Comedor', () => {
     expect(vendido.map((v) => [v.productoId, v.depositoId, v.cantidad]).sort()).toEqual([
       [gaseosa.id, 'comedor', 3], [buffet.id, 'comedor', 1], [gaseosa.id, 'venta', 2],
     ].sort())
+  })
+
+  it('el mismo producto tiene un precio en cada caja y cada una descuenta de su depósito (Mati, 2026-12-18)', async () => {
+    const { p, admin, cajero, comedor } = await escenario()
+    const postre = await p.pedir<Producto>(admin, 'POST', '/productos', {
+      sector: 'cocina', nombre: 'Postre 3 leches', precioVenta: '5.000', precioComedor: 6000, categoriaId: 'cat-postres',
+    })
+    expect(postre.status, JSON.stringify(postre.body)).toBe(200)
+    expect(postre.body).toMatchObject({ precioVenta: 5000, precioComedor: 6000, categoriaId: 'cat-postres' })
+    for (const depositoId of ['venta', 'comedor']) {
+      const r = await p.pedir(admin, 'POST', '/ajustes', { sector: 'cocina', tipo: 'stock_inicial', productoId: postre.body.id, cantidad: 10, motivo: 'Inicial', depositoId })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+    }
+    const precio = async (t: string) => (await p.pedir<ProductoVenta[]>(t, 'GET', '/ventas/productos')).body.find((x) => x.id === postre.body.id)?.precio
+    expect(await precio(cajero)).toBe(5000)
+    expect(await precio(comedor)).toBe(6000)
+    await p.pedir(cajero, 'POST', '/caja/abrir', { fondoInicial: 0 })
+    await p.pedir(comedor, 'POST', '/caja/abrir', { fondoInicial: 0 })
+    const enFrente = await p.pedir<Venta>(cajero, 'POST', '/ventas', { items: [{ productoId: postre.body.id, cantidad: 2 }], medio: 'efectivo' })
+    expect(enFrente.status, JSON.stringify(enFrente.body)).toBe(200)
+    expect(enFrente.body.total).toBe(10000)
+    const enComedor = await p.pedir<Venta>(comedor, 'POST', '/ventas', { items: [{ productoId: postre.body.id, cantidad: 1 }], medio: 'efectivo' })
+    expect(enComedor.status, JSON.stringify(enComedor.body)).toBe(200)
+    expect(enComedor.body.total).toBe(6000)
+    expect(await stockDe(p, admin, postre.body.id, 'venta')).toBe(8)
+    expect(await stockDe(p, admin, postre.body.id, 'comedor')).toBe(9)
+
+    // Sin precio comedor, el comedor deja de venderlo (y el frente sigue).
+    expect((await p.pedir(admin, 'PATCH', `/productos/${postre.body.id}`, { precioComedor: null })).status).toBe(200)
+    expect(await precio(comedor)).toBeUndefined()
+    const r = await p.pedir(comedor, 'POST', '/ventas', { items: [{ productoId: postre.body.id, cantidad: 1 }], medio: 'efectivo' })
+    expect(r.status).toBe(400)
+    expect(r.body.error.mensaje).toContain('no tiene precio en la caja del comedor')
+    expect(await precio(cajero)).toBe(5000)
+    // El supervisor no pone precios.
+    const sup = await p.pedir(await p.entrar('supervisor'), 'PATCH', `/productos/${postre.body.id}`, { precioComedor: 7000 })
+    expect(sup.status).toBe(403)
   })
 
   it('el administrador mira y opera cada caja con ?punto=, y ve las dos en el historial', async () => {

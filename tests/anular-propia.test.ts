@@ -21,7 +21,7 @@ async function escenario() {
   const p = await nuevaPrueba()
   const admin = await p.entrar('admin')
   const gaseosa = (await p.pedir<Producto>(admin, 'POST', '/productos', {
-    sector: 'cocina', nombre: 'Gaseosa 500 ml', precioVenta: 7000, tipo: 'reventa', categoriaId: 'cat-bebidas',
+    sector: 'cocina', nombre: 'Gaseosa 500 ml', precioVenta: 7000, precioComedor: 7000, tipo: 'reventa', categoriaId: 'cat-bebidas',
   })).body
   for (const depositoId of ['venta', 'comedor']) {
     const r = await p.pedir(admin, 'POST', '/ajustes', { sector: 'cocina', tipo: 'stock_inicial', productoId: gaseosa.id, cantidad: 10, motivo: 'Inicial', depositoId })

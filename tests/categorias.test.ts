@@ -6,31 +6,36 @@ import { nuevaPrueba } from './ayuda'
 
 const MIGRACIONES = import.meta.glob<string>('../migrations/*.sql', { query: '?raw', import: 'default', eager: true })
 
-const LAS_OCHO = ['Chipas y bocaditos', 'Chipa Sticks', 'Buffet', 'Panificados', 'Materia prima', 'Bebidas', 'Amandau', 'Otros']
+// Mati, 2026-12-18 (migración 0030): «Chipas y bocaditos» se divide en Chipas, Cocina y Minutas, y se suma Postres.
+const LAS_ONCE = ['Materia prima', 'Chipas', 'Cocina', 'Minutas', 'Postres', 'Buffet', 'Bebidas', 'Panificados', 'Amandau', 'Chipa Sticks', 'Otros']
 
-describe('las 8 categorías', () => {
+describe('las 11 categorías', () => {
   it('quedan en este orden y cada producto del catálogo en la suya', async () => {
     const p = await nuevaPrueba()
     const admin = await p.entrar('admin')
     const cats = (await p.pedir<Categoria[]>(admin, 'GET', '/categorias')).body
-    expect(cats.map((c) => c.nombre)).toEqual(LAS_OCHO)
+    expect(cats.map((c) => c.nombre)).toEqual(LAS_ONCE)
     const prods = (await p.pedir<Producto[]>(admin, 'GET', '/productos')).body
     const de = (nombre: string) => cats.find((c) => c.id === prods.find((x) => x.nombre === nombre)!.categoriaId)!.nombre
-    expect(de('Chipa so\'o')).toBe('Chipas y bocaditos')
-    expect(de('Empanada frita (carne)')).toBe('Chipas y bocaditos')
-    expect(de('Sándwich de pollo')).toBe('Chipas y bocaditos')
+    const sub = (nombre: string) => prods.find((x) => x.nombre === nombre)!.subcategoria
+    for (const n of ['Chipa tradicional', "Chipa so'o", 'Chipa quesú', 'Chipa cheddar', 'Chipa pollo', 'Chipa JyQ', 'Chipa dulce',
+      'Chipa pepperoni', 'Chipa mestizo', 'Argolla chica', 'Argolla grande']) expect(de(n), n).toBe('Chipas')
+    for (const n of ['Asadito (brochet de pollo)', 'Croquete de carne', 'Croquete de huevo', 'Croquete de salchicha',
+      'Empanada al horno (carne)', 'Empanada al horno (pollo)', 'Empanada al horno (JyQ)', 'Empanada frita (carne)',
+      'Empanada frita (pollo)', 'Empanada frita (JyQ)', 'Empanada frita (choclo)', 'Marinera de carne', 'Marinera de pollo',
+      'Mbeju', 'Sopa', 'Fugaza']) expect(de(n), n).toBe('Cocina')
+    for (const n of ['Hamburguesa', 'Sándwich de milanesa', 'Sándwich de pollo', 'Sándwich de JyQ', 'Sándwich de verdura', 'Pollo muslo (frito)']) {
+      expect(de(n), n).toBe('Minutas')
+      expect(sub(n)).toBe('')
+    }
     expect(de('Chipitas 250 g')).toBe('Chipa Sticks')
     expect(de('Menú buffet: plato del día')).toBe('Buffet')
+    expect(de('Buffet general')).toBe('Buffet')
     expect(de('Pan felipe')).toBe('Panificados')
     expect(de('Cocido negro')).toBe('Bebidas')
-    // «Minutas» (0018): subcategoría de Chipas y bocaditos para lo que se hace al momento.
-    const sub = (nombre: string) => prods.find((x) => x.nombre === nombre)!.subcategoria
-    for (const n of ['Hamburguesa', 'Sándwich de milanesa', 'Sándwich de pollo', 'Sándwich de JyQ', 'Sándwich de verdura', 'Pollo muslo (frito)']) {
-      expect(de(n)).toBe('Chipas y bocaditos')
-      expect(sub(n)).toBe('Minutas')
-    }
-    expect(sub('Empanada frita (carne)')).toBe('')
     expect(prods.some((x) => x.categoriaId === null)).toBe(false)
+    // Lo que se cobra por kilo es solo del comedor: el precio pasó a «precio comedor».
+    expect(prods.find((x) => x.nombre === 'Buffet general')).toMatchObject({ precioVenta: null, precioComedor: 75000 })
   })
 
   it('un producto nuevo de materia prima va solo a «Materia prima»; los demás, a «Otros»', async () => {
@@ -101,13 +106,16 @@ describe('migraciones compatibles con D1', () => {
   })
 })
 
-describe('qué compra cada sector de entrada (Mati, 2026-11-21)', () => {
-  it('Chipería 1,5,6,8 · Chipitas 2,5,8 · Panadería 4,5,8 · Cocina 3,6,8 · Amandau ninguno', async () => {
+describe('qué compra cada sector de entrada (Mati, 2026-11-21; categorías separadas 2026-12-18)', () => {
+  it('lo de «Chipas y bocaditos» pasa a Chipas, Cocina y Minutas; Postres, a quien compraba Buffet; Amandau ninguno', async () => {
     const p = await nuevaPrueba()
     const admin = await p.entrar('admin')
     const cats = (await p.pedir<Categoria[]>(admin, 'GET', '/categorias')).body
     const de = (nombre: string) => [...(cats.find((c) => c.nombre === nombre)?.sectores ?? [])].sort()
-    expect(de('Chipas y bocaditos')).toEqual(['chiperia'])
+    expect(de('Chipas')).toEqual(['chiperia'])
+    expect(de('Cocina')).toEqual(['chiperia'])
+    expect(de('Minutas')).toEqual(['chiperia'])
+    expect(de('Postres')).toEqual(['cocina'])
     expect(de('Chipa Sticks')).toEqual(['chipitas'])
     expect(de('Buffet')).toEqual(['cocina'])
     expect(de('Panificados')).toEqual(['panaderia'])
@@ -115,5 +123,39 @@ describe('qué compra cada sector de entrada (Mati, 2026-11-21)', () => {
     expect(de('Bebidas')).toEqual(['chiperia', 'cocina'])
     expect(de('Amandau')).toEqual([])
     expect(de('Otros')).toEqual(['chiperia', 'chipitas', 'cocina', 'panaderia'])
+  })
+})
+
+describe('categorías separadas y precio por caja (migración 0030)', () => {
+  it('respeta las categorías propias, pasa los postres del buffet y copia el precio al comedor de lo que ya vendía', async () => {
+    const SQL = await initSqlJs()
+    const db = new SQL.Database()
+    const nombres = Object.keys(MIGRACIONES).sort()
+    const i = nombres.findIndex((n) => n.includes('0030_'))
+    for (const n of nombres.slice(0, i)) db.exec(MIGRACIONES[n])
+    db.exec(`
+      INSERT INTO categorias (id, nombre, activo, orden) VALUES ('cat-propia', 'Combos', 1, 9);
+      INSERT INTO productos (id, sector, nombre, unidad, activo, orden, tipo, categoria_id, precio_venta, subcategoria) VALUES
+        ('x-flan', 'cocina', 'Flan casero', 'unidades', 1, 50, 'elaborado', 'cat-buffet', 7000, ''),
+        ('x-tarta', 'cocina', 'Lemon pie', 'unidades', 1, 51, 'elaborado', 'cat-buffet', 9000, 'Postres'),
+        ('x-gaseosa', 'cocina', 'Gaseosa', 'unidades', 1, 52, 'reventa', 'cat-bebidas', 8000, ''),
+        ('x-combo', 'cocina', 'Combo chipa y cocido', 'unidades', 1, 53, 'elaborado', 'cat-propia', 12000, ''),
+        ('x-mamon', 'cocina', 'Dulce de mamón con queso', 'unidades', 1, 54, 'elaborado', 'cat-buffet', 6000, ''),
+        ('x-lomito', 'cocina', 'Lomito árabe', 'unidades', 1, 55, 'elaborado', 'cat-bocaditos', 20000, '');
+      UPDATE productos SET precio_venta = 3000 WHERE id = 'prod-chiperia-01';
+    `)
+    db.exec(MIGRACIONES[nombres[i]])
+    const fila = (id: string) => db.exec(`SELECT c.nombre, p.subcategoria, p.precio_venta, p.precio_comedor FROM productos p JOIN categorias c ON c.id = p.categoria_id WHERE p.id = '${id}'`)[0].values[0]
+    expect(fila('x-flan')).toEqual(['Postres', '', 7000, 7000])
+    expect(fila('x-tarta')).toEqual(['Postres', '', 9000, 9000])
+    expect(fila('x-gaseosa')).toEqual(['Bebidas', '', 8000, 8000])
+    expect(fila('x-combo')).toEqual(['Combos', '', 12000, null])
+    expect(fila('prod-chiperia-01')).toEqual(['Chipas', '', 3000, null])
+    // Sin subcategoría (como quedó la base de la entrega), las minutas y los postres se reconocen por el nombre.
+    expect(fila('x-mamon')).toEqual(['Postres', '', 6000, 6000])
+    expect(fila('x-lomito')).toEqual(['Minutas', '', 20000, null])
+    const recibe = (dep: string) => db.exec(`SELECT c.nombre FROM deposito_categorias d JOIN categorias c ON c.id = d.categoria_id WHERE d.deposito_id = '${dep}' ORDER BY c.orden`)[0].values.flat()
+    expect(recibe('venta')).toEqual(['Chipas', 'Cocina', 'Minutas', 'Postres', 'Bebidas', 'Panificados', 'Amandau', 'Chipa Sticks', 'Otros'])
+    expect(recibe('comedor')).toEqual(['Postres', 'Buffet', 'Bebidas'])
   })
 })

@@ -52,7 +52,7 @@ function leerComensal(v: unknown): string {
 /** Los productos por kilo (marca `por_kilo`) en su orden, con el precio del kilo. Sin tara: la pone la balanza. */
 export async function leerConfigComedor(db: BaseD1): Promise<ConfigComedor> {
   const filas = await todas<{ id: string; nombre: string; precio_venta: number | null; iva: Iva; activo: number }>(
-    db, 'SELECT id, nombre, precio_venta, iva, activo FROM productos WHERE por_kilo = 1 ORDER BY orden, nombre',
+    db, 'SELECT id, nombre, precio_comedor AS precio_venta, iva, activo FROM productos WHERE por_kilo = 1 ORDER BY orden, nombre',
   )
   return { productos: filas.map((p) => ({ id: p.id, nombre: p.nombre, precioKilo: p.precio_venta, iva: p.iva, activo: !!p.activo })) }
 }
