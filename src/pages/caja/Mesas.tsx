@@ -9,7 +9,10 @@
 //   pesar), así que el sistema no resta nada: el peso escrito es el final.
 // - El administrador mira el tablero (no vende) y ve los precios del kilo (se cambian en Productos); las mesas se crean
 //   en Configuración, solo para el usuario Dev: `GestionMesas`.
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+// - Hay varias cajas del comedor (Comedor 1, Comedor 2…): cualquiera abierta carga y cobra cualquier mesa. El tablero
+//   manda en cada carga y cobro la caja en la que se está (?punto=). Una mesa con pagos parciales se termina de cobrar en
+//   la caja que los recibió (lo controla el servidor).
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { patch, post } from '../../cliente/api'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
@@ -25,6 +28,10 @@ import {
 import { describirParte, type ProductoVenta, type Venta } from '../../shared/tipos'
 import { useFactura } from './Factura'
 import '../../styles/caja.css'
+
+/** La caja del comedor desde la que se opera el tablero (id del punto de venta), para las cargas y los cobros. */
+const PuntoDeMesas = createContext<string | undefined>(undefined)
+const conPunto = (ruta: string, punto: string | undefined) => (punto ? `${ruta}?punto=${encodeURIComponent(punto)}` : ruta)
 
 /** Minutos desde `iso`, que se actualizan solos cada minuto. */
 function useMinutos(iso: string | null): number | null {
@@ -122,7 +129,11 @@ export function PesarPlato({ config, alAgregar, enviando, texto = 'Agregar plato
 export const SEGUNDOS_REFRESCO_MESAS = 15
 
 /** `soloCobrar`: la caja del comedor quedó abierta de otro día; las mesas abiertas se cobran o liberan, pero no se carga nada nuevo. */
-export default function TableroMesas({ soloCobrar = false }: { soloCobrar?: boolean } = {}) {
+export default function TableroMesas({ soloCobrar = false, punto }: { soloCobrar?: boolean; punto?: string } = {}) {
+  return <PuntoDeMesas.Provider value={punto}><Tablero soloCobrar={soloCobrar} /></PuntoDeMesas.Provider>
+}
+
+function Tablero({ soloCobrar }: { soloCobrar: boolean }) {
   const puede = usePuede()
   const opera = puede('mesas.operar')
   const mesas = useConsulta<Mesa[]>('/mesas')
@@ -152,7 +163,7 @@ export default function TableroMesas({ soloCobrar = false }: { soloCobrar?: bool
           <Aviso>{factura.error}</Aviso>
         </div>
       )}
-      {!opera && <p className="suave">Así están las mesas del comedor ahora (se actualiza solo cada {SEGUNDOS_REFRESCO_MESAS} segundos). Las cobra la caja del comedor.</p>}
+      {!opera && <p className="suave">Así están las mesas del comedor ahora (se actualiza solo cada {SEGUNDOS_REFRESCO_MESAS} segundos). Las cobran las cajas del comedor.</p>}
       <ConDatos consulta={mesas}>
         {() => !lista.length ? (
           <p className="suave">
@@ -208,13 +219,14 @@ function CuentaDeMesa({ mesa, config, opera, soloCobrar, alVolver, alCobrar }: {
   mesa: Mesa; config: ConfigComedor; opera: boolean; soloCobrar: boolean; alVolver: () => void; alCobrar: (v: Venta) => void
 }) {
   const consulta = useConsulta<CuentaMesa | null>(`/mesas/${mesa.id}/cuenta`)
-  const productos = useConsulta<ProductoVenta[]>(opera ? '/ventas/productos' : null, { punto: 'comedor' })
+  const punto = useContext(PuntoDeMesas)
+  const productos = useConsulta<ProductoVenta[]>(opera ? '/ventas/productos' : null, { punto: punto ?? 'comedor' })
   const [para, setPara] = useState(LA_MESA)
   const [extras, setExtras] = useState<string[]>([])
   const [nombreNuevo, setNombreNuevo] = useState<string | null>(null)
   const [quitando, setQuitando] = useState<string | null>(null)
   const ruta = `/mesas/${mesa.id}`
-  const cargar = useAccion((cuerpo: object) => post<CuentaMesa>(`${ruta}/items`, cuerpo))
+  const cargar = useAccion((cuerpo: object) => post<CuentaMesa>(conPunto(`${ruta}/items`, punto), cuerpo))
   const pasar = useAccion((item: string, comensal: string) => patch<CuentaMesa>(`${ruta}/items/${item}`, { comensal }))
   const quitar = useAccion((item: string) => post<CuentaMesa>(`${ruta}/items/${item}/quitar`))
   const liberar = useAccion(() => post<Mesa>(`${ruta}/liberar`))
@@ -427,7 +439,8 @@ function FormCobro({ ruta, comensal, debe, completa, alCobrar }: {
   const [recibido, setRecibido] = useState(0)
   const [conCliente, setConCliente] = useState(false)
   const [cliente, setCliente] = useState({ nombre: '', ruc: '', direccion: '' })
-  const pagar = useAccion((p: PedidoPagoMesa) => post<ResultadoPagoMesa>(`${ruta}/pagos`, p))
+  const punto = useContext(PuntoDeMesas)
+  const pagar = useAccion((p: PedidoPagoMesa) => post<ResultadoPagoMesa>(conPunto(`${ruta}/pagos`, punto), p))
   const finales = importesFinales(partes, debe, 'venta')
   const efectivo = finales.filter((x) => x.medio === 'efectivo').reduce((s, x) => s + x.importe, 0)
   const problema = faltaEnPartes(partes, debe, 'venta')

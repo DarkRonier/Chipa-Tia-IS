@@ -103,7 +103,7 @@ describe('descargar todos los datos (I03)', () => {
       'limpiezas', 'limpieza_marcas', 'proveedores', 'lotes_proveedor', 'compras', 'compra_items', 'pagos_proveedor',
       'cajas', 'caja_movimientos', 'arqueos', 'ventas', 'venta_items', 'venta_pagos', 'facturas', 'gastos_fijos', 'ie_movimientos', 'auditoria', 'copias', 'configuracion', 'archivos',
       // Las de las mesas del comedor (migración 0028) salen al final, en orden alfabético.
-      'mesa_cuentas', 'mesa_items', 'mesa_pagos', 'mesas', 'usuarios_alcance',
+      'mesa_cuentas', 'mesa_items', 'mesa_pagos', 'mesas', 'puntos_venta', 'usuarios_alcance',
     ])
     expect(tablas.sesiones).toBeUndefined()
     // Los registros de la prueba.

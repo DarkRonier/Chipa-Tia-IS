@@ -1,16 +1,16 @@
 // A01–A04: el administrador crea usuarios, cambia nombre, rol y contraseña, y borra usuarios.
 // Cinco roles (Mati, 2026-12-18): Dev, Administrador y Supervisor ven todo; Vendedor y Productor, lo que tienen permitido:
-// las cajas (Frente, Comedor) o los sectores, uno o varios, que se marcan al crear o editar el usuario. El rol Dev solo lo
+// las cajas (Frente, Comedor 1, Comedor 2…) o los sectores, uno o varios, que se marcan al crear o editar el usuario. El rol Dev solo lo
 // ve y lo da otro Dev.
 import { useState, type FormEvent } from 'react'
 import { patch, post } from '../../cliente/api'
-import { NOMBRE_CAJA_CORTO, nombreRol, useSectores } from '../../cliente/catalogo'
+import { nombreRol, usePuntos, useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { useUsuario } from '../../cliente/sesion'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { diaLegible, diaPY } from '../../shared/hora'
 import { NOMBRE_ROL } from '../../shared/permisos'
-import { PUNTOS_CAJA, ROLES, SECTOR_IDS, type PuntoCaja, type Rol, type SectorId, type Usuario } from '../../shared/tipos'
+import { ordenarPuntos, ROLES, SECTOR_IDS, type PuntoCaja, type Rol, type SectorId, type Usuario } from '../../shared/tipos'
 import '../../styles/catalogos.css'
 import BotonIcono from '../../components/BotonIcono'
 
@@ -21,10 +21,10 @@ type NombreDeRol = (u: Pick<Usuario, 'rol' | 'sectores' | 'puntos'>) => string
 /** Qué hace cada rol, en una línea, debajo de la lista para elegir. */
 const AYUDA_ROL: Record<Rol, string> = {
   productor: 'Carga la producción, la limpieza y las máquinas de sus sectores, y compra en las categorías de su sector.',
-  vendedor: 'Abre y cierra su caja, vende y factura. Con el comedor, también las mesas y el pesaje.',
+  vendedor: 'Abre y cierra sus cajas, vende y factura. En una caja del comedor, también las mesas y el pesaje.',
   supervisor: 'Ve todo; registra compras y pagos a proveedores, mermas y fallas. No vende ni carga producción.',
   admin: 'Todo menos vender y cargar producción.',
-  dev: 'Todo lo del administrador, más crear mesas, máquinas, depósitos fríos y sucursales.',
+  dev: 'Todo lo del administrador, más crear cajas, mesas, máquinas, depósitos fríos y sucursales.',
 }
 
 /** Roles que puede dar quien edita: Dev solo lo da otro Dev. */
@@ -39,11 +39,16 @@ function ElegirAlcance({ rol, sectores, puntos, cambiarSectores, cambiarPuntos }
   cambiarPuntos: (p: PuntoCaja[]) => void
 }) {
   const nombres = useSectores()
+  const cajas = usePuntos()
   if (rol !== 'productor' && rol !== 'vendedor') return null
   const alternar = <T extends string>(lista: T[], x: T, orden: T[]) => orden.filter((o) => (o === x ? !lista.includes(x) : lista.includes(o)))
   const opciones = rol === 'productor'
     ? SECTOR_IDS.map((s) => ({ id: s, texto: nombres.nombre(s), activo: sectores.includes(s), tocar: () => cambiarSectores(alternar(sectores, s, SECTOR_IDS)) }))
-    : PUNTOS_CAJA.map((p) => ({ id: p, texto: NOMBRE_CAJA_CORTO[p], activo: puntos.includes(p), tocar: () => cambiarPuntos(alternar(puntos, p, PUNTOS_CAJA)) }))
+    // Las cajas activas, y también una desactivada que el vendedor todavía tiene (para poder sacársela).
+    : cajas.lista.filter((p) => p.activo || puntos.includes(p.id)).map((p) => ({
+        id: p.id, texto: p.activo ? p.nombre : `${p.nombre} (desactivada)`, activo: puntos.includes(p.id),
+        tocar: () => cambiarPuntos(ordenarPuntos(puntos.includes(p.id) ? puntos.filter((x) => x !== p.id) : [...puntos, p.id])),
+      }))
   const titulo = rol === 'productor' ? 'Sectores en los que trabaja' : 'Cajas en las que vende'
   return (
     <fieldset className="campo ancho alcance-usuario">
@@ -55,7 +60,7 @@ function ElegirAlcance({ rol, sectores, puntos, cambiarSectores, cambiarPuntos }
           </button>
         ))}
       </div>
-      <span className="pista-campo">Uno o varios.{rol === 'productor' ? ' Con varios, elige en el menú en cuál trabaja.' : ' Con las dos, elige la caja arriba.'}</span>
+      <span className="pista-campo">Uno o varios.{rol === 'productor' ? ' Con varios, elige en el menú en cuál trabaja.' : ' Con varias, elige la caja arriba.'}</span>
     </fieldset>
   )
 }
@@ -68,7 +73,8 @@ export default function Usuarios() {
   const yo = useUsuario()
   const consulta = useConsulta<Usuario[]>('/usuarios')
   const sectores = useSectores()
-  const rolTexto: NombreDeRol = (u) => nombreRol(u, sectores.nombre)
+  const cajas = usePuntos()
+  const rolTexto: NombreDeRol = (u) => nombreRol(u, sectores.nombre, cajas.nombre)
   // «Borrar usuarios»: la lista pasa a elegir usuarios para borrar (los administradores no se pueden elegir).
   const [administrando, setAdministrando] = useState(false)
   const [elegidos, setElegidos] = useState<string[]>([])

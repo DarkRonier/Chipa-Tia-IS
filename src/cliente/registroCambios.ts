@@ -5,7 +5,7 @@ import { gs } from '../shared/dinero'
 import { diaLegible, fechaHoraPY } from '../shared/hora'
 import { NOMBRE_ROL } from '../shared/permisos'
 import {
-  NOMBRE_MEDIO_PAGO, NOMBRE_PUNTO_CAJA, NOMBRE_TIPO_DEPOSITO, NOMBRE_TIPO_MAQUINA, NOMBRE_TIPO_MOVIMIENTO, NOMBRE_TIPO_INCIDENCIA,
+  NOMBRE_MEDIO_PAGO, NOMBRE_TIPO_DEPOSITO, NOMBRE_TIPO_MAQUINA, NOMBRE_TIPO_MOVIMIENTO, NOMBRE_TIPO_INCIDENCIA,
   NOMBRE_TIPO_PRODUCTO, SECTOR_IDS, type Auditoria, type SectorId,
 } from '../shared/tipos'
 
@@ -157,7 +157,9 @@ function especial(a: Auditoria, antes: unknown, despues: unknown, sector: (s: Se
   const x = esObjeto(antes) ? antes : {}
   const y = esObjeto(despues) ? despues : {}
   if (a.tabla === 'cajas' && a.accion === 'cerrar') {
-    const punto = typeof x.punto === 'string' ? (NOMBRE_PUNTO_CAJA as Record<string, string>)[x.punto]?.toLowerCase() : null
+    // Cajas viejas guardaban solo el id («frente», «comedor»); las nuevas, también el nombre del punto («Comedor 2»).
+    const punto = typeof x.puntoNombre === 'string' ? `caja ${x.puntoNombre}`
+      : x.punto === 'frente' ? 'caja del frente' : x.punto === 'comedor' ? 'caja del comedor' : null
     const diferencia = num(y.diferencia)
     const detalle = [
       `Ventas: ${gs(num(x.totalVentas))}${typeof x.cantidadVentas === 'number' ? ` (${x.cantidadVentas === 1 ? '1 venta' : `${x.cantidadVentas} ventas`})` : ''}.`,

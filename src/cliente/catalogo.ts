@@ -1,6 +1,6 @@
 // Consultas de catálogo que usan muchas pantallas.
 import { NOMBRE_ROL } from '../shared/permisos'
-import { DEPOSITO, type Categoria, type Deposito, type Maquina, type Sector, type SectorId, type Usuario } from '../shared/tipos'
+import { DEPOSITO, NOMBRE_TIPO_PUNTO, tipoDePunto, type Categoria, type Deposito, type Maquina, type PuntoCaja, type PuntoVenta, type Sector, type SectorId, type Usuario } from '../shared/tipos'
 import { useConsulta } from './consultas'
 
 export function useSectores() {
@@ -41,13 +41,24 @@ export function enLista(partes: string[]): string {
   return partes.length < 2 ? partes.join('') : `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}`
 }
 
-/** Las cajas como se nombran en Usuarios. */
-export const NOMBRE_CAJA_CORTO = { frente: 'Frente', comedor: 'Comedor' } as const
+/**
+ * Puntos de venta (cajas): Frente, Comedor 1, Comedor 2… (los crea el usuario Dev). `activos` para elegir y `nombre(id)`
+ * para mostrarlos (mientras cargan, el nombre del tipo).
+ */
+export function usePuntos() {
+  const c = useConsulta<PuntoVenta[]>('/puntos-venta')
+  const lista = c.datos ?? []
+  const nombre = (id: PuntoCaja) => lista.find((p) => p.id === id)?.nombre ?? NOMBRE_TIPO_PUNTO[tipoDePunto(id)]
+  return { ...c, lista, activos: lista.filter((p) => p.activo), nombre }
+}
 
-/** "Productor · Chipería y Chipitas", "Vendedor · Frente", "Supervisor", "Administrador" o "Dev". */
-export function nombreRol(u: Pick<Usuario, 'rol' | 'sectores' | 'puntos'>, nombreSector: (id: SectorId) => string): string {
+/** "Productor · Chipería y Chipitas", "Vendedor · Comedor 1", "Supervisor", "Administrador" o "Dev". */
+export function nombreRol(
+  u: Pick<Usuario, 'rol' | 'sectores' | 'puntos'>, nombreSector: (id: SectorId) => string,
+  nombrePunto: (id: PuntoCaja) => string = (id) => NOMBRE_TIPO_PUNTO[tipoDePunto(id)],
+): string {
   if (u.rol === 'productor' && u.sectores.length) return `${NOMBRE_ROL.productor} · ${enLista(u.sectores.map(nombreSector))}`
-  if (u.rol === 'vendedor' && u.puntos.length) return `${NOMBRE_ROL.vendedor} · ${enLista(u.puntos.map((p) => NOMBRE_CAJA_CORTO[p]))}`
+  if (u.rol === 'vendedor' && u.puntos.length) return `${NOMBRE_ROL.vendedor} · ${enLista(u.puntos.map(nombrePunto))}`
   return NOMBRE_ROL[u.rol]
 }
 

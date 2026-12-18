@@ -19,7 +19,7 @@ import {
 } from '../../shared/tipos'
 import { cifra } from '../../shared/dinero'
 import { puede } from '../../shared/permisos'
-import { puntoDe } from './caja'
+import { puntoDe, sqlEsComedor } from './puntos'
 import { sentenciaAuditoria } from '../auditoria'
 import { leerMovimientos } from '../consultas'
 import { ahora, nuevoId, sentencia, todas, una } from '../db'
@@ -440,13 +440,13 @@ rutasStock.get('/stock', requiere('stock.ver'), async (c) => {
 
 /**
  * Stock del depósito de la caja, en solo lectura (Mati, 10/12): el cajero ve Venta frente y la caja del comedor, Venta
- * comedor; nada más (ni otros depósitos, ni lotes, ni movimientos). El administrador elige con ?punto=frente|comedor.
+ * comedor; nada más (ni otros depósitos, ni lotes, ni movimientos). El administrador elige con ?punto=<id> (cada tipo, su depósito).
  * Van los productos que tienen algo (o deben algo) en ese depósito y los activos de las categorías que recibe, en cero.
  * Los «sin stock» (buffet por kilo) no van.
  */
 rutasStock.get('/stock/caja', requiere('stock.ver_caja'), async (c) => {
   const db = c.env.DB
-  const deposito = puntoDe(c.get('usuario'), c.req.query('punto')) === 'comedor' ? DEPOSITO.comedor : DEPOSITO.venta
+  const deposito = (await puntoDe(db, c.get('usuario'), c.req.query('punto'))).tipo === 'comedor' ? DEPOSITO.comedor : DEPOSITO.venta
   const [dep, filas] = await Promise.all([
     una<{ id: string; nombre: string }>(db, 'SELECT id, nombre FROM depositos WHERE id = ?', deposito),
     todas<{ id: string; nombre: string; categoria: string | null; unidad: string; cantidad: number }>(
@@ -483,7 +483,7 @@ rutasStock.get('/stock/vendido', requiere('stock.ver'), async (c) => {
   const filas = await todas<{ producto_id: string; producto_nombre: string; deposito_id: string; cantidad: number }>(
     c.env.DB,
     `SELECT i.producto_id, p.nombre AS producto_nombre,
-            CASE k.punto WHEN 'comedor' THEN '${DEPOSITO.comedor}' ELSE '${DEPOSITO.venta}' END AS deposito_id,
+            CASE WHEN ${sqlEsComedor('k.punto')} THEN '${DEPOSITO.comedor}' ELSE '${DEPOSITO.venta}' END AS deposito_id,
             SUM(i.cantidad) AS cantidad
        FROM venta_items i JOIN ventas v ON v.id = i.venta_id JOIN cajas k ON k.id = v.caja_id JOIN productos p ON p.id = i.producto_id
       WHERE v.anulada_en IS NULL AND v.dia >= ? AND v.dia <= ?

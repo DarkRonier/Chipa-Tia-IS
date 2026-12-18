@@ -254,7 +254,7 @@ describe('mesas', () => {
     expect((await p.pedir(comedor, 'POST', `/mesas/${m1.id}/items`, { productoId: BUFFET, pesoGramos: 700 })).status).toBe(409)
     await p.pedir(comedor, 'POST', '/caja/abrir', { fondoInicial: 0 })
     await p.pedir(admin, 'PATCH', `/productos/${ASADOS}`, { precioComedor: null })
-    expect((await p.pedir(comedor, 'POST', `/mesas/${m1.id}/items`, { productoId: ASADOS, pesoGramos: 700 })).body.error.mensaje).toContain('no tiene precio en la caja del comedor')
+    expect((await p.pedir(comedor, 'POST', `/mesas/${m1.id}/items`, { productoId: ASADOS, pesoGramos: 700 })).body.error.mensaje).toContain('no tiene precio para las cajas del comedor')
     // Los otros dos se siguen pesando.
     expect((await p.pedir(comedor, 'POST', `/mesas/${m1.id}/items`, { productoId: ENSALADAS, pesoGramos: 700 })).status).toBe(200)
   })

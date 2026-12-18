@@ -11,10 +11,37 @@ export const SECTOR_IDS: SectorId[] = ['chiperia', 'chipitas', 'panaderia', 'coc
 /** En este orden se listan en Usuarios. */
 export const ROLES: Rol[] = ['productor', 'vendedor', 'supervisor', 'admin', 'dev']
 
-/** Cada caja del local: la del frente (cajero) y la del comedor (Caja Comedor). Como mucho una abierta de cada una. */
-export type PuntoCaja = 'frente' | 'comedor'
-export const PUNTOS_CAJA: PuntoCaja[] = ['frente', 'comedor']
-export const NOMBRE_PUNTO_CAJA: Record<PuntoCaja, string> = { frente: 'Caja del frente', comedor: 'Caja del comedor' }
+/**
+ * Tipos de punto de venta (Mati, 2026-12-18). El precio, el depósito y el talonario van por tipo: todas las cajas del
+ * comedor cobran lo mismo y descuentan de Venta comedor. El comedor además tiene mesas y pesaje.
+ */
+export type TipoPunto = 'frente' | 'comedor'
+export const TIPOS_PUNTO: TipoPunto[] = ['frente', 'comedor']
+export const NOMBRE_TIPO_PUNTO: Record<TipoPunto, string> = { frente: 'Frente', comedor: 'Comedor' }
+/**
+ * Un punto de venta (una caja): «frente», «comedor», «comedor-2»… Los crea el usuario Dev. El id empieza con su tipo,
+ * así el tipo se sabe sin ir a la base (ver `tipoDePunto`). Cada punto tiene su caja: como mucho una abierta.
+ */
+export type PuntoCaja = string
+export const tipoDePunto = (id: PuntoCaja): TipoPunto => (id === 'comedor' || id.startsWith('comedor-') ? 'comedor' : 'frente')
+/** Orden de siempre: primero los del frente, después los del comedor; dentro de cada tipo, el de siempre y los demás por número. */
+export function ordenarPuntos<T extends PuntoCaja>(ids: readonly T[]): T[] {
+  const clave = (id: string) => {
+    const n = Number(id.split('-')[1] ?? 1)
+    return [TIPOS_PUNTO.indexOf(tipoDePunto(id)), Number.isFinite(n) ? n : 999] as const
+  }
+  return [...ids].sort((a, b) => clave(a)[0] - clave(b)[0] || clave(a)[1] - clave(b)[1] || a.localeCompare(b))
+}
+
+export interface PuntoVenta {
+  id: PuntoCaja
+  nombre: string
+  tipo: TipoPunto
+  activo: boolean
+  orden: number
+  /** Si ahora tiene la caja abierta. */
+  cajaAbierta: boolean
+}
 
 export type Turno = 'dia' | 'noche'
 export type TipoMovimiento =
@@ -159,7 +186,7 @@ export interface Usuario {
   rol: Rol
   /** Productor: los sectores en los que trabaja (uno o varios). Vacío para los demás roles. */
   sectores: SectorId[]
-  /** Vendedor: las cajas en las que vende (frente, comedor; una o las dos). Vacío para los demás roles. */
+  /** Vendedor: los puntos de venta (cajas) en los que vende, uno o varios. Vacío para los demás roles. */
   puntos: PuntoCaja[]
   activo: boolean
   debeCambiarClave: boolean
@@ -990,8 +1017,10 @@ export interface Arqueo {
 
 export interface Caja {
   id: string
-  /** Frente o comedor. */
+  /** Punto de venta (id), su nombre y su tipo. */
   punto: PuntoCaja
+  puntoNombre: string
+  tipo: TipoPunto
   abierta: boolean
   abiertaPorNombre: string
   abiertaEn: string

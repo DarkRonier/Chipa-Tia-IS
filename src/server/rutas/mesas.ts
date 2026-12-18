@@ -7,9 +7,13 @@
 // - Al cobrar: todo junto o cada uno lo suyo (cada pago con su medio, o en partes). Los pagos parciales quedan en la
 //   cuenta; al completar el total se registra UNA venta con todos los renglones (cada plato con su peso y su monto) y
 //   todas las partes de cobro, y la mesa queda libre. La factura es una por mesa (la de esa venta).
-// - La cuenta va atada a la caja del comedor abierta: la caja no se cierra con mesas abiertas (ver caja.ts).
+// - Hay varias cajas del comedor (Comedor 1, Comedor 2…; Mati 2026-12-18): cualquiera abierta carga y cobra cualquier
+//   mesa. La caja se elige con ?punto=<id> (si no se dice, la primera del comedor abierta de quien pide). Cada pago
+//   parcial queda en la caja que lo cobró, y una mesa con pagos parciales se termina de cobrar en esa misma caja (así
+//   la plata y la venta quedan en el mismo cajón). Al cerrar una caja, sus mesas pasan a otra del comedor abierta
+//   (ver caja.ts).
 // - Crear, renombrar y desactivar mesas: solo el usuario Dev. El administrador mira el tablero, no vende.
-import { Hono, type MiddlewareHandler } from 'hono'
+import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import {
   cuentasDe, montoPlato,
   type ConfigComedor, type CuentaMesa, type ItemMesa, type Mesa, type PagoMesa, type ResultadoPagoMesa,
@@ -26,6 +30,7 @@ import {
   cajaAbierta, cajaCerradaError, controlarCajaDelDia, controlarVendible, esDeOtroDia, esCajaCerrada, leerCliente, leerCobro, medioPrincipal, pesoPlato,
   productosDeVenta, sentenciasVenta, unaVenta, type LineaVenta,
 } from './caja'
+import { leerPuntos, puntoDe } from './puntos'
 
 export const rutasMesas = new Hono<Entorno>()
 
@@ -212,6 +217,27 @@ rutasMesas.get('/mesas/:id/cuenta', verMesas, async (c) => {
   return c.json<CuentaMesa | null>(mesa.cuenta ? await detalleCuenta(c.env.DB, mesa.cuenta.id) : null)
 })
 
+/**
+ * La caja del comedor con la que se trabaja: la de ?punto=<id> (tiene que ser del comedor), o si no se dice, la primera
+ * caja del comedor abierta de quien pide. null si está cerrada.
+ */
+async function cajaDelComedor(c: Context<Entorno>): Promise<{ id: string; dia: string } | null> {
+  const db = c.env.DB
+  const u = c.get('usuario')
+  const pedido = c.req.query('punto')
+  if (pedido) {
+    const p = await puntoDe(db, u, pedido)
+    if (p.tipo !== 'comedor') throw invalido('Las mesas se cargan y se cobran en una caja del comedor.')
+    return cajaAbierta(db, p.id)
+  }
+  for (const p of await leerPuntos(db)) {
+    if (p.tipo !== 'comedor' || (u.rol === 'vendedor' && !u.puntos.includes(p.id))) continue
+    const caja = await cajaAbierta(db, p.id)
+    if (caja) return caja
+  }
+  return null
+}
+
 /** La cuenta abierta de la mesa (para cargarle algo o cobrarla), o 404/409 con un mensaje claro. */
 async function cuentaObligatoria(db: BaseD1, mesaId: string): Promise<CuentaMesa> {
   await unaMesa(db, mesaId)
@@ -231,7 +257,7 @@ rutasMesas.post('/mesas/:id/items', operar, async (c) => {
   const b = await cuerpo(c)
   const mesa = await unaMesa(db, c.req.param('id'))
   if (!mesa.activa) throw conflicto('mesa_inactiva', `La ${mesa.nombre} está desactivada.`)
-  const caja = await cajaAbierta(db, 'comedor')
+  const caja = await cajaDelComedor(c)
   if (!caja) throw cajaCerradaError()
   controlarCajaDelDia(caja, 'cargar las mesas de hoy')
   const comensal = leerComensal(b.comensal)
@@ -341,8 +367,16 @@ rutasMesas.post('/mesas/:id/pagos', operar, async (c) => {
   const b = await cuerpo(c)
   const cuenta = await cuentaObligatoria(db, c.req.param('id'))
   if (!cuenta.items.length) throw invalido('La mesa no tiene nada cargado para cobrar.')
-  const caja = await cajaAbierta(db, 'comedor')
+  const caja = await cajaDelComedor(c)
   if (!caja) throw cajaCerradaError()
+  // Lo que ya se cobró de esta mesa está en el cajón de una caja: el resto se cobra en esa misma.
+  const enOtra = await una<{ nombre: string }>(
+    db,
+    `SELECT COALESCE(pv.nombre, k.punto) AS nombre FROM mesa_pagos p JOIN cajas k ON k.id = p.caja_id LEFT JOIN puntos_venta pv ON pv.id = k.punto
+      WHERE p.cuenta_id = ? AND p.anulado_en IS NULL AND p.caja_id <> ? LIMIT 1`,
+    cuenta.id, caja.id,
+  )
+  if (enOtra) throw conflicto('mesa_en_otra_caja', `La ${cuenta.mesaNombre} ya tiene pagos cobrados en la caja ${enOtra.nombre}: terminá de cobrarla ahí.`)
   const comensal = leerComensal(b.comensal)
   const suyo = comensal ? cuenta.porComensal.find((x) => x.comensal === comensal) : null
   if (comensal && !suyo) throw invalido(`No hay nada cargado a nombre de ${comensal}.`)
@@ -356,10 +390,12 @@ rutasMesas.post('/mesas/:id/pagos', operar, async (c) => {
   const dia = esDeOtroDia(caja) ? caja.dia : hoy
   const sentencias: SentenciaD1[] = partes.map((x, i) => sentencia(
     db,
-    `INSERT INTO mesa_pagos (id, cuenta_id, registro, orden, comensal, medio, importe, banco, cheque_numero, recibido, usuario_id, fecha)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    nuevoId(), cuenta.id, registro, i, comensal, x.medio, x.importe, x.banco, x.chequeNumero, i === 0 ? recibido : null, u.id, fecha,
+    `INSERT INTO mesa_pagos (id, cuenta_id, caja_id, registro, orden, comensal, medio, importe, banco, cheque_numero, recibido, usuario_id, fecha)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    nuevoId(), cuenta.id, caja.id, registro, i, comensal, x.medio, x.importe, x.banco, x.chequeNumero, i === 0 ? recibido : null, u.id, fecha,
   ))
+  // La mesa queda a cargo de la caja que la cobra.
+  sentencias.push(sentencia(db, 'UPDATE mesa_cuentas SET caja_id = ? WHERE id = ? AND cerrada_en IS NULL', caja.id, cuenta.id))
   const completa = cuenta.pagado + debe === cuenta.total
   let ventaId: string | null = null
   if (completa) {

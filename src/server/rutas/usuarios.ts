@@ -2,7 +2,7 @@
 // Borrar no elimina la fila: el usuario deja de aparecer y de poder entrar, y el historial lo sigue mostrando por nombre.
 import { Hono } from 'hono'
 import type { PuntoCaja, Rol, SectorId, Usuario } from '../../shared/tipos'
-import { PUNTOS_CAJA, ROLES, SECTOR_IDS } from '../../shared/tipos'
+import { ROLES, SECTOR_IDS } from '../../shared/tipos'
 import { sentenciaAuditoria } from '../auditoria'
 import { CLAVE_MINIMA, hashClave, verificarClave } from '../clave'
 import { ahora, nuevoId, sentencia, todas, una } from '../db'
@@ -10,6 +10,7 @@ import type { BaseD1, Entorno, SentenciaD1, UsuarioSesion } from '../entorno'
 import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
 import { aUsuario, cambiaSuClave, COLUMNAS_USUARIO, type FilaUsuario } from '../mapeo'
 import { requiere } from '../sesion'
+import { validarPuntos } from './puntos'
 
 const soloAdmin = requiere('usuarios.gestionar', 'Solo el administrador puede hacer esto.')
 import { booleano, cuerpo, texto } from '../validar'
@@ -37,7 +38,7 @@ function rol(v: unknown, yo: UsuarioSesion): Rol {
  * Alcance de un vendedor (cajas) o un productor (sectores): uno o varios, sin repetir. Los demás roles no tienen.
  * Llega en `sectores` o `puntos` según el rol.
  */
-function alcance(r: Rol, b: Record<string, unknown>, antes?: Usuario): { sectores: SectorId[]; puntos: PuntoCaja[] } {
+async function alcance(db: BaseD1, r: Rol, b: Record<string, unknown>, antes?: Usuario): Promise<{ sectores: SectorId[]; puntos: PuntoCaja[] }> {
   if (r === 'productor') {
     const v = b.sectores ?? (antes?.rol === 'productor' ? antes.sectores : undefined)
     if (!Array.isArray(v) || v.some((s) => !(SECTOR_IDS as unknown[]).includes(s))) throw invalido('Elegí los sectores en los que trabaja.')
@@ -47,8 +48,7 @@ function alcance(r: Rol, b: Record<string, unknown>, antes?: Usuario): { sectore
   }
   if (r === 'vendedor') {
     const v = b.puntos ?? (antes?.rol === 'vendedor' ? antes.puntos : undefined)
-    if (!Array.isArray(v) || v.some((p) => !(PUNTOS_CAJA as unknown[]).includes(p))) throw invalido('Elegí las cajas en las que vende.')
-    const puntos = PUNTOS_CAJA.filter((p) => v.includes(p))
+    const puntos = await validarPuntos(db, v)
     if (!puntos.length) throw invalido('Elegí al menos una caja.')
     return { sectores: [], puntos }
   }
@@ -109,7 +109,7 @@ rutasUsuarios.post('/usuarios', soloAdmin, async (c) => {
   const nombre = texto(b.nombre, 'el nombre', { max: 80 })
   const usuario = nombreUsuario(b.usuario)
   const r = rol(b.rol, yo)
-  const a = alcance(r, b)
+  const a = await alcance(c.env.DB, r, b)
   const hash = await hashClave(clave(b.clave))
   if (await una(c.env.DB, 'SELECT id FROM usuarios WHERE usuario = ?', usuario)) throw repetido(usuario)
   const id = nuevoId()
@@ -143,7 +143,7 @@ rutasUsuarios.patch('/usuarios/:id', soloAdmin, async (c) => {
   if (b.nombre === undefined && b.rol === undefined && b.activo === undefined && b.sectores === undefined && b.puntos === undefined) {
     throw invalido('No hay nada para cambiar.')
   }
-  Object.assign(despues, alcance(despues.rol, b, antes))
+  Object.assign(despues, await alcance(c.env.DB, despues.rol, b, antes))
 
   if (antes.id === yo.id) {
     if (!despues.activo) throw prohibido('No podés desactivar tu propio usuario.')
