@@ -3,7 +3,7 @@
 // datos que tienen un nombre en castellano (CAMPO); los identificadores y las listas internas quedan afuera.
 import { gs } from '../shared/dinero'
 import { diaLegible, fechaHoraPY } from '../shared/hora'
-import { NOMBRE_ROL_GENERAL } from '../shared/permisos'
+import { NOMBRE_ROL } from '../shared/permisos'
 import {
   NOMBRE_MEDIO_PAGO, NOMBRE_PUNTO_CAJA, NOMBRE_TIPO_DEPOSITO, NOMBRE_TIPO_MAQUINA, NOMBRE_TIPO_MOVIMIENTO, NOMBRE_TIPO_INCIDENCIA,
   NOMBRE_TIPO_PRODUCTO, SECTOR_IDS, type Auditoria, type SectorId,
@@ -87,6 +87,9 @@ export function leerJson(v: string | null): unknown {
 
 const esSector = (v: unknown): v is SectorId => typeof v === 'string' && (SECTOR_IDS as string[]).includes(v)
 
+/** Roles de antes de los cinco roles (2026-12-18), para el registro de cambios viejo. */
+const ROLES_VIEJOS: Record<string, string> = { cajero: 'Cajero', caja_comedor: 'Caja Comedor' }
+
 /** Un valor en palabras: plata, fechas en hora de Paraguay, sí/no, nombres de sector, rol y tipo. null = no se muestra. */
 function valor(tabla: string, k: string, v: unknown, sector: (s: SectorId) => string): string | null {
   if (v === undefined || v === null || v === '') return 'vacío'
@@ -95,7 +98,7 @@ function valor(tabla: string, k: string, v: unknown, sector: (s: SectorId) => st
   if (k === 'bytes' && typeof v === 'number') return `${Math.max(1, Math.round(v / 1024)).toLocaleString('es-PY')} KB`
   if (k === 'iva' && typeof v === 'number') return v === 0 ? 'exenta' : `${v} %`
   if (k === 'sector' && esSector(v)) return sector(v)
-  if (k === 'rol' && typeof v === 'string') return esSector(v) ? sector(v) : (NOMBRE_ROL_GENERAL as Record<string, string>)[v] ?? null
+  if (k === 'rol' && typeof v === 'string') return esSector(v) ? sector(v) : (ROLES_VIEJOS[v] ?? (NOMBRE_ROL as Record<string, string>)[v]) ?? null
   if (k === 'medio' && typeof v === 'string') return (NOMBRE_MEDIO_PAGO as Record<string, string>)[v] ?? null
   if (k === 'tipo' && typeof v === 'string') {
     const nombres: Record<string, Record<string, string>> = {

@@ -1,4 +1,5 @@
 // Etapa 2 (M10): categorías, proveedores, compras que suman al stock, pagos parciales, saldos, anulaciones y reportes.
+import { q } from './quien'
 import { describe, expect, it } from 'vitest'
 import type { Alerta } from '../src/shared/alertas'
 import { sumarDias } from '../src/shared/hora'
@@ -48,13 +49,13 @@ const stockDe = async (p: Prueba, token: string, sector: string, producto: strin
 describe('permisos de compras', () => {
   it('sectores cargan compras pero no pagan ni gestionan proveedores; supervisor y admin hacen todo; el cajero nada', () => {
     for (const s of ['chiperia', 'chipitas', 'panaderia', 'cocina'] as const) {
-      expect(puede(s, 'compras.registrar')).toBe(true)
-      for (const x of ['compras.pagar', 'proveedores.gestionar', 'reportes.compras'] as const) expect(puede(s, x)).toBe(false)
+      expect(puede(q(s), 'compras.registrar')).toBe(true)
+      for (const x of ['compras.pagar', 'proveedores.gestionar', 'reportes.compras'] as const) expect(puede(q(s), x)).toBe(false)
     }
     for (const r of ['supervisor', 'admin'] as const) {
-      for (const x of ['compras.registrar', 'compras.pagar', 'proveedores.gestionar', 'reportes.compras'] as const) expect(puede(r, x)).toBe(true)
+      for (const x of ['compras.registrar', 'compras.pagar', 'proveedores.gestionar', 'reportes.compras'] as const) expect(puede(q(r), x)).toBe(true)
     }
-    for (const x of ['compras.registrar', 'compras.pagar', 'proveedores.gestionar'] as const) expect(puede('cajero', x)).toBe(false)
+    for (const x of ['compras.registrar', 'compras.pagar', 'proveedores.gestionar'] as const) expect(puede(q('cajero'), x)).toBe(false)
   })
 })
 

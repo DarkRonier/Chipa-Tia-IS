@@ -24,7 +24,7 @@ async function escenario() {
     sector: 'cocina', nombre: 'Gaseosa 500 ml', precioVenta: 8000, tipo: 'reventa', categoriaId: 'cat-bebidas',
   })).body
   await p.pedir(admin, 'POST', '/ajustes', { sector: 'cocina', tipo: 'stock_inicial', productoId: gaseosa.id, cantidad: 10, motivo: 'Inicial', depositoId: 'comedor' })
-  await p.sql("UPDATE sesiones SET super_hasta = ? WHERE usuario_id = 'usr-admin'", new Date(Date.now() + 600_000).toISOString())
+  await p.sql("UPDATE usuarios SET rol = 'dev' WHERE id = 'usr-admin'") // lo que antes era el modo super-administrador
   const m1 = (await p.pedir<Mesa>(admin, 'POST', '/mesas', { nombre: 'Mesa 1' })).body
   const m2 = (await p.pedir<Mesa>(admin, 'POST', '/mesas', { nombre: 'Mesa 2' })).body
   const comedor = await p.entrar('comedor')
@@ -108,7 +108,7 @@ describe('mesas', () => {
     const admin = await p.entrar('admin')
     expect((await p.pedir(admin, 'POST', '/mesas', { nombre: 'Mesa 1' })).status).toBe(403)
     expect((await p.pedir(await p.entrar('comedor'), 'POST', '/mesas', { nombre: 'Mesa 1' })).status).toBe(403)
-    await p.sql("UPDATE sesiones SET super_hasta = ? WHERE usuario_id = 'usr-admin'", new Date(Date.now() + 600_000).toISOString())
+    await p.sql("UPDATE usuarios SET rol = 'dev' WHERE id = 'usr-admin'") // lo que antes era el modo super-administrador
     const m = await p.pedir<Mesa>(admin, 'POST', '/mesas', { nombre: '  Mesa   1 ' })
     expect(m.status, JSON.stringify(m.body)).toBe(200)
     expect(m.body).toMatchObject({ nombre: 'Mesa 1', activa: true, cuenta: null })
@@ -243,7 +243,7 @@ describe('mesas', () => {
     expect(plato.pesoGramos).toBe(400)
     // Desactivar una mesa ocupada no se puede.
     const admin = await p.entrar('admin')
-    await p.sql("UPDATE sesiones SET super_hasta = ? WHERE usuario_id = 'usr-admin'", new Date(Date.now() + 600_000).toISOString())
+    await p.sql("UPDATE usuarios SET rol = 'dev' WHERE id = 'usr-admin'") // lo que antes era el modo super-administrador
     await p.pedir(comedor, 'POST', `/mesas/${m1.id}/items`, { productoId: BUFFET, pesoGramos: 700 })
     expect((await p.pedir(admin, 'PATCH', `/mesas/${m1.id}`, { activa: false })).status).toBe(409)
   })

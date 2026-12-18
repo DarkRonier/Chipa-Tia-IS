@@ -2,7 +2,8 @@
 import type { Context, MiddlewareHandler } from 'hono'
 import type { Rol, SectorId } from '../shared/tipos'
 import { SECTOR_IDS } from '../shared/tipos'
-import { puede, sectorDeRol, type Permiso } from '../shared/permisos'
+import { esDev, puede, type Permiso } from '../shared/permisos'
+import { alcanceDe, cambiaSuClave } from './mapeo'
 import { sha256, tokenAleatorio } from './clave'
 import { ejecutar, una } from './db'
 import type { BaseD1, Entorno, UsuarioSesion } from './entorno'
@@ -44,8 +45,11 @@ interface FilaSesion {
   activo: number
   debe_cambiar_clave: number
   vence_en: string
-  super_hasta: string | null
+  alcance: string | null
 }
+
+/** Cabecera con la que el productor dice en qué sector trabaja (el que eligió en el menú). */
+export const CABECERA_SECTOR = 'X-Sector'
 
 /** Exige sesión válida y deja el usuario en `c.get('usuario')`. */
 export const conSesion: MiddlewareHandler<Entorno> = async (c, next) => {
@@ -53,7 +57,8 @@ export const conSesion: MiddlewareHandler<Entorno> = async (c, next) => {
   if (!token) throw noAutorizado()
   const fila = await una<FilaSesion>(
     c.env.DB,
-    `SELECT u.id, u.nombre, u.usuario, u.rol, u.activo, u.debe_cambiar_clave, s.vence_en, s.super_hasta
+    `SELECT u.id, u.nombre, u.usuario, u.rol, u.activo, u.debe_cambiar_clave, s.vence_en,
+            (SELECT GROUP_CONCAT(a.alcance) FROM usuarios_alcance a WHERE a.usuario_id = u.id) AS alcance
        FROM sesiones s JOIN usuarios u ON u.id = s.usuario_id
       WHERE s.token_hash = ?`,
     await sha256(token),
@@ -62,15 +67,21 @@ export const conSesion: MiddlewareHandler<Entorno> = async (c, next) => {
   if (!fila || !fila.activo || fila.vence_en < ahora) {
     throw noAutorizado('Tu sesión venció. Volvé a entrar.')
   }
+  const { sectores, puntos } = alcanceDe(fila.rol, fila.alcance)
+  // Un productor sin sectores no puede trabajar en ninguno: es como un usuario sin permisos.
+  if (fila.rol === 'productor' && !sectores.length) throw prohibido('Tu usuario no tiene ningún sector asignado. Pedíselo al administrador.')
+  if (fila.rol === 'vendedor' && !puntos.length) throw prohibido('Tu usuario no tiene ninguna caja asignada. Pedíselo al administrador.')
+  const pedido = c.req.header(CABECERA_SECTOR)
   c.set('usuario', {
     id: fila.id,
     nombre: fila.nombre,
     usuario: fila.usuario,
     rol: fila.rol,
-    sector: sectorDeRol(fila.rol),
-    // Solo un administrador puede cambiar su contraseña, así que solo a él se le exige.
-    debeCambiarClave: !!fila.debe_cambiar_clave && fila.rol === 'admin',
-    superHasta: fila.rol === 'admin' && fila.super_hasta && fila.super_hasta > ahora ? fila.super_hasta : null,
+    sectores,
+    puntos,
+    sector: fila.rol === 'productor' ? sectores.find((s) => s === pedido) ?? sectores[0] : null,
+    // Solo dev y administrador pueden cambiar su contraseña, así que solo a ellos se les exige.
+    debeCambiarClave: !!fila.debe_cambiar_clave && cambiaSuClave(fila.rol),
   })
   await next()
 }
@@ -86,21 +97,14 @@ export const conClavePropia: MiddlewareHandler<Entorno> = async (c, next) => {
   await next()
 }
 
-export const esAdmin = (u: UsuarioSesion) => u.rol === 'admin'
-
-/** Minutos que dura el modo super-administrador después de activarlo (vive en shared: la etiqueta lo usa). */
-export { MINUTOS_SUPER } from '../shared/permisos'
+export const esAdmin = (u: UsuarioSesion) => u.rol === 'admin' || u.rol === 'dev'
 
 /**
- * Solo el super-administrador (Mati, 2026-11-17): un administrador con el modo activado (Configuración, ajustes
- * avanzados, que solo aparecen con /configuracion?avanzado). Crear y borrar depósitos fríos y sucursales, agregar,
- * desactivar y reactivar máquinas, crear mesas. El mensaje de error no dice cómo activarlo (revisión 2026-11-30, I8).
+ * Solo el Dev (Mati, 2026-12-18; antes, el modo super-administrador): crear y borrar depósitos fríos y sucursales,
+ * agregar, desactivar y reactivar máquinas, crear mesas.
  */
-export const soloSuper: MiddlewareHandler<Entorno> = async (c, next) => {
-  const u = c.get('usuario')
-  if (u.rol !== 'admin' || !u.superHasta) {
-    throw prohibido('Esto lo hace solo el super-administrador.')
-  }
+export const soloDev: MiddlewareHandler<Entorno> = async (c, next) => {
+  if (!esDev(c.get('usuario'))) throw prohibido('Esto lo hace solo el usuario Dev.')
   await next()
 }
 
@@ -110,19 +114,20 @@ export const soloSuper: MiddlewareHandler<Entorno> = async (c, next) => {
  */
 export function requiere(permiso: Permiso, mensaje = 'No tenés permiso para esto.'): MiddlewareHandler<Entorno> {
   return async (c, next) => {
-    if (!puede(c.get('usuario').rol, permiso)) throw prohibido(mensaje)
+    if (!puede(c.get('usuario'), permiso)) throw prohibido(mensaje)
     await next()
   }
 }
 
-export const tienePermiso = (u: UsuarioSesion, permiso: Permiso) => puede(u.rol, permiso)
+export const tienePermiso = (u: UsuarioSesion, permiso: Permiso) => puede(u, permiso)
 
 export function esSector(v: unknown): v is SectorId {
   return typeof v === 'string' && (SECTOR_IDS as string[]).includes(v)
 }
 
 /**
- * Sector sobre el que actúa el pedido (A03). Un operador siempre usa el suyo: si pide otro, 403.
+ * Sector sobre el que actúa el pedido (A03). Un productor usa el sector en el que trabaja (`u.sector`): si pide otro que
+ * no es suyo, 403; si pide otro de los suyos, ese.
  * El administrador (o el supervisor) debe indicarlo cuando `obligatorio`; si no, devuelve null (= todos los sectores).
  */
 export function sectorPara(u: UsuarioSesion, pedido: unknown, obligatorio: true): SectorId
@@ -130,8 +135,9 @@ export function sectorPara(u: UsuarioSesion, pedido: unknown, obligatorio?: fals
 export function sectorPara(u: UsuarioSesion, pedido: unknown, obligatorio = false): SectorId | null {
   const valor = pedido === '' || pedido === undefined || pedido === null ? null : pedido
   if (u.sector) {
-    if (valor !== null && valor !== u.sector) throw prohibido('Solo podés ver y cargar datos de tu sector.')
-    return u.sector
+    if (valor === null) return u.sector
+    if (!u.sectores.includes(valor as SectorId)) throw prohibido('Solo podés ver y cargar datos de tu sector.')
+    return valor as SectorId
   }
   if (valor === null) {
     if (obligatorio) throw invalido('Indicá el sector.')

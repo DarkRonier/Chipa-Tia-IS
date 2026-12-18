@@ -2,7 +2,7 @@
 // por producto, depósito y (en Chipería) lote. Los depósitos no se separan por sector: el sector es de quién produce
 // (y quién puede mover) cada producto. Depósitos (migraciones 0014 y 0015):
 // - Venta frente (`venta`) y Venta comedor (`comedor`): lo listo para vender. Las ventas de caja descuentan de acá.
-// - Depósitos fríos (el super-administrador crea y borra): lo guardado.
+// - Depósitos fríos (el usuario Dev crea y borra): lo guardado.
 // - La materia prima comprada no es un depósito (Mati, 2026-11-23): su stock vive en `materia_prima`, que no se lista
 //   ni se elige; solo lo mueven las compras (suman) y la producción (consume).
 // - Las sucursales no son un depósito: un envío sale de un almacén y solo queda registrado lo que se mandó.
@@ -19,6 +19,7 @@ import {
 } from '../../shared/tipos'
 import { cifra } from '../../shared/dinero'
 import { puede } from '../../shared/permisos'
+import { puntoDe } from './caja'
 import { sentenciaAuditoria } from '../auditoria'
 import { leerMovimientos } from '../consultas'
 import { ahora, nuevoId, sentencia, todas, una } from '../db'
@@ -445,8 +446,7 @@ rutasStock.get('/stock', requiere('stock.ver'), async (c) => {
  */
 rutasStock.get('/stock/caja', requiere('stock.ver_caja'), async (c) => {
   const db = c.env.DB
-  const rol = c.get('usuario').rol
-  const deposito = rol === 'caja_comedor' || (rol !== 'cajero' && c.req.query('punto') === 'comedor') ? DEPOSITO.comedor : DEPOSITO.venta
+  const deposito = puntoDe(c.get('usuario'), c.req.query('punto')) === 'comedor' ? DEPOSITO.comedor : DEPOSITO.venta
   const [dep, filas] = await Promise.all([
     una<{ id: string; nombre: string }>(db, 'SELECT id, nombre FROM depositos WHERE id = ?', deposito),
     todas<{ id: string; nombre: string; categoria: string | null; unidad: string; cantidad: number }>(
@@ -620,8 +620,7 @@ rutasStock.post('/envios', requiere('stock.mover'), async (c) => {
 // inicial: solo el administrador (`stock.ajustar`).
 
 rutasStock.post('/ajustes', async (c, next) => {
-  const rol = c.get('usuario').rol
-  if (!puede(rol, 'stock.merma') && !puede(rol, 'stock.ajustar')) throw prohibido('Las mermas las registran el administrador y el supervisor.')
+  if (!puede(c.get('usuario'), 'stock.merma') && !puede(c.get('usuario'), 'stock.ajustar')) throw prohibido('Las mermas las registran el administrador y el supervisor.')
   await next()
 }, async (c) => {
   const db = c.env.DB
@@ -631,7 +630,7 @@ rutasStock.post('/ajustes', async (c, next) => {
   if (!(TIPOS_AJUSTE as readonly unknown[]).includes(b.tipo)) throw invalido('El tipo de ajuste no es válido.')
   const tipo = b.tipo as TipoAjuste
   const esPerdida = tipo === 'merma' || tipo === 'vencimiento'
-  if (!puede(u.rol, esPerdida ? 'stock.merma' : 'stock.ajustar')) {
+  if (!puede(u, esPerdida ? 'stock.merma' : 'stock.ajustar')) {
     throw prohibido('Los ajustes y el stock inicial los hace el administrador. Vos podés registrar mermas y vencimientos.')
   }
   const productoId = leerProductoId(b.productoId)

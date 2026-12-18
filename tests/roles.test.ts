@@ -1,9 +1,9 @@
 // Etapa 1 de la ampliación: los 7 roles (supervisor y cajero nuevos), incidencias de máquinas y stock (hoy, por depósitos).
+import { PERFILES, q } from './quien'
 import { describe, expect, it } from 'vitest'
 import type { Alerta } from '../src/shared/alertas'
 import { entraASector, PERMISOS, permisosDe, puede } from '../src/shared/permisos'
 import type { AreaLimpieza, Incidencia, Producto, StockFila, Usuario } from '../src/shared/tipos'
-import { ROLES } from '../src/shared/tipos'
 import { nuevaPrueba, type Prueba } from './ayuda'
 
 const EMPANADA = 'prod-cocina-10'
@@ -20,60 +20,60 @@ async function limpiezaDePanaderia(p: Prueba, token: string) {
 describe('tabla de permisos', () => {
   it('el administrador tiene todos los permisos menos vender y registrar producción: opera la caja, anula y factura, pero no registra ventas', () => {
     // Tampoco cobra mesas del comedor (mesas.operar): mira el tablero, no vende.
-    expect(permisosDe('admin')).toEqual(PERMISOS.filter((p) => !['ventas.registrar', 'mesas.operar', 'produccion.cargar', 'produccion.corregir_propia'].includes(p)))
-    for (const p of permisosDe('cajero')) expect(puede('admin', p)).toBe(p !== 'ventas.registrar')
+    expect(permisosDe(q('admin'))).toEqual(PERMISOS.filter((p) => !['ventas.registrar', 'mesas.operar', 'produccion.cargar', 'produccion.corregir_propia'].includes(p)))
+    for (const p of permisosDe(q('cajero'))) expect(puede(q('admin'), p)).toBe(p !== 'ventas.registrar')
     // Mati (10/12): las cajas anulan solo SU última venta durante 15 minutos (no cualquiera) y ven el stock de su
     // depósito en solo lectura (no Depósitos completo, ni mueven ni ajustan).
     for (const r of ['cajero', 'caja_comedor'] as const) {
-      expect(puede(r, 'ventas.anular')).toBe(false)
-      expect(puede(r, 'ventas.anular_propia')).toBe(true)
-      expect(puede(r, 'stock.ver')).toBe(false)
-      expect(puede(r, 'stock.ver_caja')).toBe(true)
-      for (const x of ['stock.mover', 'stock.merma', 'stock.ajustar', 'historial.ver', 'lotes.ver'] as const) expect(puede(r, x)).toBe(false)
+      expect(puede(q(r), 'ventas.anular')).toBe(false)
+      expect(puede(q(r), 'ventas.anular_propia')).toBe(true)
+      expect(puede(q(r), 'stock.ver')).toBe(false)
+      expect(puede(q(r), 'stock.ver_caja')).toBe(true)
+      for (const x of ['stock.mover', 'stock.merma', 'stock.ajustar', 'historial.ver', 'lotes.ver'] as const) expect(puede(q(r), x)).toBe(false)
     }
     for (const r of ['supervisor', 'chiperia', 'cocina'] as const) {
-      expect(puede(r, 'ventas.anular_propia')).toBe(false)
-      expect(puede(r, 'stock.ver_caja')).toBe(false)
+      expect(puede(q(r), 'ventas.anular_propia')).toBe(false)
+      expect(puede(q(r), 'stock.ver_caja')).toBe(false)
     }
-    expect(puede('supervisor', 'ventas.registrar')).toBe(false)
-    expect(puede('cajero', 'ventas.registrar')).toBe(true)
+    expect(puede(q('supervisor'), 'ventas.registrar')).toBe(false)
+    expect(puede(q('cajero'), 'ventas.registrar')).toBe(true)
   })
 
   it('los sectores siguen igual: cargan lo suyo, sin reportes, ventas ni administración; lotes solo Chipería', () => {
     for (const s of ['chiperia', 'chipitas', 'panaderia', 'cocina'] as const) {
-      for (const p of ['produccion.cargar', 'stock.mover', 'maquinas.lectura', 'limpieza.cargar'] as const) expect(puede(s, p)).toBe(true)
+      for (const p of ['produccion.cargar', 'stock.mover', 'maquinas.lectura', 'limpieza.cargar'] as const) expect(puede(q(s), p)).toBe(true)
       for (const p of ['reportes.ver', 'ventas.registrar', 'caja.operar', 'usuarios.gestionar', 'stock.ajustar', 'compras.pagar'] as const) {
-        expect(puede(s, p)).toBe(false)
+        expect(puede(q(s), p)).toBe(false)
       }
-      expect(puede(s, 'lotes.ver')).toBe(s === 'chiperia')
+      expect(puede(q(s), 'lotes.ver')).toBe(s === 'chiperia')
     }
   })
 
   it('el supervisor ve y controla, pero no carga producción, no mueve stock y no carga lecturas', () => {
     for (const p of ['produccion.ver', 'stock.ver', 'stock.merma', 'maquinas.ver', 'maquinas.incidencia', 'limpieza.ver', 'limpieza.controlar', 'lotes.ver', 'trazabilidad.ver', 'reportes.ver'] as const) {
-      expect(puede('supervisor', p)).toBe(true)
+      expect(puede(q('supervisor'), p)).toBe(true)
     }
     for (const p of ['produccion.cargar', 'stock.mover', 'stock.ajustar', 'maquinas.lectura', 'limpieza.cargar', 'catalogos.editar', 'usuarios.gestionar', 'datos.gestionar', 'ie.completo', 'reportes.correo'] as const) {
-      expect(puede('supervisor', p)).toBe(false)
+      expect(puede(q('supervisor'), p)).toBe(false)
     }
   })
 
   it('Productos: lo ven y editan el administrador y el supervisor (el precio, solo el administrador); los sectores y las cajas no', () => {
-    expect(puede('admin', 'productos.editar')).toBe(true)
-    expect(puede('supervisor', 'productos.editar')).toBe(true)
-    for (const r of ['chiperia', 'chipitas', 'panaderia', 'cocina', 'cajero', 'caja_comedor'] as const) expect(puede(r, 'productos.editar')).toBe(false)
+    expect(puede(q('admin'), 'productos.editar')).toBe(true)
+    expect(puede(q('supervisor'), 'productos.editar')).toBe(true)
+    for (const r of ['chiperia', 'chipitas', 'panaderia', 'cocina', 'cajero', 'caja_comedor'] as const) expect(puede(q(r), 'productos.editar')).toBe(false)
   })
 
   it('el administrador ve y corrige la producción y entra a los sectores, pero no la registra (Mati, 2026-11-30)', () => {
-    expect(puede('admin', 'produccion.cargar')).toBe(false)
-    for (const p of ['produccion.ver', 'produccion.corregir', 'stock.mover', 'limpieza.cargar', 'trazabilidad.ver'] as const) expect(puede('admin', p)).toBe(true)
-    expect(entraASector('admin')).toBe(true)
-    for (const s of ['chiperia', 'chipitas', 'panaderia', 'cocina'] as const) expect(entraASector(s)).toBe(true)
-    for (const r of ['supervisor', 'cajero', 'caja_comedor'] as const) expect(entraASector(r)).toBe(false)
+    expect(puede(q('admin'), 'produccion.cargar')).toBe(false)
+    for (const p of ['produccion.ver', 'produccion.corregir', 'stock.mover', 'limpieza.cargar', 'trazabilidad.ver'] as const) expect(puede(q('admin'), p)).toBe(true)
+    expect(entraASector(q('admin'))).toBe(true)
+    for (const s of ['chiperia', 'chipitas', 'panaderia', 'cocina'] as const) expect(entraASector(q(s))).toBe(true)
+    for (const r of ['supervisor', 'cajero', 'caja_comedor'] as const) expect(entraASector(q(r))).toBe(false)
   })
 
   it('todos los roles tienen su fila', () => {
-    for (const r of ROLES) expect(Array.isArray(permisosDe(r))).toBe(true)
+    for (const r of PERFILES) expect(Array.isArray(permisosDe(q(r)))).toBe(true)
   })
 })
 
@@ -81,10 +81,10 @@ describe('supervisor', () => {
   it('el administrador crea un supervisor y un cajero; entran con su rol', async () => {
     const p = await nuevaPrueba()
     const admin = await p.entrar('admin')
-    for (const rol of ['supervisor', 'cajero']) {
-      const r = await p.pedir<Usuario>(admin, 'POST', '/usuarios', { nombre: `Nuevo ${rol}`, usuario: `nuevo.${rol}`, rol, clave: 'clave-segura' })
+    for (const rol of ['supervisor', 'vendedor']) {
+      const r = await p.pedir<Usuario>(admin, 'POST', '/usuarios', { nombre: `Nuevo ${rol}`, usuario: `nuevo.${rol}`, rol, puntos: ['frente'], clave: 'clave-segura' })
       expect(r.status).toBe(200)
-      expect(r.body).toMatchObject({ rol, debeCambiarClave: false })
+      expect(r.body).toMatchObject({ rol, debeCambiarClave: false, puntos: rol === 'vendedor' ? ['frente'] : [] })
       const t = await p.entrar(`nuevo.${rol}`, 'clave-segura')
       expect((await p.pedir<Usuario>(t, 'GET', '/auth/yo')).body.rol).toBe(rol)
     }
@@ -240,7 +240,7 @@ describe('cajero', () => {
   it('entra a la caja y nada más: no ve producción, máquinas, limpieza, lotes, reportes ni Depósitos', async () => {
     const p = await nuevaPrueba()
     const caja = await p.entrar('cajero')
-    expect((await p.pedir<Usuario>(caja, 'GET', '/auth/yo')).body.rol).toBe('cajero')
+    expect((await p.pedir<Usuario>(caja, 'GET', '/auth/yo')).body).toMatchObject({ rol: 'vendedor', puntos: ['frente'] })
     for (const ruta of [
       '/producciones', '/lecturas', '/incidencias', '/limpiezas', '/lotes-mp',
       '/trazabilidad/lote/CH-1', '/reportes', '/usuarios',

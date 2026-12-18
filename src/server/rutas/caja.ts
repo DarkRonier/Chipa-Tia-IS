@@ -22,11 +22,11 @@ import { anulablePropiaHasta, MINUTOS_ANULAR_PROPIA, puede } from '../../shared/
 import {
   DEPOSITO, MEDIO_CON_BANCO, MEDIOS_PAGO, NOMBRE_PUNTO_CAJA, PUNTOS_CAJA, TALONARIOS, USOS_FACTURA,
   type Arqueo, type Caja, type ConfigFactura, type Factura, type Iva, type MedioPago, type MovimientoCaja, type PartePago, type ProductoVenta,
-  type PuntoCaja, type Rol, type SectorId, type TalonarioId, type TotalesMedio, type UsoFactura, type UsosFactura, type Venta, type VentaItem,
+  type PuntoCaja, type SectorId, type TalonarioId, type TotalesMedio, type UsoFactura, type UsosFactura, type Venta, type VentaItem,
 } from '../../shared/tipos'
 import { sentenciaAuditoria } from '../auditoria'
 import { ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
-import type { BaseD1, Entorno, SentenciaD1, ValorSQL } from '../entorno'
+import type { BaseD1, Entorno, SentenciaD1, UsuarioSesion, ValorSQL } from '../entorno'
 import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
 import { requiere } from '../sesion'
 import { cuerpo, diaOpcional, texto, textoOpcional } from '../validar'
@@ -98,20 +98,24 @@ export function controlarCajaDelDia(caja: { dia: string }, para = 'vender hoy') 
 }
 
 /**
- * Caja de quien pide: el cajero maneja la del frente y Caja Comedor la del comedor. El administrador (que no vende)
- * elige cuál mira con ?punto=; si no dice, la del frente.
+ * Caja de quien pide, elegida con ?punto=frente|comedor. El vendedor solo usa las suyas (si pide otra, 403; si no dice,
+ * la primera de las suyas). El administrador (que no vende) mira cualquiera; si no dice, la del frente.
  */
-export function puntoDe(rol: Rol, pedido?: unknown): PuntoCaja {
-  if (rol === 'caja_comedor') return 'comedor'
-  if (rol === 'cajero') return 'frente'
-  return pedido === 'comedor' ? 'comedor' : 'frente'
+export function puntoDe(u: Pick<UsuarioSesion, 'rol' | 'puntos'>, pedido?: unknown): PuntoCaja {
+  const valor = (PUNTOS_CAJA as unknown[]).includes(pedido) ? (pedido as PuntoCaja) : null
+  if (u.rol === 'vendedor') {
+    if (valor === null) return u.puntos[0] ?? 'frente'
+    if (!u.puntos.includes(valor)) throw prohibido(`Eso es de la ${NOMBRE_PUNTO_CAJA[valor].toLowerCase()}.`)
+    return valor
+  }
+  return valor ?? 'frente'
 }
 
-const puntoDelPedido = (c: Context<Entorno>) => puntoDe(c.get('usuario').rol, c.req.query('punto'))
+const puntoDelPedido = (c: Context<Entorno>) => puntoDe(c.get('usuario'), c.req.query('punto'))
 
-/** Si quien pide es una de las cajas, solo toca lo de su propia caja. */
-function soloSuCaja(rol: Rol, punto: PuntoCaja) {
-  if ((rol === 'cajero' || rol === 'caja_comedor') && puntoDe(rol) !== punto) {
+/** Si quien pide es un vendedor, solo toca lo de sus cajas. */
+function soloSuCaja(u: Pick<UsuarioSesion, 'rol' | 'puntos'>, punto: PuntoCaja) {
+  if (u.rol === 'vendedor' && !u.puntos.includes(punto)) {
     throw prohibido(`Eso es de la ${NOMBRE_PUNTO_CAJA[punto].toLowerCase()}.`)
   }
 }
@@ -354,7 +358,7 @@ rutasCaja.post('/caja/movimientos/:id/anular', requiere('caja.operar', SOLO_CAJA
     db, 'SELECT m.caja_id, m.origen, m.anulado_en, c.cerrada_en, c.punto FROM caja_movimientos m JOIN cajas c ON c.id = m.caja_id WHERE m.id = ?', c.req.param('id'),
   )
   if (!m) throw noEncontrado('No se encontró ese movimiento.')
-  soloSuCaja(u.rol, m.punto)
+  soloSuCaja(u, m.punto)
   if (m.origen !== 'manual') throw conflicto('movimiento_automatico', 'Ese movimiento viene de otro módulo: anulalo desde ahí (pago a proveedor o Ingresos y egresos).')
   if (m.cerrada_en) throw cajaCerradaError()
   if (m.anulado_en) throw conflicto('ya_anulado', 'Ese movimiento ya está anulado.')
@@ -424,17 +428,18 @@ rutasCaja.get('/cajas/:id', requiere('caja.operar', SOLO_CAJA), async (c) => {
 })
 
 /** Caja abierta desde un día anterior: aviso para quien la maneja (el administrador ve las dos). */
-export async function alertasCaja(db: BaseD1, rol: Rol): Promise<Alerta[]> {
-  const puntos = rol === 'cajero' || rol === 'caja_comedor' ? [puntoDe(rol)] : PUNTOS_CAJA
+export async function alertasCaja(db: BaseD1, u: Pick<UsuarioSesion, 'rol' | 'puntos'>): Promise<Alerta[]> {
+  const puntos = u.rol === 'vendedor' ? u.puntos : PUNTOS_CAJA
+  const varias = puntos.length > 1
   const hoy = ahora().dia
   const r: Alerta[] = []
   for (const punto of puntos) {
     const c = await cajaAbierta(db, punto)
     if (!c || c.dia >= hoy) continue
-    const cual = rol === 'admin' ? NOMBRE_PUNTO_CAJA[punto] : 'La caja'
+    const cual = varias ? NOMBRE_PUNTO_CAJA[punto] : 'La caja'
     r.push({
       tipo: 'caja_sin_cerrar', sector: null, texto: `${cual} está abierta desde el ${diaLegible(c.dia)}: arqueala y cerrala.`,
-      enlace: punto === 'comedor' && rol === 'admin' ? '/caja?punto=comedor' : '/caja',
+      enlace: punto === 'comedor' && varias ? '/caja?punto=comedor' : '/caja',
     })
   }
   return r
@@ -599,8 +604,8 @@ export const leerCliente = (b: Record<string, unknown>) => ({
 
 /** Ver las ventas: el cajero (las de la caja abierta) y quien ve los reportes detallados (el administrador). */
 const verVentas: MiddlewareHandler<Entorno> = async (c, next) => {
-  const rol = c.get('usuario').rol
-  if (!puede(rol, 'ventas.registrar') && !puede(rol, 'reportes.detallados')) throw prohibido()
+  const u = c.get('usuario')
+  if (!puede(u, 'ventas.registrar') && !puede(u, 'reportes.detallados')) throw prohibido()
   await next()
 }
 
@@ -713,7 +718,7 @@ rutasCaja.get('/ventas', verVentas, async (c) => {
   if (!vacio(q.caja)) {
     partes.push('v.caja_id = ?')
     params.push(texto(q.caja, 'la caja', { max: 100 }))
-  } else if (!puede(c.get('usuario').rol, 'reportes.detallados')) {
+  } else if (!puede(c.get('usuario'), 'reportes.detallados')) {
     // El cajero (o la caja del comedor) ve las ventas de su caja abierta.
     const abierta = await cajaAbierta(db, puntoDelPedido(c))
     if (!abierta) return c.json<Venta[]>([])
@@ -727,8 +732,8 @@ rutasCaja.get('/ventas', verVentas, async (c) => {
   const ventas = await leerVentas(db, partes.length ? `WHERE ${partes.join(' AND ')}` : '', ...params)
   // Las cajas (Mati, 10/12): en su última venta, hasta cuándo la pueden anular ellas mismas.
   const u = c.get('usuario')
-  if (puede(u.rol, 'ventas.anular_propia') && !puede(u.rol, 'ventas.anular')) {
-    const abierta = await cajaAbierta(db, puntoDe(u.rol))
+  if (puede(u, 'ventas.anular_propia') && !puede(u, 'ventas.anular')) {
+    const abierta = await cajaAbierta(db, puntoDelPedido(c))
     const ultima = abierta ? await ultimaVentaPropia(db, abierta.id, u.id) : null
     for (const v of ventas) v.anulableHasta = v.cajaId === abierta?.id ? anulablePropiaHasta(v, ultima) : null
   }
@@ -744,8 +749,8 @@ export const MENSAJE_ANULAR_PROPIA = `Solo podés anular tu última venta durant
 
 /** Anular: el administrador cualquier venta (`ventas.anular`); las cajas, solo su última y por poco tiempo (`ventas.anular_propia`). */
 const puedeAnular: MiddlewareHandler<Entorno> = async (c, next) => {
-  const rol = c.get('usuario').rol
-  if (!puede(rol, 'ventas.anular') && !puede(rol, 'ventas.anular_propia')) throw prohibido('Una venta mal hecha la anula el administrador: pedíselo.')
+  const u = c.get('usuario')
+  if (!puede(u, 'ventas.anular') && !puede(u, 'ventas.anular_propia')) throw prohibido('Una venta mal hecha la anula el administrador: pedíselo.')
   await next()
 }
 
@@ -755,7 +760,7 @@ rutasCaja.post('/ventas', requiere('ventas.registrar'), async (c) => {
   const db = c.env.DB
   const u = c.get('usuario')
   const b = await cuerpo(c)
-  const punto = puntoDe(u.rol)
+  const punto = puntoDelPedido(c)
   const caja = await cajaAbiertaObligatoria(db, punto)
   controlarCajaDelDia(caja)
   if (!Array.isArray(b.items) || b.items.length === 0) throw invalido('Agregá al menos un producto a la venta.')
@@ -818,9 +823,9 @@ rutasCaja.post('/ventas/:id/anular', puedeAnular, async (c) => {
   const venta = await unaVenta(db, c.req.param('id'))
   if (venta.anulada) throw conflicto('venta_anulada', 'Esa venta ya está anulada.')
   const caja = await una<{ cerrada_en: string | null; punto: PuntoCaja }>(db, 'SELECT cerrada_en, punto FROM cajas WHERE id = ?', venta.cajaId)
-  if (caja) soloSuCaja(u.rol, caja.punto)
+  if (caja) soloSuCaja(u, caja.punto)
   if (caja?.cerrada_en) throw conflicto('caja_cerrada', 'Esa venta es de una caja que ya se cerró: no se puede anular.')
-  if (!puede(u.rol, 'ventas.anular') && !anulablePropiaHasta(venta, await ultimaVentaPropia(db, venta.cajaId, u.id))) {
+  if (!puede(u, 'ventas.anular') && !anulablePropiaHasta(venta, await ultimaVentaPropia(db, venta.cajaId, u.id))) {
     throw prohibido(MENSAJE_ANULAR_PROPIA)
   }
   const movs = await todas<{ sector: SectorId; producto_id: string; deposito_id: string; lote: string | null; cantidad: number }>(
@@ -1108,7 +1113,7 @@ rutasCaja.post('/ventas/:id/factura', requiere('facturas.generar'), async (c) =>
  */
 const facturaEnvios: MiddlewareHandler<Entorno> = async (c, next) => {
   const u = c.get('usuario')
-  if (!puede(u.rol, 'stock.mover') && !puede(u.rol, 'facturas.generar')) throw prohibido('No tenés permiso para facturar envíos.')
+  if (!puede(u, 'stock.mover') && !puede(u, 'facturas.generar')) throw prohibido('No tenés permiso para facturar envíos.')
   await next()
 }
 

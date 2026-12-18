@@ -109,16 +109,16 @@ async function proveedorSinRepetir(db: BaseD1, nombre: string, propio: string | 
 /** Proveedor fijo para las compras sin proveedor identificado (migración 0012). No se lista ni se edita. */
 export const SIN_PROVEEDOR = 'prov-sin-nombre'
 
-const puedeVerProveedores = (u: UsuarioSesion) => puede(u.rol, 'compras.registrar') || puede(u.rol, 'proveedores.gestionar')
+const puedeVerProveedores = (u: UsuarioSesion) => puede(u, 'compras.registrar') || puede(u, 'proveedores.gestionar')
 
 rutasCompras.get('/proveedores', async (c) => {
   const u = c.get('usuario')
   if (!puedeVerProveedores(u)) throw prohibido()
-  const gestiona = puede(u.rol, 'proveedores.gestionar')
+  const gestiona = puede(u, 'proveedores.gestionar')
   const todos = gestiona && ['1', 'true'].includes(c.req.query('todos') ?? '')
   const filas = await todas<FilaProveedor>(db(c), `${SQL_PROVEEDOR} WHERE p.id <> ? ${todos ? '' : 'AND p.activo = 1'}`, SIN_PROVEEDOR)
   filas.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
-  return c.json<Proveedor[]>(filas.map((f) => aProveedor(f, puede(u.rol, 'compras.pagar'))))
+  return c.json<Proveedor[]>(filas.map((f) => aProveedor(f, puede(u, 'compras.pagar'))))
 })
 
 function datosProveedor(b: Record<string, unknown>, antes?: Proveedor) {
@@ -479,7 +479,7 @@ async function leerPagos(base: BaseD1, where: string, ...params: ValorSQL[]): Pr
 async function compraVisible(base: BaseD1, u: UsuarioSesion, id: string): Promise<Compra> {
   const [compra] = await leerCompras(base, { ids: [id] })
   if (!compra || (u.sector && compra.sector !== u.sector)) throw noEncontrado('No se encontró esa compra.')
-  if (puede(u.rol, 'compras.pagar')) compra.pagos = await leerPagos(base, 'WHERE g.compra_id = ?', id)
+  if (puede(u, 'compras.pagar')) compra.pagos = await leerPagos(base, 'WHERE g.compra_id = ?', id)
   return compra
 }
 

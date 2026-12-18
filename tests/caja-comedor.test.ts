@@ -1,5 +1,6 @@
 // Rol Caja Comedor (Mati, 2026-11-21): vende y factura como el cajero, pero en su propia caja, y lo vendido sale de
 // Venta comedor. Las dos cajas pueden estar abiertas a la vez; el administrador elige cuál mira con ?punto=.
+import { q } from './quien'
 import { describe, expect, it } from 'vitest'
 import type { Alerta } from '../src/shared/alertas'
 import { inicioDe, permisosDe, puede } from '../src/shared/permisos'
@@ -26,18 +27,18 @@ async function escenario() {
 
 describe('rol Caja Comedor', () => {
   it('tiene los mismos permisos que el cajero, más las mesas, y entra a la caja', async () => {
-    expect(permisosDe('caja_comedor')).toEqual([...permisosDe('cajero'), 'mesas.operar'])
-    expect(puede('cajero', 'mesas.operar')).toBe(false)
-    expect(puede('caja_comedor', 'compras.registrar')).toBe(false)
-    expect(inicioDe('caja_comedor')).toBe('/caja')
+    expect(permisosDe(q('caja_comedor'))).toEqual([...permisosDe(q('cajero')), 'mesas.operar'])
+    expect(puede(q('cajero'), 'mesas.operar')).toBe(false)
+    expect(puede(q('caja_comedor'), 'compras.registrar')).toBe(false)
+    expect(inicioDe(q('caja_comedor').rol)).toBe('/caja')
     const p = await nuevaPrueba()
     const yo = (await p.pedir<Usuario>(await p.entrar('comedor'), 'GET', '/auth/yo')).body
-    expect(yo.rol).toBe('caja_comedor')
+    expect(yo).toMatchObject({ rol: 'vendedor', puntos: ['comedor'], sectores: [] })
     // El administrador puede crear más usuarios con este rol.
     const admin = await p.entrar('admin')
-    const nuevo = await p.pedir<Usuario>(admin, 'POST', '/usuarios', { nombre: 'Comedor 2', usuario: 'comedor2', clave: 'clave1234', rol: 'caja_comedor' })
+    const nuevo = await p.pedir<Usuario>(admin, 'POST', '/usuarios', { nombre: 'Comedor 2', usuario: 'comedor2', clave: 'clave1234', rol: 'vendedor', puntos: ['comedor'] })
     expect(nuevo.status, JSON.stringify(nuevo.body)).toBe(200)
-    expect(nuevo.body.rol).toBe('caja_comedor')
+    expect(nuevo.body).toMatchObject({ rol: 'vendedor', puntos: ['comedor'] })
   })
 
   it('tiene su propia caja: las dos abren a la vez, y cada una vende de su depósito', async () => {

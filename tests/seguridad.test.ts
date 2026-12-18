@@ -209,7 +209,7 @@ describe('rutas del administrador', () => {
     expect((await p.sql('SELECT COUNT(*) AS n FROM auditoria'))[0].n).toBe(0)
     expect((await p.sql('SELECT COUNT(*) AS n FROM movimientos'))[0].n).toBe(0)
     expect((await p.sql('SELECT COUNT(*) AS n FROM copias'))[0].n).toBe(0)
-    expect((await p.sql("SELECT rol FROM usuarios WHERE id = 'usr-cocina'"))[0].rol).toBe('cocina')
+    expect((await p.sql("SELECT rol FROM usuarios WHERE id = 'usr-cocina'"))[0].rol).toBe('productor')
     expect((await p.sql("SELECT activo FROM usuarios WHERE id = 'usr-admin'"))[0].activo).toBe(1)
   })
 
@@ -241,22 +241,23 @@ describe('sesiones', () => {
     expect((await p.sql("SELECT COUNT(*) AS n FROM sesiones WHERE usuario_id = 'usr-cocina'"))[0].n).toBe(1)
     // Reactivado por la API, la sesión vieja ya fue borrada al desactivarlo por la API.
     await p.sql("UPDATE usuarios SET activo = 1 WHERE id = 'usr-cocina'")
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     expect((await p.pedir(admin, 'PATCH', '/usuarios/usr-cocina', { activo: false })).status).toBe(200)
     expect((await p.pedir(admin, 'PATCH', '/usuarios/usr-cocina', { activo: true })).status).toBe(200)
     expect((await p.pedir(t, 'GET', '/productos')).status).toBe(401)
   })
 
-  it('el rol se lee en cada pedido: un cambio de rol corta lo que veía antes', async () => {
+  it('el rol y los sectores se leen en cada pedido: un cambio corta lo que veía antes', async () => {
     const p = await nuevaPrueba()
     const t = await p.entrar('cocina')
-    await p.sql("UPDATE usuarios SET rol = 'panaderia' WHERE id = 'usr-cocina'")
+    await p.sql("UPDATE usuarios_alcance SET alcance = 'panaderia' WHERE usuario_id = 'usr-cocina'")
     const r = await p.pedir(t, 'GET', '/productos')
     expect(r.body.every((x: any) => x.sector === 'panaderia')).toBe(true)
     expect((await p.pedir(t, 'GET', '/productos?sector=cocina')).status).toBe(403)
     // Un administrador que pasa a operador deja de serlo en el mismo momento.
     const a = await p.entrar('admin')
-    await p.sql("UPDATE usuarios SET rol = 'cocina' WHERE id = 'usr-admin'")
+    await p.sql("UPDATE usuarios SET rol = 'productor' WHERE id = 'usr-admin'")
+    await p.sql("INSERT INTO usuarios_alcance (usuario_id, alcance) VALUES ('usr-admin', 'cocina')")
     expect((await p.pedir(a, 'GET', '/usuarios')).status).toBe(403)
   })
 
@@ -301,7 +302,7 @@ describe('sesiones', () => {
 
   it('un administrador con contraseña inicial o restablecida solo puede cambiarla antes de usar el sistema', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const nuevo = await p.pedir(admin, 'POST', '/usuarios', { nombre: 'Rosa', usuario: 'rosa', rol: 'admin', clave: 'inicial1' })
     expect(nuevo.status).toBe(200)
     const t = await p.entrar('rosa', 'inicial1')
@@ -353,15 +354,15 @@ describe('validación de entradas', () => {
 
   it('rechaza textos larguísimos', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
-    expect((await p.pedir(admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
+    let admin = await p.entrar('admin')
+    admin = await p.entrar('dev')
     const t = await p.entrar('cocina')
     const largo = 'x'.repeat(5000)
     const casos: [string, string, string, unknown][] = [
       [admin, 'POST', '/productos', { sector: 'cocina', nombre: largo }],
       [admin, 'POST', '/sucursales', { nombre: largo }],
-      [admin, 'POST', '/usuarios', { nombre: largo, usuario: 'largo', rol: 'cocina', clave: 'segura123' }],
-      [admin, 'POST', '/usuarios', { nombre: 'Largo', usuario: 'largo', rol: 'cocina', clave: largo }],
+      [admin, 'POST', '/usuarios', { nombre: largo, usuario: 'largo', rol: 'productor', sectores: ['cocina'], clave: 'segura123' }],
+      [admin, 'POST', '/usuarios', { nombre: 'Largo', usuario: 'largo', rol: 'productor', sectores: ['cocina'], clave: largo }],
       [admin, 'POST', '/ajustes', { sector: 'cocina', tipo: 'stock_inicial', productoId: EMPANADA, cantidad: 1, motivo: largo }],
       [t, 'POST', '/lecturas', { maquinaId: 'maq-cocina-1', momento: 'inicio', estado: 'funciona', temperatura: 3, observacion: largo }],
       [t, 'POST', '/limpiezas', { areaId: 'cocina', marcas: (await tareasDe(p, 'cocina')).map((tareaId) => ({ tareaId, marca: 'X' })), comentario: largo }],
@@ -377,7 +378,7 @@ describe('validación de entradas', () => {
 
   it('cantidades: solo enteros positivos dentro del rango, nunca texto, listas ni decimales', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const t = await p.entrar('cocina')
     expect((await p.pedir(admin, 'POST', '/ajustes', {
       sector: 'cocina', tipo: 'stock_inicial', productoId: EMPANADA, cantidad: 50, motivo: 'Inicio',
@@ -408,7 +409,7 @@ describe('validación de entradas', () => {
 
   it('listas donde van objetos y objetos donde van listas', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const t = await p.entrar('cocina')
     const ch = await p.entrar('chiperia')
     const casos: [string, string, string, unknown][] = [
@@ -438,8 +439,8 @@ describe('validación de entradas', () => {
 
   it('valores desconocidos en las opciones', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
-    expect((await p.pedir(admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
+    let admin = await p.entrar('admin')
+    admin = await p.entrar('dev')
     const t = await p.entrar('cocina')
     const casos: [string, string, string, unknown][] = [
       [t, 'POST', '/producciones', { turno: 'tarde', items: [{ productoId: EMPANADA, cocinado: 1 }] }],
@@ -471,12 +472,12 @@ describe('validación de entradas', () => {
 
   it('claves __proto__ y constructor no contaminan objetos ni cambian lo que se guarda', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const r = await p.pedir(admin, 'POST', '/usuarios', JSON.parse(
-      '{"__proto__": {"rol": "admin", "activo": true, "debeCambiarClave": false}, "nombre": "Pepe", "usuario": "pepe", "rol": "cocina", "clave": "segura123"}',
+      '{"__proto__": {"rol": "admin", "activo": true, "debeCambiarClave": false}, "nombre": "Pepe", "usuario": "pepe", "rol": "productor", "sectores": ["cocina"], "clave": "segura123"}',
     ))
     expect(r.status).toBe(200)
-    expect(r.body).toMatchObject({ rol: 'cocina', debeCambiarClave: false })
+    expect(r.body).toMatchObject({ rol: 'productor', sectores: ['cocina'], debeCambiarClave: false })
     const sinCambios = await p.pedir(admin, 'PATCH', '/usuarios/usr-cocina', JSON.parse('{"__proto__": {"rol": "admin", "activo": false}}'))
     expect(sinCambios.status).toBe(400)
     await p.pedir(admin, 'PATCH', '/config', JSON.parse('{"__proto__": {"correoReportes": "malo@x.com"}, "constructor": {"prototype": {"admin": true}}}'))
@@ -489,7 +490,7 @@ describe('validación de entradas', () => {
     expect(prod.body.items.map((i: any) => i.productoId)).toEqual([EMPANADA])
     const vacio: Record<string, unknown> = {}
     for (const k of ['rol', 'activo', 'correoReportes', 'admin', 'productoId', 'debeCambiarClave']) expect(vacio[k], k).toBeUndefined()
-    expect((await p.sql("SELECT rol, activo FROM usuarios WHERE id = 'usr-cocina'"))[0]).toEqual({ rol: 'cocina', activo: 1 })
+    expect((await p.sql("SELECT rol, activo FROM usuarios WHERE id = 'usr-cocina'"))[0]).toEqual({ rol: 'productor', activo: 1 })
   })
 
   it('fotos: solo JPEG, PNG o WEBP de verdad; SVG, HTML disfrazado o base64 roto no entran', async () => {
@@ -533,7 +534,7 @@ describe('validación de entradas', () => {
 describe('SQL con parámetros', () => {
   it('comillas y SQL en filtros, ids y nombres se tratan como texto', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const t = await p.entrar('cocina')
     expect((await p.pedir(t, 'POST', '/producciones', { turno: 'dia', items: [{ productoId: EMPANADA, cocinado: 1, guardado: 5 }] })).status).toBe(200)
     const inyeccion = ["' OR '1'='1", "x' OR 1=1 --", '1) OR (1=1', "'; DROP TABLE usuarios; --"]
@@ -555,7 +556,7 @@ describe('SQL con parámetros', () => {
     const r = await p.pedir(admin, 'POST', '/productos', { sector: 'cocina', nombre })
     expect(r.status).toBe(200)
     expect((await p.sql('SELECT nombre FROM productos WHERE id = ?', r.body.id))[0].nombre).toBe(nombre)
-    expect((await p.sql('SELECT COUNT(*) AS n FROM usuarios'))[0].n).toBe(8)
+    expect((await p.sql('SELECT COUNT(*) AS n FROM usuarios'))[0].n).toBe(11)
   })
 })
 
@@ -564,11 +565,11 @@ describe('SQL con parámetros', () => {
 describe('correo del resumen (H04)', () => {
   it('escapa todo lo que escriben los usuarios: productos, sucursales, áreas, sectores y observaciones', async () => {
     const p = await nuevaPrueba({ MODO_DEMO: '1' })
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const malo = (s: string) => `<script>alert("${s}")</script>`
     expect((await p.pedir(admin, 'PATCH', '/sectores/cocina', { nombre: '<i>Cocina</i>' })).status).toBe(200)
     const producto = await p.pedir(admin, 'POST', '/productos', { sector: 'cocina', nombre: malo('producto') })
-    expect((await p.pedir(admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
+    admin = await p.entrar('dev')
     const sucursal = await p.pedir(admin, 'POST', '/sucursales', { nombre: '<img src=x onerror=alert(1)>' })
     const area = await p.pedir(admin, 'POST', '/areas', { nombre: '<svg onload=alert(2)>', sectores: ['cocina'] })
     expect((await p.pedir(admin, 'POST', `/areas/${area.body.id}/tareas`, { nombre: '<b>Piso</b>' })).status).toBe(200)
@@ -602,7 +603,7 @@ describe('correo del resumen (H04)', () => {
 
   it('la dirección pública del enlace solo acepta http o https', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     for (const urlPublica of ['javascript:alert(1)', 'data:text/html,<script>', 'https://user:pass@malo.com', 'vbscript:x']) {
       expect((await p.pedir(admin, 'PATCH', '/config', { urlPublica })).status, urlPublica).toBe(400)
     }
@@ -617,9 +618,9 @@ describe('correo del resumen (H04)', () => {
 describe('exportación, copias y usuarios sin contraseñas ni sesiones', () => {
   it('ni la exportación, ni la copia, ni /usuarios, ni la auditoría llevan hashes o tokens', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     await p.entrar('cocina')
-    expect((await p.pedir(admin, 'POST', '/usuarios', { nombre: 'Rosa', usuario: 'rosa', rol: 'cocina', clave: 'secreta99' })).status).toBe(200)
+    expect((await p.pedir(admin, 'POST', '/usuarios', { nombre: 'Rosa', usuario: 'rosa', rol: 'productor', sectores: ['cocina'], clave: 'secreta99' })).status).toBe(200)
     expect((await p.pedir(admin, 'POST', '/usuarios/usr-panaderia/clave', { clave: 'temporal9' })).status).toBe(200)
     const tokens = (await p.sql('SELECT token_hash FROM sesiones')).map((s) => s.token_hash as string)
     const hashes = (await p.sql('SELECT clave_hash FROM usuarios')).map((u) => u.clave_hash as string)
@@ -636,7 +637,7 @@ describe('exportación, copias y usuarios sin contraseñas ni sesiones', () => {
     const exportacion = await p.pedir(admin, 'GET', '/exportar')
     expect(exportacion.status).toBe(200)
     expect(Object.keys(exportacion.body.tablas)).not.toContain('sesiones')
-    expect(exportacion.body.tablas.usuarios.length).toBe(9)
+    expect(exportacion.body.tablas.usuarios.length).toBe(12)
     sinSecretos(JSON.stringify(exportacion.body), 'exportar')
 
     const copia = await p.pedir(admin, 'POST', '/copias')
@@ -696,7 +697,7 @@ describe('límites de D1', () => {
       await p.sql("INSERT INTO limpieza_marcas (limpieza_id, tarea_id, marca) SELECT ?, id, 'X' FROM tareas_limpieza WHERE area_id = 'sanitario'", `lim${i}`)
     }
     const maximo = comoD1(p)
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const ch = await p.entrar('chiperia')
     const pedidos: [string, string][] = [
       [admin, '/producciones'], [admin, '/limpiezas'], [admin, `/reportes?desde=${ayer}&hasta=${ayer}`],

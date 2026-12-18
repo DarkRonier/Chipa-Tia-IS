@@ -1,6 +1,6 @@
 // Borrador local de la compra en curso (Mati, 10/12: como el de la venta, ./borrador-venta.ts).
-import { puede } from '../shared/permisos'
-import type { Proveedor, Rol } from '../shared/tipos'
+import { puede, type Quien } from '../shared/permisos'
+import type { Proveedor } from '../shared/tipos'
 
 /** Un renglón de «Nueva compra», tal como está en la pantalla. */
 export interface RenglonCompra {
@@ -102,6 +102,6 @@ export function guardarBorradorCompra(clave: string, b: BorradorCompra | null) {
  * Adónde va el usuario al entrar: si tenía una compra sin guardar (por ejemplo, se le venció la sesión mientras la
  * cargaba) y todavía puede cargar compras, a «Nueva compra», donde la recupera; si no, a su inicio.
  */
-export function destinoAlEntrar(u: { id: string; rol: Rol }): string {
-  return puede(u.rol, 'compras.registrar') && leerBorradorCompra(claveBorradorCompra(u.id)) ? '/compras/nueva' : '/'
+export function destinoAlEntrar(u: Quien & { id: string }): string {
+  return puede(u, 'compras.registrar') && leerBorradorCompra(claveBorradorCompra(u.id)) ? '/compras/nueva' : '/'
 }

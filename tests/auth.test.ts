@@ -7,7 +7,7 @@ describe('autenticación', () => {
     const p = await nuevaPrueba()
     const r = await p.pedir(null, 'POST', '/auth/login', { usuario: 'Cocina', clave: '1234' })
     expect(r.status).toBe(200)
-    expect(r.body.usuario).toMatchObject({ usuario: 'cocina', rol: 'cocina', activo: true })
+    expect(r.body.usuario).toMatchObject({ usuario: 'cocina', rol: 'productor', sectores: ['cocina'], activo: true })
     const yo = await p.pedir(r.body.token, 'GET', '/auth/yo')
     expect(yo.body.usuario).toBe('cocina')
   })

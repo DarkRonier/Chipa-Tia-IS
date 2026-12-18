@@ -9,15 +9,19 @@ const MIGRACIONES = import.meta.glob<string>('../../migrations/*.sql', { query: 
 /** Contraseña de todos los usuarios de la demo. */
 export const CLAVE_DEMO = '1234'
 
+/** `alcance`: los sectores (productor) o las cajas (vendedor) que tiene permitidos. */
 export const USUARIOS_DEMO = [
-  { id: 'usr-chiperia', nombre: 'Encargado Chipería', usuario: 'chiperia', rol: 'chiperia' },
-  { id: 'usr-chipitas', nombre: 'Encargado Chipitas', usuario: 'chipitas', rol: 'chipitas' },
-  { id: 'usr-panaderia', nombre: 'Encargado Panadería', usuario: 'panaderia', rol: 'panaderia' },
-  { id: 'usr-cocina', nombre: 'Encargado Cocina', usuario: 'cocina', rol: 'cocina' },
-  { id: 'usr-supervisor', nombre: 'Supervisión', usuario: 'supervisor', rol: 'supervisor' },
-  { id: 'usr-cajero', nombre: 'Caja', usuario: 'cajero', rol: 'cajero' },
-  { id: 'usr-comedor', nombre: 'Caja Comedor', usuario: 'comedor', rol: 'caja_comedor' },
-  { id: 'usr-admin', nombre: 'Administración', usuario: 'admin', rol: 'admin' },
+  { id: 'usr-chiperia', nombre: 'Encargado Chipería', usuario: 'chiperia', rol: 'productor', alcance: ['chiperia'] },
+  { id: 'usr-chipitas', nombre: 'Encargado Chipitas', usuario: 'chipitas', rol: 'productor', alcance: ['chipitas'] },
+  { id: 'usr-panaderia', nombre: 'Encargado Panadería', usuario: 'panaderia', rol: 'productor', alcance: ['panaderia'] },
+  { id: 'usr-cocina', nombre: 'Encargado Cocina', usuario: 'cocina', rol: 'productor', alcance: ['cocina'] },
+  { id: 'usr-produccion', nombre: 'Producción Chipitas y Panadería', usuario: 'produccion', rol: 'productor', alcance: ['chipitas', 'panaderia'] },
+  { id: 'usr-supervisor', nombre: 'Supervisión', usuario: 'supervisor', rol: 'supervisor', alcance: [] },
+  { id: 'usr-cajero', nombre: 'Caja', usuario: 'cajero', rol: 'vendedor', alcance: ['frente'] },
+  { id: 'usr-comedor', nombre: 'Caja Comedor', usuario: 'comedor', rol: 'vendedor', alcance: ['comedor'] },
+  { id: 'usr-vendedor', nombre: 'Vendedor de las dos cajas', usuario: 'vendedor', rol: 'vendedor', alcance: ['frente', 'comedor'] },
+  { id: 'usr-admin', nombre: 'Administración', usuario: 'admin', rol: 'admin', alcance: [] },
+  { id: 'usr-dev', nombre: 'Dev', usuario: 'dev', rol: 'dev', alcance: [] },
 ] as const
 
 export const SUCURSALES_DEMO = [
@@ -61,6 +65,8 @@ export async function crearBaseDemo(SQL: SqlJsStatic, guardada?: Uint8Array): Pr
     ...USUARIOS_DEMO.map((u) =>
       d1.prepare('INSERT INTO usuarios (id, nombre, usuario, clave_hash, rol, activo, debe_cambiar_clave, creado_en) VALUES (?, ?, ?, ?, ?, 1, 0, ?)')
         .bind(u.id, u.nombre, u.usuario, hash, u.rol, creado)),
+    ...USUARIOS_DEMO.flatMap((u) => u.alcance.map((a) =>
+      d1.prepare('INSERT INTO usuarios_alcance (usuario_id, alcance) VALUES (?, ?)').bind(u.id, a))),
     ...SUCURSALES_DEMO.map((s) => d1.prepare('INSERT INTO sucursales (id, nombre, activo) VALUES (?, ?, 1)').bind(s.id, s.nombre)),
   ]
   await d1.batch(sentencias)

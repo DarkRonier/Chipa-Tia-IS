@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { menuDe } from '../src/cliente/menu'
 import { inicioDe, puede, type Permiso } from '../src/shared/permisos'
-import { ROLES, type Rol } from '../src/shared/tipos'
+import { PERFILES, q, type Perfil } from './quien'
 
 /** Permisos que pide cada ruta en App.tsx. */
 const RUTAS: Record<string, Permiso[][]> = {
@@ -40,23 +40,23 @@ const SECTORES = [
   { id: 'panaderia', nombre: 'Panadería' }, { id: 'cocina', nombre: 'Cocina y buffet' },
 ] as const
 const sinQuery = (a: string) => a.split('?')[0]
-const rutas = (rol: Rol, conLotes = true) => [...new Set(menuDe(rol, conLotes, [...SECTORES]).flatMap((g) => g.opciones.map((o) => sinQuery(o.a))))]
-const textos = (rol: Rol, conLotes = true) => menuDe(rol, conLotes, [...SECTORES]).flatMap((g) => g.opciones.map((o) => o.texto))
+const rutas = (rol: Perfil, conLotes = true) => [...new Set(menuDe(q(rol), conLotes, [...SECTORES]).flatMap((g) => g.opciones.map((o) => sinQuery(o.a))))]
+const textos = (rol: Perfil, conLotes = true) => menuDe(q(rol), conLotes, [...SECTORES]).flatMap((g) => g.opciones.map((o) => o.texto))
 
 describe('menú lateral', () => {
   it('cada rol ve solo pantallas que puede abrir, sin repetidas y con su inicio', () => {
-    for (const rol of ROLES) {
+    for (const rol of PERFILES) {
       const lista = rutas(rol)
-      const sinSectores = menuDe(rol, true, [...SECTORES]).flatMap((g) => g.opciones.filter((o) => !o.sector).map((o) => o.a))
+      const sinSectores = menuDe(q(rol), true, [...SECTORES]).flatMap((g) => g.opciones.filter((o) => !o.sector).map((o) => o.a))
       expect(lista.length).toBeGreaterThan(0)
       expect(new Set(sinSectores).size).toBe(sinSectores.length)
-      expect(lista).toContain(inicioDe(rol))
+      expect(lista).toContain(inicioDe(q(rol).rol))
       for (const a of lista) {
         const opciones = RUTAS[a]
         expect(opciones, `${a} no está en la tabla de rutas`).toBeDefined()
-        expect(opciones.some((ps) => ps.every((p) => puede(rol, p))), `${rol} no puede abrir ${a}`).toBe(true)
+        expect(opciones.some((ps) => ps.every((p) => puede(q(rol), p))), `${rol} no puede abrir ${a}`).toBe(true)
       }
-      for (const g of menuDe(rol, true)) expect(g.opciones.length).toBeGreaterThan(0)
+      for (const g of menuDe(q(rol), true)) expect(g.opciones.length).toBeGreaterThan(0)
     }
   })
 
@@ -72,21 +72,21 @@ describe('menú lateral', () => {
 
   it('Administración va primero, con el Resumen adentro como primera opción', () => {
     for (const rol of ['admin', 'supervisor'] as const) {
-      const [primero] = menuDe(rol, true, [...SECTORES])
+      const [primero] = menuDe(q(rol), true, [...SECTORES])
       expect(primero.titulo).toBe('Administración')
       expect(primero.opciones[0].texto).toBe('Resumen')
     }
-    expect(menuDe('admin', true, [...SECTORES]).map((g) => g.titulo)).not.toContain('General')
+    expect(menuDe(q('admin'), true, [...SECTORES]).map((g) => g.titulo)).not.toContain('General')
   })
 
   it('el administrador tiene una entrada por cada sector, que lleva a su vista; ya no hay «Vista del sector»', () => {
-    const grupo = menuDe('admin', true, [...SECTORES]).find((g) => g.titulo === 'Sectores')!
+    const grupo = menuDe(q('admin'), true, [...SECTORES]).find((g) => g.titulo === 'Sectores')!
     expect(grupo.opciones.map((o) => [o.texto, o.a, o.sector])).toEqual(SECTORES.map((s) => [s.nombre, '/sector', s.id]))
     expect(textos('admin')).not.toContain('Vista del sector')
   })
 
   it('Productos, Catálogos y Mantenimiento son pantallas separadas, cada una con su acceso', () => {
-    const opciones = menuDe('admin', true, [...SECTORES]).flatMap((g) => g.opciones)
+    const opciones = menuDe(q('admin'), true, [...SECTORES]).flatMap((g) => g.opciones)
     const a = (texto: string) => opciones.find((o) => o.texto === texto)?.a
     expect(a('Productos')).toBe('/admin/productos')
     expect(a('Catálogos')).toBe('/admin/catalogos')
@@ -98,7 +98,7 @@ describe('menú lateral', () => {
     expect(t).toContain('Egresos')
     expect(t).toContain('Compras')
     // Productos sí (Mati, 2026-11-30): en Administración, como el administrador.
-    expect(menuDe('supervisor', false).find((g) => g.titulo === 'Administración')?.opciones.map((o) => o.texto)).toContain('Productos')
+    expect(menuDe(q('supervisor'), false).find((g) => g.titulo === 'Administración')?.opciones.map((o) => o.texto)).toContain('Productos')
     for (const x of ['Finanzas', 'Caja', 'Usuarios', 'Catálogos', 'Mantenimiento', 'Datos', 'Chipería']) expect(t).not.toContain(x)
   })
 
@@ -106,7 +106,7 @@ describe('menú lateral', () => {
     for (const rol of ['cajero', 'caja_comedor'] as const) {
       expect(rutas(rol)).toEqual(['/caja', '/depositos'])
       expect(textos(rol)).toEqual(['Caja', 'Stock de mi caja'])
-      expect(puede(rol, 'stock.ver')).toBe(false)
+      expect(puede(q(rol), 'stock.ver')).toBe(false)
     }
     // El administrador y el supervisor siguen viendo «Depósitos» (la pantalla completa), no «Stock de mi caja».
     for (const rol of ['admin', 'supervisor'] as const) expect(textos(rol)).not.toContain('Stock de mi caja')
@@ -114,7 +114,7 @@ describe('menú lateral', () => {
 
   it('Depósitos está en los accesos de Producción', () => {
     for (const rol of ['admin', 'supervisor'] as const) {
-      const grupo = menuDe(rol, true, [...SECTORES]).find((g) => g.titulo === 'Producción')!
+      const grupo = menuDe(q(rol), true, [...SECTORES]).find((g) => g.titulo === 'Producción')!
       expect(grupo.opciones.find((o) => o.texto === 'Depósitos')?.a).toBe('/depositos')
     }
     expect(rutas('chipitas', false)).toContain('/depositos')

@@ -1,6 +1,6 @@
 // Consultas de catálogo que usan muchas pantallas.
-import { NOMBRE_ROL_GENERAL, sectorDeRol } from '../shared/permisos'
-import { DEPOSITO, type Categoria, type Deposito, type Maquina, type Rol, type Sector, type SectorId } from '../shared/tipos'
+import { NOMBRE_ROL } from '../shared/permisos'
+import { DEPOSITO, type Categoria, type Deposito, type Maquina, type Sector, type SectorId, type Usuario } from '../shared/tipos'
 import { useConsulta } from './consultas'
 
 export function useSectores() {
@@ -36,10 +36,19 @@ export function useCategorias() {
   return { ...c, lista, nombre }
 }
 
-/** "Chipería", "Cocina y buffet"…, "Supervisor", "Cajero" o "Administrador". */
-export function nombreRol(rol: Rol, nombreSector: (id: SectorId) => string): string {
-  const sector = sectorDeRol(rol)
-  return sector ? nombreSector(sector) : NOMBRE_ROL_GENERAL[rol as keyof typeof NOMBRE_ROL_GENERAL]
+/** "y" entre los dos últimos: «Chipería, Chipitas y Panadería». */
+export function enLista(partes: string[]): string {
+  return partes.length < 2 ? partes.join('') : `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}`
+}
+
+/** Las cajas como se nombran en Usuarios. */
+export const NOMBRE_CAJA_CORTO = { frente: 'Frente', comedor: 'Comedor' } as const
+
+/** "Productor · Chipería y Chipitas", "Vendedor · Frente", "Supervisor", "Administrador" o "Dev". */
+export function nombreRol(u: Pick<Usuario, 'rol' | 'sectores' | 'puntos'>, nombreSector: (id: SectorId) => string): string {
+  if (u.rol === 'productor' && u.sectores.length) return `${NOMBRE_ROL.productor} · ${enLista(u.sectores.map(nombreSector))}`
+  if (u.rol === 'vendedor' && u.puntos.length) return `${NOMBRE_ROL.vendedor} · ${enLista(u.puntos.map((p) => NOMBRE_CAJA_CORTO[p]))}`
+  return NOMBRE_ROL[u.rol]
 }
 
 const grados = (n: number) => `${String(n).replace('.', ',').replace('-', '−')} °C`

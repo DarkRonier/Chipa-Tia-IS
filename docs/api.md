@@ -15,9 +15,19 @@ La planilla de comprobación del anexo está escrita como prueba en [`tests/anex
   contraseña inicial o una restablecida (`debeCambiarClave: true`) solo tiene las rutas de `/auth`; el resto da
   `403 debe_cambiar_clave` hasta que la cambie con `POST /auth/clave` (`conClavePropia` en `src/server/sesion.ts`).
   A los operadores nunca se les pide.
-- **Roles y permisos.** Hay 8 roles: los 4 sectores (`chiperia`, `chipitas`, `panaderia`, `cocina`), `supervisor`,
-  `cajero`, `caja_comedor` y `admin`. Qué puede hacer cada uno está en una sola tabla, `src/shared/permisos.ts`, que usan la API
-  (`requiere(permiso)` en `src/server/sesion.ts`) y las pantallas. Sin el permiso: `403 prohibido`.
+- **Roles y permisos.** Hay 5 roles (Mati, 2026-12-18; migración 0029): `dev`, `admin` y `supervisor`, con alcance
+  global, y `vendedor` y `productor`, con alcance limitado a lo que tienen permitido en `usuarios_alcance` (uno o varios):
+  las cajas (`frente`, `comedor`) del vendedor y los sectores del productor. `Usuario` trae `sectores` y `puntos`.
+  Qué puede hacer cada uno está en una sola tabla, `src/shared/permisos.ts` (`puede({ rol, sectores, puntos }, permiso)`),
+  que usan la API (`requiere(permiso)` en `src/server/sesion.ts`) y las pantallas. Sin el permiso: `403 prohibido`.
+  - **Dev**: lo mismo que el administrador y, además, lo que antes era el modo super-administrador (`soloDev`): crear y
+    borrar depósitos fríos y sucursales, agregar, desactivar y reactivar máquinas, crear mesas. Solo otro Dev lo ve en
+    `/usuarios` y lo puede asignar.
+  - **Productor con varios sectores**: cada pedido dice en cuál trabaja con la cabecera `X-Sector` (la manda la app con
+    el sector elegido en el menú); si falta o no es suyo, se usa el primero de los suyos. `?sector=` acepta cualquiera de
+    los suyos. Lotes y trazabilidad, solo si tiene Chipería.
+  - **Vendedor con varias cajas**: elige con `?punto=frente|comedor` (sin `punto`, la primera de las suyas; una ajena da
+    `403`). Con el comedor, también `mesas.operar`.
   - **Administrador**: todo menos registrar ventas: opera la caja, ve y anula ventas y factura, pero las ventas las
     registran solo el cajero y la caja del comedor.
   - **Supervisor**: ve producción, stock, salidas, máquinas, limpieza, lotes, trazabilidad y reportes de todos los
@@ -25,7 +35,7 @@ La planilla de comprobación del anexo está escrita como prueba en [`tests/anex
     (`/incidencias`) y da el visto bueno de la limpieza. Registra mermas y vencimientos en cualquier depósito
     (`stock.merma`, Mati 10/12). No carga producción ni lecturas, no mueve stock ni hace ajustes libres o stock inicial,
     no corrige y no entra a catálogos, usuarios, datos ni a la configuración del correo.
-  - **Cajero**: caja del frente, ventas y facturas; `/alertas` le devuelve `[]`. Puede leer los catálogos. Mati (10/12):
+  - **Vendedor** (antes Cajero y Caja Comedor): caja del frente, ventas y facturas; `/alertas` le devuelve `[]`. Puede leer los catálogos. Mati (10/12):
     anula solo SU última venta durante 15 minutos (`ventas.anular_propia`; cualquier otra, `ventas.anular`, es del
     administrador) y ve en solo lectura el stock de Venta frente (`stock.ver_caja`, `GET /stock/caja`). No ve Depósitos
     completo (`stock.ver`): `/stock`, `/stock/vendido`, `/envios` y `/movimientos` le dan `403`, igual que mover o ajustar.
@@ -86,9 +96,7 @@ La planilla de comprobación del anexo está escrita como prueba en [`tests/anex
 | Método | Ruta | Cuerpo | Respuesta |
 |---|---|---|---|
 | POST | `/auth/login` | `PedidoLogin` | `RespuestaLogin` (`401 credenciales`, `403 usuario_inactivo`) |
-| GET | `/auth/yo` | | `Usuario` (con `superHasta` si el modo super-administrador está activo) |
-| POST | `/auth/super` | `{ clave }` · admin | `{ superHasta }`: modo super-administrador por 30 minutos en esta sesión (`400` con contraseña mal) |
-| POST | `/auth/super/salir` | · admin | `{ ok }` |
+| GET | `/auth/yo` | | `Usuario` |
 | POST | `/auth/logout` | | `{ ok }` (cierra esta sesión) |
 | POST | `/auth/clave` | `{ actual, nueva }` | `{ token }` |
 
@@ -127,21 +135,21 @@ Los `PATCH` sin ningún campo editable dan `400`.
 | POST | `/productos` | `{ sector, nombre, unidad? }` (más lo de compras y venta: `tipo`, `categoriaId`, `codigo`, `precioVenta`, `iva`) | `Producto` (`unidad` por defecto `unidades`; queda al final de su sector). En lo elaborado, `sector` es el que lo elabora; en la materia prima, un sector con lotes (Chipería) si lleva lote de materia prima. El nombre no se repite en lo elaborado del sector ni entre todo lo comprado (`409`) |
 | PATCH | `/productos/:id` | `{ nombre?, unidad?, activo? }` (y los mismos campos opcionales) | `Producto` |
 | GET | `/maquinas` | `?sector&todos` | `Maquina[]` (por sector y N°) |
-| POST | `/maquinas` | `{ sector, numero?, nombre, tipo, tempMin?, tempMax? }` · super-administrador | `Maquina` |
-| PATCH | `/maquinas/:id` | `{ numero?, nombre?, tipo?, tempMin?, tempMax?, activo? }` · admin (cambiar `activo`: super-administrador) | `Maquina` |
+| POST | `/maquinas` | `{ sector, numero?, nombre, tipo, tempMin?, tempMax? }` · dev | `Maquina` |
+| PATCH | `/maquinas/:id` | `{ numero?, nombre?, tipo?, tempMin?, tempMax?, activo? }` · admin (cambiar `activo`: dev) | `Maquina` |
 | GET | `/areas` | `?sector&todos` | `AreaLimpieza[]` con sus tareas (sin `todos`, solo las activas) |
 | POST | `/areas` | `{ nombre, codigo?, sectores }` | `AreaLimpieza` |
 | PATCH | `/areas/:id` | `{ nombre?, codigo?, sectores?, activo? }` | `AreaLimpieza` (`sectores` reemplaza la lista) |
 | POST | `/areas/:id/tareas` | `{ nombre, pideNumero? }` | `TareaLimpieza` (queda al final de la planilla) |
 | PATCH | `/tareas/:id` | `{ nombre?, pideNumero?, activo? }` | `TareaLimpieza` |
 | GET | `/sucursales` | `?todos` | `Sucursal[]` (por nombre) |
-| POST | `/sucursales` | `{ nombre }` · super-administrador | `Sucursal` |
-| PATCH | `/sucursales/:id` | `{ nombre?, activo? }` · admin (cambiar `activo`: super-administrador) | `Sucursal` |
-| DELETE | `/sucursales/:id` | · super-administrador | `{ ok }` (con envíos queda dada de baja; sin envíos se borra) |
+| POST | `/sucursales` | `{ nombre }` · dev | `Sucursal` |
+| PATCH | `/sucursales/:id` | `{ nombre?, activo? }` · admin (cambiar `activo`: dev) | `Sucursal` |
+| DELETE | `/sucursales/:id` | · dev | `{ ok }` (con envíos queda dada de baja; sin envíos se borra) |
 | GET | `/depositos` | | `Deposito[]` (venta directa, después los fríos y Materia prima; con `maquina` y su última medición, y `categorias` en los de venta) |
-| POST | `/depositos` | `{ nombre, descripcion?, maquinaId? }` · super-administrador | `Deposito` (un depósito frío; va antes de Materia prima) |
+| POST | `/depositos` | `{ nombre, descripcion?, maquinaId? }` · dev | `Deposito` (un depósito frío; va antes de Materia prima) |
 | PATCH | `/depositos/:id` | `{ nombre?, descripcion?, maquinaId? (solo fríos; null desvincula), categorias? (solo venta directa) }` · admin | `Deposito` |
-| DELETE | `/depositos/:id` | · super-administrador | `{ ok }` |
+| DELETE | `/depositos/:id` | · dev | `{ ok }` |
 
 La máquina de un depósito frío (`maquinaId` al crear o editar) tiene que ser una heladera o un freezer/cámara
 (`TIPOS_MAQUINA_DEPOSITO_FRIO`); otra da `400` («Hornos no guarda mercadería en frío…»). La que ya tenía vinculada se
@@ -438,8 +446,8 @@ Ver: `mesas.operar` (caja comedor) o el administrador; cargar y cobrar: solo `me
 |---|---|---|---|
 | GET | `/comedor/config` | — | `ConfigComedor`: `{ productos: [{ id, nombre, precioKilo, iva, activo }] }` (los productos por kilo, en su orden) |
 | GET | `/mesas` | `?todas=1` (también las desactivadas) | `Mesa[]` (con `cuenta` abierta: total, pagado, renglones, comensales, o `null` si está libre) |
-| POST | `/mesas` | `{ nombre }` · super-administrador | `Mesa` (`409 nombre_repetido`) |
-| PATCH | `/mesas/:id` | `{ nombre?, activa? }` · super-administrador | `Mesa` (`409 mesa_ocupada` si se desactiva con la cuenta abierta) |
+| POST | `/mesas` | `{ nombre }` · dev | `Mesa` (`409 nombre_repetido`) |
+| PATCH | `/mesas/:id` | `{ nombre?, activa? }` · dev | `Mesa` (`409 mesa_ocupada` si se desactiva con la cuenta abierta) |
 | GET | `/mesas/:id/cuenta` | — | `CuentaMesa \| null` (renglones, pagos, `porComensal` con lo que debe cada uno, `sinAsignar`, `falta`) |
 | POST | `/mesas/:id/items` | `{ productoId, pesoGramos, comensal? }` (plato: un producto por kilo y lo que marca la balanza, ya sin el plato; sin `productoId`: `400` «Elegí qué se pesa…») o `{ productoId, cantidad?, comensal? }` (por unidad; un producto por kilo sin peso: `400`) | `CuentaMesa` (abre la cuenta si la mesa estaba libre) |
 | PATCH | `/mesas/:id/items/:item` | `{ comensal }` | `CuentaMesa` (`409 ya_pagado` si ese comensal ya pagó lo suyo) |

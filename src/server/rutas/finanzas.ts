@@ -312,8 +312,8 @@ export async function resumenIE(db: BaseD1, desde: string, hasta: string, soloPr
 
 rutasFinanzas.get('/ie', async (c) => {
   const u = c.get('usuario')
-  const completo = puede(u.rol, 'ie.completo')
-  if (!completo && !puede(u.rol, 'ie.egresos_proveedores')) throw prohibido(SOLO_ADMIN)
+  const completo = puede(u, 'ie.completo')
+  if (!completo && !puede(u, 'ie.egresos_proveedores')) throw prohibido(SOLO_ADMIN)
   const { desde, hasta } = rango(c.req.query())
   return c.json<ResumenIE>(await resumenIE(c.env.DB, desde, hasta, !completo))
 })

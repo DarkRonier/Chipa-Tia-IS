@@ -34,11 +34,14 @@ type Pestana = 'mesas' | 'vender' | 'ventas' | 'caja' | 'factura' | 'historial'
 
 export default function Caja() {
   const puede = usePuede()
-  const { rol, id: usuarioId } = useUsuario()
+  const u = useUsuario()
+  const usuarioId = u.id
   const [params, setParams] = useSearchParams()
-  // El cajero maneja la caja del frente y Caja Comedor la del comedor; el administrador elige.
-  const eligePunto = rol !== 'cajero' && rol !== 'caja_comedor'
-  const punto: PuntoCaja = rol === 'caja_comedor' || (eligePunto && params.get('punto') === 'comedor') ? 'comedor' : 'frente'
+  // El vendedor maneja las cajas que tiene permitidas (si son dos, elige); el administrador mira cualquiera.
+  const puntos: PuntoCaja[] = u.rol === 'vendedor' ? u.puntos : PUNTOS_CAJA
+  const eligePunto = puntos.length > 1
+  const pedido = params.get('punto') as PuntoCaja | null
+  const punto: PuntoCaja = pedido && puntos.includes(pedido) ? pedido : puntos[0] ?? 'frente'
   const caja = useConsulta<TipoCaja | null>('/caja', { punto })
   // La caja recién cerrada, para mostrar el resumen del cierre (I11) en vez de pasar directo a «Abrir caja».
   const [cerrada, setCerrada] = useState<TipoCaja | null>(null)
@@ -57,7 +60,7 @@ export default function Caja() {
   const pestana: Pestana = pestanas.some(([p]) => p === pedida) ? (pedida as Pestana) : inicial
   const ir = (p: Pestana, pu: PuntoCaja = punto) => {
     setCerrada(null)
-    setParams(pu === 'comedor' ? { ver: p, punto: pu } : { ver: p }, { replace: true })
+    setParams(pu !== puntos[0] ? { ver: p, punto: pu } : { ver: p }, { replace: true })
   }
   // El administrador mira las mesas y los precios del kilo aunque la caja del comedor esté cerrada
   // (M10, ronda 2); la caja del comedor necesita la caja abierta para operarlas.
@@ -82,7 +85,7 @@ export default function Caja() {
       {!(necesitaCaja && !eligePunto && caja.datos?.deOtroDia) && <Avisos tipos={['caja_sin_cerrar']} />}
       {eligePunto && pestana !== 'factura' && pestana !== 'historial' && (
         <div className="segmentado" role="tablist" aria-label="Qué caja">
-          {PUNTOS_CAJA.map((pu) => (
+          {puntos.map((pu) => (
             <button key={pu} type="button" role="tab" aria-selected={punto === pu} className={punto === pu ? 'activo' : ''} onClick={() => ir(pestana, pu)}>
               {NOMBRE_PUNTO_CAJA[pu]}
             </button>
@@ -101,7 +104,7 @@ export default function Caja() {
               {c.deOtroDia && <CajaDeOtroDia caja={c} enElCierre={pestana === 'caja'} conMesas={pestana === 'mesas'} alIrAlCierre={() => ir('caja')} />}
               {pestana === 'mesas' && <TableroMesas soloCobrar={!!c.deOtroDia} />}
               {pestana === 'vender' && !c.deOtroDia && <Vender punto={punto} alCajaDeOtroDia={recargarCaja} />}
-              {pestana === 'ventas' && <VentasDeLaCaja cajaId={c.id} />}
+              {pestana === 'ventas' && <VentasDeLaCaja cajaId={c.id} punto={punto} />}
               {pestana === 'caja' && <EstadoCaja caja={c} alCerrar={setCerrada} />}
             </>
           )}
@@ -192,7 +195,7 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
     return b
   })
   const [recuperada, setRecuperada] = useState(borrador !== null)
-  const productos = useConsulta<ProductoVenta[]>('/ventas/productos')
+  const productos = useConsulta<ProductoVenta[]>('/ventas/productos', { punto })
   const config = useConsulta<ConfigComedor>(punto === 'comedor' ? '/comedor/config' : null)
   const [buscar, setBuscar] = useState('')
   const [carrito, setCarrito] = useState<Map<string, number>>(() => new Map(borrador?.carrito ?? []))
@@ -204,7 +207,7 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
   const [cliente, setCliente] = useState(borrador?.cliente ?? { nombre: '', ruc: '', direccion: '' })
   const [conCliente, setConCliente] = useState(borrador?.conCliente ?? false)
   const [hecha, setHecha] = useState<Venta | null>(null)
-  const vender = useAccion((p: PedidoVenta) => post<Venta>('/ventas', p).catch((e: unknown) => {
+  const vender = useAccion((p: PedidoVenta) => post<Venta>(deCaja('/ventas', punto), p).catch((e: unknown) => {
     // La caja quedó de ayer mientras la pantalla estaba abierta: se recarga y aparece el aviso con el botón al cierre.
     if (e instanceof ErrorDeApi && e.codigo === 'caja_de_otro_dia') alCajaDeOtroDia()
     throw e
@@ -437,9 +440,9 @@ export function textoTiempoAnular(hasta: string, ahora = Date.now()) {
   return `Podés anularla ${min} min más`
 }
 
-function VentasDeLaCaja({ cajaId }: { cajaId: string }) {
+function VentasDeLaCaja({ cajaId, punto }: { cajaId: string; punto: PuntoCaja }) {
   const puede = usePuede()
-  const ventas = useConsulta<Venta[]>('/ventas', { caja: cajaId })
+  const ventas = useConsulta<Venta[]>('/ventas', { caja: cajaId, punto })
   const factura = useFactura()
   const [anulando, setAnulando] = useState<string | null>(null)
   const [motivo, setMotivo] = useState('')

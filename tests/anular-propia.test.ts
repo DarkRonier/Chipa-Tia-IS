@@ -91,7 +91,7 @@ describe('anular la última venta propia (Mati, 10/12)', () => {
 
   it('la venta de otro usuario no, aunque sea de la misma caja y la última', async () => {
     const { p, admin, cajero, vender } = await escenario()
-    const otro = await p.pedir<Usuario>(admin, 'POST', '/usuarios', { nombre: 'Cajero 2', usuario: 'cajero2', clave: 'clave1234', rol: 'cajero' })
+    const otro = await p.pedir<Usuario>(admin, 'POST', '/usuarios', { nombre: 'Cajero 2', usuario: 'cajero2', clave: 'clave1234', rol: 'vendedor', puntos: ['frente'] })
     expect(otro.status, JSON.stringify(otro.body)).toBe(200)
     const cajero2 = await p.entrar('cajero2', 'clave1234')
     const mia = await vender(cajero)
@@ -138,7 +138,7 @@ describe('anular la última venta propia (Mati, 10/12)', () => {
 
   it('una venta de mesa del comedor se anula entera si es la última; la mesa no se reabre', async () => {
     const { p, admin, comedor, gaseosa } = await escenario()
-    await p.sql("UPDATE sesiones SET super_hasta = ? WHERE usuario_id = 'usr-admin'", new Date(Date.now() + 600_000).toISOString())
+    await p.sql("UPDATE usuarios SET rol = 'dev' WHERE id = 'usr-admin'") // lo que antes era el modo super-administrador
     const mesa = (await p.pedir<Mesa>(admin, 'POST', '/mesas', { nombre: 'Mesa 1' })).body
     expect((await p.pedir(comedor, 'POST', `/mesas/${mesa.id}/items`, { productoId: gaseosa.id, cantidad: 2 })).status).toBe(200)
     const pago = await p.pedir<ResultadoPagoMesa>(comedor, 'POST', `/mesas/${mesa.id}/pagos`, { medio: 'efectivo' })
@@ -169,9 +169,10 @@ describe('stock del depósito de la caja, en solo lectura (Mati, 10/12)', () => 
     const frente = (await p.pedir<StockCaja>(cajero, 'GET', '/stock/caja')).body
     expect(frente.deposito.id).toBe('venta')
     expect(frente.filas.find((f) => f.productoId === gaseosa.id)?.cantidad).toBe(10)
-    // Pedir el otro depósito no cambia nada: cada caja ve solo el suyo.
-    expect((await p.pedir<StockCaja>(cajero, 'GET', '/stock/caja?punto=comedor')).body.deposito.id).toBe('venta')
-    const delComedor = (await p.pedir<StockCaja>(comedor, 'GET', '/stock/caja?punto=frente')).body
+    // Pedir el otro depósito no se puede: cada vendedor ve solo el de sus cajas.
+    expect((await p.pedir<StockCaja>(cajero, 'GET', '/stock/caja?punto=comedor')).status).toBe(403)
+    expect((await p.pedir<StockCaja>(comedor, 'GET', '/stock/caja?punto=frente')).status).toBe(403)
+    const delComedor = (await p.pedir<StockCaja>(comedor, 'GET', '/stock/caja')).body
     expect(delComedor.deposito.id).toBe('comedor')
     expect(delComedor.filas.find((f) => f.productoId === gaseosa.id)?.cantidad).toBe(7)
     // Venta comedor recibe solo Buffet y Bebidas: la chipa no aparece (los productos por kilo, sin stock, tampoco).

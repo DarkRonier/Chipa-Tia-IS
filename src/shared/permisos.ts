@@ -1,25 +1,25 @@
 // Qué puede hacer cada rol. La API (src/server/sesion.ts → `requiere`) y las pantallas (menú, rutas y botones)
 // usan esta misma tabla, así un permiso se cambia en un solo lugar.
 //
-// Roles (Mati, 2026-11-14):
-// - Administrador: todo menos registrar ventas (Mati, 2026-11-21: solo el cajero vende). Abre y cierra la caja,
-//   anula ventas e imprime facturas.
+// Roles (Mati, 2026-12-18: cinco roles, enfocados en lo que hace cada uno; antes eran nueve):
+// - Dev: todo lo del administrador y, además, lo que antes habilitaba el modo super-administrador (crear y borrar
+//   depósitos fríos y sucursales, agregar, desactivar y reactivar máquinas, crear mesas). Solo para Mati.
+// - Administrador: todo menos registrar ventas (Mati, 2026-11-21: solo vende el vendedor) y registrar producción.
+//   Abre y cierra la caja, anula ventas e imprime facturas.
 // - Supervisor: «admin liviano». Ve producción, stock, máquinas, limpieza, lotes, trazabilidad y reportes de
 //   producción de todos los sectores. Reporta fallas o incidencias de máquinas (no carga estado ni temperatura) y
 //   da el visto bueno de la limpieza. No carga producción ni mueve stock, pero registra mermas y vencimientos en
 //   cualquier depósito (`stock.merma`, Mati 10/12). Gestiona proveedores, registra compras de
 //   cualquier categoría, marca pagos y ve los reportes simples de compras y pagos. Ve, crea y edita productos.
-// - Cajero: abre, arquea y cierra la caja del frente, registra ventas e imprime facturas. Caja y nada más:
-//   nunca entra a las pantallas de administración ni al historial de salidas (revisión 2026-11-30, I6). Mati (10/12)
-//   cambió lo acordado antes: anula SU última venta durante 15 minutos (`ventas.anular_propia`, ver
-//   `puedeAnularPropia`; cualquier otra la anula el administrador) y ve el stock del depósito de su caja en solo
-//   lectura (`stock.ver_caja`: Venta frente; sin transferir, ajustar ni registrar mermas). No ve Depósitos completo.
-// - Caja Comedor (Mati, 2026-11-21): lo mismo que el cajero, pero en la caja del comedor; lo que vende sale de Venta
-//   comedor (que también ve, en solo lectura). Además maneja las mesas y el pesaje del buffet por kilo (`mesas.operar`).
-//   Cajero y Caja Comedor son los únicos que venden.
-// - Sectores (Chipería, Chipitas, Panadería, Cocina/Buffet): cargan y ven lo de su sector, siempre por las pantallas
-//   de sector (/sector/…), nunca por las de /admin. Lotes y trazabilidad son solo de Chipería. Cargan compras de
-//   cualquier producto de las categorías que el administrador les habilitó; no marcan pagos. Sin reportes ni ventas.
+// - Vendedor (antes Cajero y Caja Comedor): abre, arquea y cierra la caja, registra ventas e imprime facturas, en las
+//   cajas que tiene permitidas (frente, comedor o las dos). Caja y nada más: nunca entra a las pantallas de
+//   administración ni al historial de salidas. Anula SU última venta durante 15 minutos (`ventas.anular_propia`) y ve el
+//   stock del depósito de su caja en solo lectura (`stock.ver_caja`). Con el comedor, además maneja las mesas y el
+//   pesaje del buffet por kilo (`mesas.operar`). Es el único que vende.
+// - Productor (antes un rol por sector): carga y ve lo de los sectores que tiene permitidos (uno o varios), siempre por
+//   las pantallas de sector (/sector/…). Con varios, elige en el menú en cuál trabaja; cada pedido va con ese sector.
+//   Lotes y trazabilidad, solo si tiene Chipería. Carga compras de las categorías habilitadas para su sector; no marca
+//   pagos. Sin reportes ni ventas.
 //
 // Decidido en la revisión del 30/11 (los «a definir» del mapa de funciones):
 // - Fallas de máquinas: los sectores también reportan fallas e incidencias de las máquinas de SU sector (son quienes
@@ -37,8 +37,7 @@
 // - Pantallas de administración (/admin/registros, /admin/controles, /admin/historial): solo administrador y
 //   supervisor (`veAdministracion`). El botón «Controlar» de la limpieza, solo con `limpieza.controlar`.
 import { diaPY } from './hora'
-import type { Rol, SectorId } from './tipos'
-import { SECTOR_IDS } from './tipos'
+import type { PuntoCaja, Rol, SectorId } from './tipos'
 
 export type Permiso =
   // Producción
@@ -148,11 +147,17 @@ const DE_SECTOR: Permiso[] = [
  */
 const DE_CAJA: Permiso[] = ['caja.operar', 'ventas.registrar', 'ventas.anular_propia', 'facturas.generar', 'stock.ver_caja']
 
-const TABLA: Record<Rol, readonly Permiso[]> = {
-  // Todo menos vender (las ventas las registra solo el cajero) y registrar producción (cada sector carga la suya;
+/** Lo que hace el administrador: todo menos vender, cobrar mesas y registrar producción. */
+const DE_ADMIN: Permiso[] = PERMISOS.filter((p) => p !== 'ventas.registrar' && p !== 'mesas.operar' && p !== 'produccion.cargar' && p !== 'produccion.corregir_propia')
+
+const TABLA: Record<Exclude<Rol, 'vendedor' | 'productor'>, readonly Permiso[]> = {
+  // Lo mismo que el administrador: lo propio del Dev (crear mesas, máquinas, depósitos fríos y sucursales) va aparte, con
+  // `esDev` (en el servidor, `soloDev`).
+  dev: DE_ADMIN,
+  // Todo menos vender (las ventas las registra solo el vendedor) y registrar producción (cada productor carga la suya;
   // Mati, 2026-11-30). El administrador sigue viendo y corrigiendo la producción de todos.
   // Tampoco cobra mesas (`mesas.operar`): mira el tablero del comedor, pero no vende.
-  admin: PERMISOS.filter((p) => p !== 'ventas.registrar' && p !== 'mesas.operar' && p !== 'produccion.cargar' && p !== 'produccion.corregir_propia'),
+  admin: DE_ADMIN,
   supervisor: [
     'produccion.ver',
     // Mati, 10/12: el supervisor también registra mermas y vencimientos (no ajustes libres ni stock inicial).
@@ -167,39 +172,45 @@ const TABLA: Record<Rol, readonly Permiso[]> = {
     // siendo solo del administrador (catalogos.editar).
     'productos.editar',
   ],
-  cajero: DE_CAJA,
-  caja_comedor: [...DE_CAJA, 'mesas.operar'],
-  chiperia: [...DE_SECTOR, 'lotes.ver', 'lotes.cargar', 'trazabilidad.ver'],
-  chipitas: DE_SECTOR,
-  panaderia: DE_SECTOR,
-  cocina: DE_SECTOR,
 }
 
-export function puede(rol: Rol, permiso: Permiso): boolean {
-  return TABLA[rol]?.includes(permiso) ?? false
+/** Quién pide: el rol y su alcance (vendedor: cajas; productor: sectores). */
+export interface Quien {
+  rol: Rol
+  sectores?: readonly SectorId[]
+  puntos?: readonly PuntoCaja[]
 }
 
-export function permisosDe(rol: Rol): readonly Permiso[] {
-  return TABLA[rol] ?? []
+export function permisosDe(q: Quien): readonly Permiso[] {
+  if (q.rol === 'vendedor') return q.puntos?.includes('comedor') ? [...DE_CAJA, 'mesas.operar'] : DE_CAJA
+  if (q.rol === 'productor') {
+    return q.sectores?.includes('chiperia') ? [...DE_SECTOR, 'lotes.ver', 'lotes.cargar', 'trazabilidad.ver'] : DE_SECTOR
+  }
+  return TABLA[q.rol] ?? []
 }
 
-/** Sector propio de un rol de sector; null para administrador, supervisor y las cajas (no están atados a un sector). */
-export function sectorDeRol(rol: Rol): SectorId | null {
-  return (SECTOR_IDS as string[]).includes(rol) ? (rol as SectorId) : null
+export function puede(q: Quien, permiso: Permiso): boolean {
+  return permisosDe(q).includes(permiso)
 }
+
+/** Dev: lo que antes era el modo super-administrador (Mati, 2026-12-18). */
+export const esDev = (q: Quien) => q.rol === 'dev'
+
+/** Roles con alcance global: ven todo y no tienen sectores ni cajas propias. */
+export const esGlobal = (rol: Rol) => rol === 'dev' || rol === 'admin' || rol === 'supervisor'
 
 /**
- * Entra al inicio de un sector (/sector) para trabajar en él: los sectores en el suyo y el administrador en cualquiera
- * (sacar para la venta, envíos, limpieza). Registrar producción es aparte: `produccion.cargar`, solo los sectores.
+ * Entra al inicio de un sector (/sector) para trabajar en él: el productor en los suyos y el administrador en cualquiera
+ * (sacar para la venta, envíos, limpieza). Registrar producción es aparte: `produccion.cargar`, solo el productor.
  */
-export const entraASector = (rol: Rol) => puede(rol, 'stock.mover')
+export const entraASector = (q: Quien) => puede(q, 'stock.mover')
 
 /** Roles que miran todos los sectores y eligen cuál ver arriba. */
-export const veTodosLosSectores = (rol: Rol) => rol === 'admin' || rol === 'supervisor'
+export const veTodosLosSectores = (q: Quien) => esGlobal(q.rol)
 
 /**
- * Pantallas de administración (/admin/…): solo administrador y supervisor (revisión 2026-11-30, I6). Los sectores ven
- * lo suyo por las pantallas de sector; las cajas, solo la caja.
+ * Pantallas de administración (/admin/…): solo dev, administrador y supervisor (revisión 2026-11-30, I6). El productor
+ * ve lo suyo por las pantallas de sector; el vendedor, solo la caja.
  */
 export const veAdministracion = veTodosLosSectores
 
@@ -231,19 +242,17 @@ export function anulablePropiaHasta(venta: { id: string; fecha: string; anulada:
   return ahora.getTime() <= hasta ? new Date(hasta).toISOString() : null
 }
 
-export const NOMBRE_ROL_GENERAL: Record<Exclude<Rol, SectorId>, string> = {
+export const NOMBRE_ROL: Record<Rol, string> = {
+  dev: 'Dev',
   admin: 'Administrador',
   supervisor: 'Supervisor',
-  cajero: 'Cajero',
-  caja_comedor: 'Caja Comedor',
+  vendedor: 'Vendedor',
+  productor: 'Productor',
 }
 
 /** Pantalla de inicio de cada rol. */
 export function inicioDe(rol: Rol): string {
-  if (rol === 'admin' || rol === 'supervisor') return '/admin'
-  if (rol === 'cajero' || rol === 'caja_comedor') return '/caja'
+  if (esGlobal(rol)) return '/admin'
+  if (rol === 'vendedor') return '/caja'
   return '/sector'
 }
-
-/** Minutos que dura el modo super-administrador después de activarlo. */
-export const MINUTOS_SUPER = 30

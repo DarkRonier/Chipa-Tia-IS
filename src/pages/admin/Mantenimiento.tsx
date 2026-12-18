@@ -1,13 +1,13 @@
 // Mantenimiento: alta y edición de las máquinas de cada sector (B02) y de las áreas y tareas de limpieza (B03).
 // Antes eran pestañas de Catálogos; Mati las agrupó en su propia pantalla (2026-11-21).
 // Nada se borra: se desactiva y el historial lo sigue mostrando.
-// Agregar, desactivar y reactivar máquinas es del super-administrador (Mati, 2026-11-21): sin ese modo no se ven.
+// Agregar, desactivar y reactivar máquinas es del usuario Dev (Mati, 2026-11-21 y 2026-12-18): los demás no lo ven.
 import { useEffect, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { patch, post } from '../../cliente/api'
 import { textoRango, useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
-import { useEsSuper } from '../../cliente/sesion'
+import { useEsDev } from '../../cliente/sesion'
 import BotonIcono from '../../components/BotonIcono'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { useSector } from '../../components/Layout'
@@ -155,7 +155,7 @@ function CamposMaquina({ d, set, conNumero, siguiente }: {
 
 function Maquinas({ sector, nombreSector }: { sector: SectorId; nombreSector: string }) {
   const c = useConsulta<Maquina[]>('/maquinas', { sector, todos: true })
-  const esSuper = useEsSuper()
+  const esDev = useEsDev()
   const vacia: DatosMaquina = { numero: '', nombre: '', tipo: 'heladera', min: '1', max: '5' }
   const [d, setD] = useState<DatosMaquina>(vacia)
   const [ok, setOk] = useState<string | null>(null)
@@ -183,7 +183,7 @@ function Maquinas({ sector, nombreSector }: { sector: SectorId; nombreSector: st
           />
         )}
       </ConDatos>
-      {esSuper && (
+      {esDev && (
         <FormAlta titulo={`Nueva máquina en ${nombreSector}`} enviando={crear.enviando} error={crear.error} ok={ok} alEnviar={() => void agregar()}>
           <CamposMaquina d={d} set={setD} conNumero siguiente={siguiente} />
         </FormAlta>
@@ -195,7 +195,7 @@ function Maquinas({ sector, nombreSector }: { sector: SectorId; nombreSector: st
 function FilaMaquina({ m }: { m: Maquina }) {
   const [editando, setEditando] = useState(false)
   const [confirmando, setConfirmando] = useState(false)
-  const esSuper = useEsSuper()
+  const esDev = useEsDev()
   const [d, setD] = useState<DatosMaquina | null>(null)
   const accion = useAccion((cuerpo: object) => patch<Maquina>(`/maquinas/${m.id}`, cuerpo))
 
@@ -224,7 +224,7 @@ function FilaMaquina({ m }: { m: Maquina }) {
       {!editando && !confirmando && (
         <div className="acciones-cat con-botones">
           <BotonIcono icono="editar" texto={`Editar ${m.nombre}`} palabra="Editar" onClick={abrir} />
-          {esSuper && (
+          {esDev && (
             <BotonIcono
               icono={m.activo ? 'desactivar' : 'activar'} texto={`${m.activo ? 'Desactivar' : 'Activar'} ${m.nombre}`} palabra={m.activo ? 'Desactivar' : 'Activar'} tono={m.activo ? 'peligro' : 'positivo'}
               disabled={accion.enviando}

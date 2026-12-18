@@ -347,14 +347,13 @@ rutasProduccion.post('/producciones', requiere('produccion.cargar', 'La producci
 // (revisión 2026-11-30: «a definir» del mapa de funciones). Queda anotado quién corrigió y cuándo, con el antes y el
 // después en el registro de cambios.
 rutasProduccion.patch('/producciones/:id', async (c) => {
-  const rol = c.get('usuario').rol
-  if (!puede(rol, 'produccion.corregir') && !puede(rol, 'produccion.corregir_propia')) throw prohibido('Solo el administrador puede hacer esto.')
+  if (!puede(c.get('usuario'), 'produccion.corregir') && !puede(c.get('usuario'), 'produccion.corregir_propia')) throw prohibido('Solo el administrador puede hacer esto.')
   const db = c.env.DB
   const u = c.get('usuario')
   const id = c.req.param('id')
   const b = await cuerpo(c)
   const original = await unaProduccion(db, id)
-  if (!puede(u.rol, 'produccion.corregir')) {
+  if (!puede(u, 'produccion.corregir')) {
     if (original.sector !== u.sector || original.usuarioId !== u.id) {
       throw prohibido('Solo podés corregir lo que cargaste vos. Para corregir otra carga, avisale al administrador.')
     }

@@ -1,6 +1,6 @@
 // Interfaces mínimas de lo que la API usa de Cloudflare. Así el mismo código corre en el Worker
 // (D1 y R2 reales), en el navegador para la demo (SQLite en WebAssembly) y en las pruebas.
-import type { Rol, SectorId } from '../shared/tipos'
+import type { PuntoCaja, Rol, SectorId } from '../shared/tipos'
 
 export type ValorSQL = string | number | null
 
@@ -52,11 +52,16 @@ export interface UsuarioSesion {
   nombre: string
   usuario: string
   rol: Rol
-  /** El sector propio del operador; null para administrador, supervisor y cajero. */
+  /** Productor: los sectores que tiene permitidos (uno o varios). Vacío para los demás. */
+  sectores: SectorId[]
+  /** Vendedor: las cajas que tiene permitidas (frente, comedor). Vacío para los demás. */
+  puntos: PuntoCaja[]
+  /**
+   * Productor: el sector en el que trabaja en este pedido (el que eligió en el menú, que llega en la cabecera X-Sector;
+   * si no llega o no es suyo, el primero de los suyos). null para los roles globales y el vendedor.
+   */
   sector: SectorId | null
   debeCambiarClave: boolean
-  /** Hasta cuándo está activo el modo super-administrador en esta sesión (solo administrador); null si no lo está. */
-  superHasta: string | null
 }
 
 export interface Entorno {

@@ -8,7 +8,7 @@
 //   cuenta; al completar el total se registra UNA venta con todos los renglones (cada plato con su peso y su monto) y
 //   todas las partes de cobro, y la mesa queda libre. La factura es una por mesa (la de esa venta).
 // - La cuenta va atada a la caja del comedor abierta: la caja no se cierra con mesas abiertas (ver caja.ts).
-// - Crear, renombrar y desactivar mesas: solo el super-administrador. El administrador mira el tablero, no vende.
+// - Crear, renombrar y desactivar mesas: solo el usuario Dev. El administrador mira el tablero, no vende.
 import { Hono, type MiddlewareHandler } from 'hono'
 import {
   cuentasDe, montoPlato,
@@ -20,7 +20,7 @@ import { sentenciaAuditoria } from '../auditoria'
 import { ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1 } from '../entorno'
 import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
-import { requiere, soloSuper } from '../sesion'
+import { requiere, soloDev } from '../sesion'
 import { booleano, cuerpo, texto, textoOpcional } from '../validar'
 import {
   cajaAbierta, cajaCerradaError, controlarCajaDelDia, controlarVendible, esDeOtroDia, esCajaCerrada, leerCliente, leerCobro, medioPrincipal, pesoPlato,
@@ -33,8 +33,8 @@ const MAX_COMENSAL = 30
 
 /** El tablero lo ven la caja del comedor (que cobra) y el administrador (que no vende). */
 const verMesas: MiddlewareHandler<Entorno> = async (c, next) => {
-  const rol = c.get('usuario').rol
-  if (!puede(rol, 'mesas.operar') && !puede(rol, 'reportes.detallados')) throw prohibido('Las mesas las maneja la caja del comedor.')
+  const u = c.get('usuario')
+  if (!puede(u, 'mesas.operar') && !puede(u, 'reportes.detallados')) throw prohibido('Las mesas las maneja la caja del comedor.')
   await next()
 }
 const operar = requiere('mesas.operar', 'Las mesas las cobra la caja del comedor.')
@@ -110,7 +110,7 @@ function leerNombreMesa(v: unknown): string {
 
 const nombreRepetido = (e: unknown) => e instanceof Error && /UNIQUE/i.test(e.message) && /mesas/i.test(e.message)
 
-rutasMesas.post('/mesas', soloAdmin, soloSuper, async (c) => {
+rutasMesas.post('/mesas', soloAdmin, soloDev, async (c) => {
   const db = c.env.DB
   const b = await cuerpo(c)
   const nombre = leerNombreMesa(b.nombre)
@@ -128,7 +128,7 @@ rutasMesas.post('/mesas', soloAdmin, soloSuper, async (c) => {
   return c.json<Mesa>(await unaMesa(db, id))
 })
 
-rutasMesas.patch('/mesas/:id', soloAdmin, soloSuper, async (c) => {
+rutasMesas.patch('/mesas/:id', soloAdmin, soloDev, async (c) => {
   const db = c.env.DB
   const b = await cuerpo(c)
   const antes = await unaMesa(db, c.req.param('id'))

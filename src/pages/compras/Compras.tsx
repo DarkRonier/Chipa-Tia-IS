@@ -20,7 +20,6 @@ import Modal from '../../components/Modal'
 import PartesPago, { faltaEnPartes, importesFinales, parteNueva, type ParteForm } from '../../components/PartesPago'
 import Volver from '../../components/Volver'
 import { gs, leerImporte, miles } from '../../shared/dinero'
-import { sectorDeRol } from '../../shared/permisos'
 import { diaLegible, diaPY, fechaHoraPY, inicioDeMes } from '../../shared/hora'
 import {
   NOMBRE_ESTADO_COMPRA, NOMBRE_MEDIO_PAGO, describirParte,
@@ -136,7 +135,7 @@ export function NuevaCompra() {
   const u = useUsuario()
   const puede = usePuede()
   const navegar = useNavigate()
-  const libre = sectorDeRol(u.rol) === null
+  const libre = u.rol !== 'productor'
   const hoy = diaPY()
   const claveBorrador = claveBorradorCompra(u.id)
   const [borrador] = useState(() => {
@@ -514,7 +513,7 @@ function ListaCompras({ soloPendientes = false, abrir = null, proveedorInicial =
     desde, hasta, proveedor, estado: soloPendientes ? 'pendiente,parcial' : estado,
   })
   const [abierta, setAbierta] = useState<string | null>(abrir)
-  const conQuien = !sectorDeRol(u.rol)
+  const conQuien = u.rol !== 'productor'
 
   return (
     <>
