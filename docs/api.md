@@ -382,7 +382,7 @@ admin): `compra_por_vencer` (vence en 3 días o menos) y `compra_vencida`.
 
 ## Puntos de venta (cajas) · todos ven, solo Dev crea y cambia
 
-Mati, 2026-12-18, migración 0033. Hay varios de cada tipo (hoy Frente, Comedor 1 y Comedor 2). Cada punto es una caja
+Mati, 2026-12-18, migración 0034. Hay varios de cada tipo (hoy Frente, Comedor 1 y Comedor 2). Cada punto es una caja
 con su apertura, arqueos y cierre (como mucho una abierta por punto). El **tipo** (`frente` o `comedor`) decide el precio
 (`precioVenta` o `precioComedor`), el depósito del que descuenta (Venta frente o Venta comedor) y el talonario; el
 comedor tiene además mesas y pesaje. El id empieza con el tipo (`frente`, `comedor`, `comedor-2`…): `tipoDePunto(id)`.
