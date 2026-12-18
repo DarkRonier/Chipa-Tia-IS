@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { diaPY } from '../src/shared/hora'
 import type { LoteMP, Produccion } from '../src/shared/tipos'
-import { nuevaPrueba, type Prueba } from './ayuda'
+import { MP_DE_PRUEBA, nuevaPrueba, type Prueba } from './ayuda'
 
 const EMPANADA = 'prod-cocina-10' // Empanada frita (carne)
 const MARINERA = 'prod-cocina-14' // Marinera de carne
@@ -62,9 +62,9 @@ describe('registrar producción (C01–C03)', () => {
     expect(r.body.lote).toBeNull()
     // Lo que vino en 0 y 0 no se registra.
     expect(r.body.items).toEqual([
-      { productoId: EMPANADA, productoNombre: 'Empanada frita (carne)', cocinado: 30, guardado: 8, depositoId: 'frio' },
-      { productoId: MARINERA, productoNombre: 'Marinera de carne', cocinado: 15, guardado: 0, depositoId: 'frio' },
-      { productoId: HAMBURGUESA, productoNombre: 'Hamburguesa', cocinado: 3, guardado: 0, depositoId: 'frio' },
+      { productoId: EMPANADA, productoNombre: 'Empanada frita (carne)', cocinado: 30, guardado: 8, depositoId: 'frio', depositoVentaId: 'venta' },
+      { productoId: MARINERA, productoNombre: 'Marinera de carne', cocinado: 15, guardado: 0, depositoId: 'frio', depositoVentaId: 'venta' },
+      { productoId: HAMBURGUESA, productoNombre: 'Hamburguesa', cocinado: 3, guardado: 0, depositoId: 'frio', depositoVentaId: 'venta' },
     ])
     const lista = await p.pedir<Produccion[]>(t, 'GET', '/producciones')
     expect(lista.body).toHaveLength(1)
@@ -97,6 +97,8 @@ describe('registrar producción (C01–C03)', () => {
     const movs = await p.sql('SELECT * FROM movimientos ORDER BY producto_id, deposito_id')
     expect(movs.map((m) => [m.producto_id, m.deposito_id, m.cantidad])).toEqual([
       [EMPANADA, 'frio', 8], [EMPANADA, 'venta', 30], [MARINERA, 'venta', 15], [HAMBURGUESA, 'venta', 3],
+      // Lo usado (la materia prima que agrega tests/ayuda.ts) sale del stock de materia prima.
+      ['prod-mp-prueba', 'materia_prima', -1],
     ].sort((a, b) => String(a[0]).localeCompare(String(b[0])) || String(a[1]).localeCompare(String(b[1]))))
     expect(movs.find((m) => m.deposito_id === 'frio')).toMatchObject({
       sector: 'cocina', producto_id: EMPANADA, tipo: 'produccion', cantidad: 8, lote: null,
@@ -266,7 +268,7 @@ describe('sector de cada usuario (A03)', () => {
     expect(deHoy.body.map((x) => x.id)).toEqual([nueva.body.id])
     const deAyer = await p.pedir<Produccion[]>(t, 'GET', `/producciones?desde=${ayer}&hasta=${ayer}`)
     expect(deAyer.body.map((x) => x.id)).toEqual(['vieja'])
-    expect(deAyer.body[0].items).toEqual([{ productoId: MARINERA, productoNombre: 'Marinera de carne', cocinado: 4, guardado: 0, depositoId: 'frio' }])
+    expect(deAyer.body[0].items).toEqual([{ productoId: MARINERA, productoNombre: 'Marinera de carne', cocinado: 4, guardado: 0, depositoId: 'frio', depositoVentaId: 'venta' }])
     expect((await p.pedir(t, 'GET', '/producciones?desde=10-10-2026')).status).toBe(400)
     expect((await p.pedir(t, 'GET', `/producciones?desde=${hoy}&hasta=${ayer}`)).status).toBe(400)
   })
@@ -282,7 +284,7 @@ describe('Chipería: lotes de materia prima y de chipa (E02–E04)', () => {
     })
     expect(r.status).toBe(200)
     const codigo = `CH-${diaPY().slice(2).replaceAll('-', '')}-1`
-    expect(r.body.items).toEqual([{ productoId: CHIPA, productoNombre: 'Chipa tradicional', cocinado: 200, guardado: 300, depositoId: 'frio' }])
+    expect(r.body.items).toEqual([{ productoId: CHIPA, productoNombre: 'Chipa tradicional', cocinado: 200, guardado: 300, depositoId: 'frio', depositoVentaId: 'venta' }])
     expect(r.body.lote).toMatchObject({
       codigo, amasada: 1, dia: diaPY(), produccionId: r.body.id, horno: 200, congelador: 300, stock: 300,
       lotesMP: [{ id: harina, descripcion: 'Harina · Molino Central · lote H-77', cantidad: 1, unidad: 'kg' }],
@@ -366,7 +368,8 @@ describe('Chipería: lotes de materia prima y de chipa (E02–E04)', () => {
     expect(await p.sql('SELECT deposito_id, cantidad FROM movimientos')).toEqual([{ deposito_id: 'venta', cantidad: 5 }])
 
     const cocina = await p.pedir<Produccion>(await p.entrar('cocina'), 'POST', '/producciones', {
-      turno: 'dia', lotesMP: [{ id: mp, cantidad: 1 }], items: [{ productoId: EMPANADA, cocinado: 5, guardado: 2 }],
+      turno: 'dia', lotesMP: [{ id: mp, cantidad: 1 }], materiaPrima: [{ productoId: MP_DE_PRUEBA, cantidad: 1 }],
+      items: [{ productoId: EMPANADA, cocinado: 5, guardado: 2 }],
     })
     expect(cocina.status).toBe(200)
     expect(cocina.body.lote).toBeNull()
@@ -390,9 +393,9 @@ describe('corrección del administrador (C04)', () => {
     // El autor y la fecha original no cambian; lo que no vino en el pedido queda igual.
     expect(r.body).toMatchObject({ usuarioId: 'usr-cocina', fecha: original.body.fecha })
     expect(r.body.items).toEqual([
-      { productoId: EMPANADA, productoNombre: 'Empanada frita (carne)', cocinado: 32, guardado: 6, depositoId: 'frio' },
-      { productoId: MARINERA, productoNombre: 'Marinera de carne', cocinado: 15, guardado: 0, depositoId: 'frio' },
-      { productoId: HAMBURGUESA, productoNombre: 'Hamburguesa', cocinado: 3, guardado: 0, depositoId: 'frio' },
+      { productoId: EMPANADA, productoNombre: 'Empanada frita (carne)', cocinado: 32, guardado: 6, depositoId: 'frio', depositoVentaId: 'venta' },
+      { productoId: MARINERA, productoNombre: 'Marinera de carne', cocinado: 15, guardado: 0, depositoId: 'frio', depositoVentaId: 'venta' },
+      { productoId: HAMBURGUESA, productoNombre: 'Hamburguesa', cocinado: 3, guardado: 0, depositoId: 'frio', depositoVentaId: 'venta' },
     ])
 
     // Lo cocinado sube 2 en Directo a Venta y lo guardado baja 2 en Frío.
@@ -654,5 +657,63 @@ describe('consumo de materia prima por lote (E03)', () => {
     expect(c.status).toBe(200)
     expect(c.body.lote!.lotesMP).toEqual([expect.objectContaining({ id: harina, cantidad: 8 })])
     expect((await p.pedir<LoteMP[]>(admin, 'GET', '/lotes-mp')).body[0]).toMatchObject({ consumido: 8, saldo: 42 })
+  })
+})
+
+describe('producción en dos tablas: lo usado y el resultado (Mati, 2026-12-18)', () => {
+  it('lo usado es obligatorio fuera de Chipería, y cualquier materia prima sirve (Cocina no compra materia prima)', async () => {
+    const p = await nuevaPrueba()
+    const cocina = await p.entrar('cocina')
+    const sinUsado = await p.pedir(cocina, 'POST', '/producciones', { turno: 'dia', materiaPrima: [], items: [{ productoId: EMPANADA, cocinado: 5, guardado: 0 }] })
+    expect(sinUsado.status).toBe(400)
+    expect(sinUsado.body.error.mensaje).toBe('Cargá lo usado: al menos una materia prima con su cantidad.')
+    // Una cantidad en 0 no cuenta como usada.
+    const enCero = await p.pedir(cocina, 'POST', '/producciones', {
+      turno: 'dia', materiaPrima: [{ productoId: MP_DE_PRUEBA, cantidad: 0 }], items: [{ productoId: EMPANADA, cocinado: 5, guardado: 0 }],
+    })
+    expect(enCero.status).toBe(400)
+    const ok = await p.pedir<Produccion>(cocina, 'POST', '/producciones', {
+      turno: 'dia', materiaPrima: [{ productoId: MP_DE_PRUEBA, cantidad: 2.5 }], items: [{ productoId: EMPANADA, cocinado: 5, guardado: 0 }],
+    })
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+    expect(ok.body.materiaPrima).toEqual([{ productoId: MP_DE_PRUEBA, productoNombre: 'Materia prima de prueba', cantidad: 2.5, unidad: 'kg' }])
+    // Lo que no es materia prima no va en lo usado.
+    const malo = await p.pedir(cocina, 'POST', '/producciones', {
+      turno: 'dia', materiaPrima: [{ productoId: MARINERA, cantidad: 1 }], items: [{ productoId: EMPANADA, cocinado: 5, guardado: 0 }],
+    })
+    expect(malo.body.error.mensaje).toBe('Marinera de carne no es materia prima.')
+  })
+
+  it('cada producto del resultado va a su depósito de venta; la corrección lo respeta', async () => {
+    const p = await nuevaPrueba()
+    const cocina = await p.entrar('cocina')
+    // Un postre: va a Venta comedor (que recibe Postres); la empanada (Cocina), a Venta frente.
+    await p.sql("UPDATE productos SET categoria_id = 'cat-postres' WHERE id = ?", MARINERA)
+    const r = await p.pedir<Produccion>(cocina, 'POST', '/producciones', {
+      turno: 'dia',
+      items: [
+        { productoId: EMPANADA, cocinado: 10, guardado: 4, depositoVentaId: 'venta' },
+        { productoId: MARINERA, cocinado: 6, guardado: 0, depositoVentaId: 'comedor' },
+      ],
+    })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(r.body.items.map((i) => [i.productoId, i.cocinado, i.depositoVentaId, i.guardado, i.depositoId])).toEqual([
+      [EMPANADA, 10, 'venta', 4, 'frio'], [MARINERA, 6, 'comedor', 0, 'frio'],
+    ])
+    expect(await stock(p, 'cocina', MARINERA, undefined, 'comedor')).toBe(6)
+    expect(await stock(p, 'cocina', EMPANADA, undefined, 'venta')).toBe(10)
+    // La corrección suma o resta en el depósito de venta de cada producto.
+    const admin = await p.entrar('admin')
+    const c = await p.pedir<Produccion>(admin, 'PATCH', `/producciones/${r.body.id}`, { items: [{ productoId: MARINERA, cocinado: 8, guardado: 0 }] })
+    expect(c.status, JSON.stringify(c.body)).toBe(200)
+    expect(await stock(p, 'cocina', MARINERA, undefined, 'comedor')).toBe(8)
+    expect(await stock(p, 'cocina', MARINERA, undefined, 'venta')).toBe(0)
+    // Un destino de venta que no recibe la categoría se rechaza.
+    const mal = await p.pedir(cocina, 'POST', '/producciones', { turno: 'dia', items: [{ productoId: EMPANADA, cocinado: 1, guardado: 0, depositoVentaId: 'comedor' }] })
+    expect(mal.status).toBe(400)
+    expect(mal.body.error.mensaje).toBe('Venta comedor no recibe Cocina. Elegí Venta frente.')
+    // Un depósito frío no es destino de venta.
+    const frio = await p.pedir(cocina, 'POST', '/producciones', { turno: 'dia', items: [{ productoId: EMPANADA, cocinado: 1, guardado: 0, depositoVentaId: 'frio' }] })
+    expect(frio.body.error.mensaje).toBe('«Cámara 1» no es un depósito de venta. Elegí Venta frente o Venta comedor.')
   })
 })

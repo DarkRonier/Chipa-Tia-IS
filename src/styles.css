@@ -276,3 +276,6 @@ td .acciones-icono { flex-wrap: nowrap; }
 .configuracion legend { font-weight: 800; padding: 0; margin-bottom: 0.5rem; }
 .pista { font-size: 0.85rem; display: block; }
 .buscar { margin-bottom: 0.5rem; }
+
+/* Foto de un producto, cuadrada; sin foto, sus iniciales (components/ImagenProducto.tsx). */
+.img-producto { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; background: var(--superficie); }

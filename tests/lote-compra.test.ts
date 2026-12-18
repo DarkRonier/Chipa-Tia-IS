@@ -119,14 +119,14 @@ describe('materia prima usada en los sectores sin lotes', () => {
       turno: 'dia', items: [{ productoId: 'prod-panaderia-01', cocinado: 10, guardado: 0 }], materiaPrima: [{ productoId: 'prod-panaderia-02', cantidad: 1 }],
     })
     expect(otro.status).toBe(400)
-    // Sin materia prima, como siempre.
-    const sin = await p.pedir<Produccion>(panaderia, 'POST', '/producciones', { turno: 'dia', items: [{ productoId: 'prod-panaderia-01', cocinado: 10, guardado: 0 }] })
-    expect(sin.body.materiaPrima).toEqual([])
+    // Sin materia prima ya no se puede (Mati, 2026-12-18: lo usado es obligatorio).
+    const sin = await p.pedir<Produccion>(panaderia, 'POST', '/producciones', { turno: 'dia', materiaPrima: [], items: [{ productoId: 'prod-panaderia-01', cocinado: 10, guardado: 0 }] })
+    expect(sin.status).toBe(400)
   })
 })
 
 describe('lo comprado es de todos los sectores con su categoría habilitada', () => {
-  it('Chipitas compra, ve y usa harina que figura en Panadería; Cocina (sin «Materia prima») no', async () => {
+  it('Chipitas compra, ve y usa harina que figura en Panadería; Cocina no la compra pero la anota como usada', async () => {
     const p = await nuevaPrueba()
     const admin = await p.entrar('admin')
     const harina = (await p.pedir<Producto>(admin, 'POST', '/productos', { sector: 'panaderia', nombre: 'Harina 000', unidad: 'kg', tipo: 'materia_prima' })).body
@@ -157,10 +157,10 @@ describe('lo comprado es de todos los sectores con su categoría habilitada', ()
     })
     expect(r.status).toBe(200)
     expect(await stockDe(admin, 'panaderia')).toBe(40)
-    // Cocina no la puede anotar.
+    // Cocina no la compra, pero sí la puede anotar como usada (Mati, 2026-12-18: lo usado es obligatorio).
     const usoCocina = await p.pedir(cocina, 'POST', '/producciones', {
       turno: 'dia', items: [{ productoId: 'prod-cocina-10', cocinado: 1, guardado: 0 }], materiaPrima: [{ productoId: harina.id, cantidad: 1 }],
     })
-    expect(usoCocina.status).toBe(403)
+    expect(usoCocina.status).toBe(200)
   })
 })

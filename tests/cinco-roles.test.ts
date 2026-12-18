@@ -22,10 +22,10 @@ describe('productor con varios sectores', () => {
     // Sin elegir, el primero de los suyos.
     const sinElegir = (await p.pedir<Producto[]>(t, 'GET', '/productos')).body
     expect(sinElegir.length).toBeGreaterThan(0)
-    expect(sinElegir.every((x) => x.sector === 'chipitas')).toBe(true)
+    expect(sinElegir.filter((x) => x.tipo === 'elaborado').every((x) => x.sector === 'chipitas')).toBe(true)
     // Eligiendo Panadería, ve y carga lo de Panadería.
     const pan = (await p.pedir<Producto[]>(t, 'GET', '/productos', undefined, PANADERIA)).body
-    expect(pan.every((x) => x.sector === 'panaderia')).toBe(true)
+    expect(pan.filter((x) => x.tipo === 'elaborado').every((x) => x.sector === 'panaderia')).toBe(true)
     const carga = await p.pedir(t, 'POST', '/producciones', { turno: 'dia', items: [{ productoId: 'prod-panaderia-01', cocinado: 10, guardado: 0 }] }, PANADERIA)
     expect(carga.status, JSON.stringify(carga.body)).toBe(200)
     expect(carga.body.sector).toBe('panaderia')
@@ -34,7 +34,7 @@ describe('productor con varios sectores', () => {
     expect((await p.pedir(t, 'GET', '/productos?sector=cocina')).status).toBe(403)
     // Un sector ajeno en la cabecera no cuenta: vuelve al primero de los suyos.
     const ajeno = (await p.pedir<Producto[]>(t, 'GET', '/productos', undefined, { 'X-Sector': 'cocina' })).body
-    expect(ajeno.every((x) => x.sector === 'chipitas')).toBe(true)
+    expect(ajeno.filter((x) => x.tipo === 'elaborado').every((x) => x.sector === 'chipitas')).toBe(true)
     // Ninguno de los dos es Chipería: sin lotes.
     expect((await p.pedir(t, 'GET', '/lotes-mp')).status).toBe(403)
   })

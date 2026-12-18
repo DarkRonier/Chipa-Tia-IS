@@ -7,7 +7,7 @@ import type { Producto } from '../src/shared/tipos'
 
 const base: Producto = {
   id: '', sector: 'chiperia', nombre: '', unidad: 'unidades', activo: true,
-  categoriaId: null, subcategoria: '', sinStock: false, precioVenta: null, precioComedor: null, iva: 10, codigo: '', tipo: 'elaborado',
+  categoriaId: null, subcategoria: '', sinStock: false, precioVenta: null, precioComedor: null, imagen: null, iva: 10, codigo: '', tipo: 'elaborado',
 }
 const prod = (id: string, cambios: Partial<Producto> = {}): Producto => ({ ...base, id, nombre: id, ...cambios })
 

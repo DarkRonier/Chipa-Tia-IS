@@ -165,7 +165,7 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     expect((await pedir<Produccion[]>(tk.chipitas, 'GET', '/producciones')).body).toEqual([])
     const productos = await pedir<Producto[]>(tk.chipitas, 'GET', '/productos')
     expect(productos.body.length).toBeGreaterThan(0)
-    expect(productos.body.every((x) => x.sector === 'chipitas')).toBe(true)
+    expect(productos.body.filter((x) => x.tipo === 'elaborado').every((x) => x.sector === 'chipitas')).toBe(true)
     // Tampoco puede cargar en el otro sector ni ver los lotes de Chipería.
     const ajeno = { turno: 'dia', items: [{ productoId: PAN, cocinado: 1, guardado: 0 }] }
     expect((await pedir(tk.chipitas, 'POST', '/producciones', { ...ajeno, sector: 'panaderia' })).status).toBe(403)
@@ -437,7 +437,7 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
   })
 
   it('E04 · se guardan 200 chipas al horno y 300 al congelador', async () => {
-    expect(chipas.items).toEqual([{ productoId: CHIPA, productoNombre: 'Chipa tradicional', cocinado: 200, guardado: 300, depositoId: 'frio' }])
+    expect(chipas.items).toEqual([{ productoId: CHIPA, productoNombre: 'Chipa tradicional', cocinado: 200, guardado: 300, depositoId: 'frio', depositoVentaId: 'venta' }])
     const lotes = await pedir<LoteChipa[]>(tk.chiperia, 'GET', `/lotes-chipa?desde=${DIA}&hasta=${DIA}`)
     expect(lotes.body.map((l) => [l.codigo, l.horno, l.congelador, l.stock])).toEqual([[lote, 200, 300, 300]])
   })
@@ -610,6 +610,8 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     expect(rep.stock.map((f) => [f.sector, f.productoNombre, f.total, f.porDeposito])).toEqual([
       ['chiperia', 'Chipa tradicional', 400, { frio: 200, venta: 200 }],
       ['panaderia', 'Pan felipe', 40, { venta: 40 }],
+      // Lo usado en las dos cargas sin lotes (la materia prima que agrega tests/ayuda.ts).
+      ['panaderia', 'Materia prima de prueba', -2, { materia_prima: -2 }],
       ['cocina', 'Croquete de carne', 20, { frio: 20 }],
       ['cocina', 'Empanada frita (carne)', 35, { frio: 2, venta: 33 }],
       ['cocina', 'Marinera de carne', 14, { venta: 14 }],
@@ -622,6 +624,7 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     ])
     expect(rep.salidas.map((f) => [f.sector, f.tipo, f.cantidad])).toEqual([
       ['chiperia', 'envio', 100],
+      ['panaderia', 'produccion', 2],
       ['cocina', 'salida_venta', 3],
       ['cocina', 'envio', 2],
       ['cocina', 'merma', 1],

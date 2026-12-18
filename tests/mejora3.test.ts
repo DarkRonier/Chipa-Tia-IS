@@ -74,8 +74,12 @@ describe('las reversas no son salidas ni entradas en los reportes (ronda 3, hall
     expect([await enDeposito('venta'), await enDeposito('comedor')]).toEqual([9, 0])
 
     const r = await reporteDeHoy(p, admin)
-    // Lo único que salió: las 3 gaseosas vendidas. Ninguna fila de compra ni de ajuste por la corrección.
-    expect(r.salidas).toEqual([{ sector: 'cocina', tipo: 'venta', cantidad: 3, unidad: 'unidades', materiaPrima: false }])
+    // Lo único que salió: las 3 gaseosas vendidas y lo usado en la producción (la materia prima que agrega
+    // tests/ayuda.ts). Ninguna fila de compra ni de ajuste por la corrección.
+    expect(r.salidas).toEqual([
+      { sector: 'panaderia', tipo: 'produccion', cantidad: 1, unidad: 'kg', materiaPrima: true },
+      { sector: 'cocina', tipo: 'venta', cantidad: 3, unidad: 'unidades', materiaPrima: false },
+    ])
     // La producción cuenta lo corregido, no lo cargado más la corrección.
     expect(r.produccion.find((f) => f.productoId === EMPANADA)).toMatchObject({ cocinado: 7, guardado: 8 })
     // La serie (gráficos) tampoco ve las reversas: no hubo envíos ni «sacar para la venta».

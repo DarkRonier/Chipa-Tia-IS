@@ -5,7 +5,9 @@
 // Los productos no tienen campos de stock: el stock se lleva por depósito (pantalla Stock).
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import Paginacion from '../../components/Paginacion'
-import { patch, post } from '../../cliente/api'
+import { api, patch, post, put } from '../../cliente/api'
+import { achicarFoto } from '../../cliente/foto'
+import ImagenProducto, { SinFoto } from '../../components/ImagenProducto'
 import { useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { nombreSeguro, imprimir } from '../../cliente/imprimir'
@@ -26,6 +28,7 @@ import {
   CATEGORIA_MATERIA_PRIMA, IVAS, NOMBRE_IVA, NOMBRE_TIPO_PRODUCTO, TIPOS_PRODUCTO, type Categoria, type Iva, type Producto, type Sector, type SectorId, type TipoProducto,
 } from '../../shared/tipos'
 import '../../styles/compras.css'
+import '../../styles/controles.css'
 import '../../styles/productos.css'
 
 /** Pantalla propia de Productos (antes era una pestaña de Catálogos; Mati la independizó el 2026-11-21). */
@@ -402,14 +405,36 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
   }
   const llevaLote = original ? !!sectores.find((s) => s.id === original.sector)?.conLotes : d.conLote
 
+  /** Foto: undefined = sin cambios; null = quitarla; texto = foto nueva ya achicada. */
+  const [foto, setFoto] = useState<string | null | undefined>(undefined)
+  const [errorFoto, setErrorFoto] = useState<string | null>(null)
+  const [achicando, setAchicando] = useState(false)
+  const elegirFoto = async (archivo: File | undefined) => {
+    if (!archivo) return
+    setErrorFoto(null)
+    setAchicando(true)
+    try {
+      setFoto(await achicarFoto(archivo, { ladoMaximo: 480, calidad: 0.7 }))
+    } catch (e) {
+      setErrorFoto(e instanceof Error ? e.message : 'No se pudo leer la foto. Probá con otra.')
+    } finally {
+      setAchicando(false)
+    }
+  }
+
   const guardar = useAccion(async () => {
     const nuevo = cuerpo(d)
-    if (!original) return post<Producto>('/productos', { sector: sectorAlGuardar(d), ...nuevo })
-    // Solo lo que cambió.
-    const antes = cuerpo(datosDe(original)) as Record<string, unknown>
-    const cambios = Object.fromEntries(Object.entries(nuevo).filter(([k, v]) => v !== antes[k]))
-    if (!Object.keys(cambios).length) return original
-    return patch<Producto>(`/productos/${original.id}`, cambios)
+    let p: Producto
+    if (!original) p = await post<Producto>('/productos', { sector: sectorAlGuardar(d), ...nuevo })
+    else {
+      // Solo lo que cambió.
+      const antes = cuerpo(datosDe(original)) as Record<string, unknown>
+      const cambios = Object.fromEntries(Object.entries(nuevo).filter(([k, v]) => v !== antes[k]))
+      p = Object.keys(cambios).length ? await patch<Producto>(`/productos/${original.id}`, cambios) : original
+    }
+    if (foto) p = await put<Producto>(`/productos/${p.id}/imagen`, { foto })
+    else if (foto === null && p.imagen) p = await api<Producto>(`/productos/${p.id}/imagen`, { metodo: 'DELETE' })
+    return p
   })
 
   const enviar = async (e: FormEvent) => {
@@ -494,6 +519,27 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
         </div>
 
         <fieldset className="prod-grupo">
+          <legend>Foto</legend>
+          <div className="prod-foto">
+            {foto ? <img className="img-producto" src={foto} alt="Foto nueva" />
+              : foto === null || !original ? <SinFoto nombre={d.nombre || '?'} />
+                : <ImagenProducto id={original.id} nombre={d.nombre || original.nombre} imagen={original.imagen} />}
+            <div className="prod-foto-acciones">
+              <label className={achicando ? 'btn-secundario ctl-archivo apagado' : 'btn-secundario ctl-archivo'}>
+                {achicando ? 'Preparando…' : foto || (foto === undefined && original?.imagen) ? 'Cambiar foto' : 'Elegir foto'}
+                <input type="file" accept="image/*" className="ctl-oculto" disabled={achicando}
+                  onChange={(e) => { const a = e.target.files?.[0]; e.target.value = ''; void elegirFoto(a) }} />
+              </label>
+              {(foto || (foto === undefined && original?.imagen)) && (
+                <button type="button" className="btn-discreto" onClick={() => setFoto(null)}>Quitar foto</button>
+              )}
+              <p className="pista-campo">Se ve en Producción, con el nombre abajo. Sin foto, se muestran las iniciales.</p>
+              {errorFoto && <p className="error chico">{errorFoto}</p>}
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset className="prod-grupo">
           <legend>Venta en caja</legend>
           <div className="prod-form-grilla">
             <label className="campo">
@@ -528,7 +574,7 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
         <Aviso>{guardar.error}</Aviso>
         <div className="prod-form-botones">
           <button type="button" className="btn-secundario" onClick={alCerrar}>Cancelar</button>
-          <button className="btn-primario" disabled={guardar.enviando}>
+          <button className="btn-primario" disabled={guardar.enviando || achicando}>
             {guardar.enviando ? 'Guardando…' : original ? 'Guardar cambios' : 'Crear producto'}
           </button>
         </div>

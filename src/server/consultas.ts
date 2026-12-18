@@ -210,9 +210,9 @@ export async function leerProducciones(db: BaseD1, filtro: {
   }
   if (!filas.length) return []
   const ids = filas.map((f) => f.id)
-  const items = await todasPorTrozos<{ produccion_id: string; producto_id: string; nombre: string; cocinado: number; guardado: number; deposito_id: string }>(
+  const items = await todasPorTrozos<{ produccion_id: string; producto_id: string; nombre: string; cocinado: number; guardado: number; deposito_id: string; deposito_venta_id: string | null }>(
     db, ids,
-    (m) => `SELECT i.produccion_id, i.producto_id, pr.nombre, i.cocinado, i.guardado, i.deposito_id
+    (m) => `SELECT i.produccion_id, i.producto_id, pr.nombre, i.cocinado, i.guardado, i.deposito_id, i.deposito_venta_id
               FROM produccion_items i JOIN productos pr ON pr.id = i.producto_id
              WHERE i.produccion_id IN (${m}) ORDER BY pr.orden, pr.nombre`,
   )
@@ -236,6 +236,7 @@ export async function leerProducciones(db: BaseD1, filtro: {
     turno: f.turno,
     items: items.filter((i) => i.produccion_id === f.id).map((i) => ({
       productoId: i.producto_id, productoNombre: i.nombre, cocinado: i.cocinado, guardado: i.guardado, depositoId: i.deposito_id,
+      depositoVentaId: i.deposito_venta_id ?? f.deposito_venta_id,
     })),
     lote: lotes.find((l) => l.produccionId === f.id) ?? null,
     materiaPrima: usos.filter((x) => x.produccion_id === f.id && x.cantidad > 0).map((x) => ({

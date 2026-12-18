@@ -1,25 +1,24 @@
-// C01–C03, E02–E04: el operador carga en un solo registro todo lo que produjo, con lo cocinado
-// (o al horno) y lo guardado en frío (o al congelador). En Chipería elige los lotes de materia prima
-// y el sistema le devuelve el código del lote de chipa. Lo cocinado (horno) va a un depósito de venta: «Venta frente» (por
-// defecto, de ahí lo descuenta la caja) o «Venta comedor». Lo guardado va al almacén que se elija por producto.
-import { useState } from 'react'
+// C01–C03, E02–E04: el operador carga en un solo registro lo que usó (ENTRA: materia prima, o en Chipería sus lotes) y
+// lo que salió (SALE: cada producto con su destino, un depósito de venta o uno frío). En Chipería el sistema le devuelve
+// el código del lote de chipa. Pantalla en tres columnas pensada para tablet (Mati, 2026-12-18).
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { post } from '../../cliente/api'
 import { useCategorias, useDepositos } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { Aviso, Cargando, ConDatos } from '../../components/Estado'
 import { useSector, useSectorActivo } from '../../components/Layout'
-import Numero from '../../components/Numero'
+import ImagenProducto, { SinFoto } from '../../components/ImagenProducto'
+import Modal from '../../components/Modal'
+import { Icono } from '../../components/Iconos'
 import { IconoProduccion } from '../../components/Iconos'
 import Volver from '../../components/Volver'
 import { cifra } from '../../shared/dinero'
 import { diaPY, fechaHoraPY, turnoActual } from '../../shared/hora'
-import { cantidadConUnidad, DEPOSITO, textoUsoMP, type LoteMP, type PedidoProduccion, type Produccion as Registro, type Producto, type StockFila, type Turno } from '../../shared/tipos'
+import { cantidadConUnidad, CATEGORIA_MATERIA_PRIMA, DEPOSITO, textoUsoMP, type LoteMP, type PedidoProduccion, type Produccion as Registro, type Producto, type StockFila, type Turno } from '../../shared/tipos'
 import { leerCantidad } from './Lotes'
 import '../../styles/produccion.css'
 import BotonIcono from '../../components/BotonIcono'
-
-type Cantidades = Record<string, { cocinado: number; guardado: number; depositoId: string }>
 
 /** Etiquetas de las dos cantidades: Chipería habla de horno y congelador (E04). */
 const etiquetas = (conLotes: boolean) =>
@@ -35,123 +34,187 @@ export default function Produccion() {
   return <Formulario key={sector} />
 }
 
+/** Una fila de «Entra»: una materia prima (o, en Chipería, un lote de materia prima) y cuánto se usó, tal cual se escribió. */
+interface FilaEntra { id: string; cantidad: string }
+/** Una fila de «Sale»: un producto elaborado, cuánto y adónde va (un depósito de venta o uno frío). */
+interface FilaSale { clave: number; productoId: string; cantidad: string; destino: string }
+type Tabla = 'entra' | 'sale'
+
+// Producción en dos tablas (Mati, 2026-12-18): a la izquierda lo que ENTRA (lo usado), en el medio el selector de
+// productos por categoría y a la derecha lo que SALE (el resultado), cada fila con su destino. Se toca una de las dos
+// tablas para elegir dónde se agrega lo que se toca en el medio; lo que no corresponde se bloquea con un aviso.
 function Formulario() {
   const { id: sector, conLotes } = useSectorActivo()
   const hoy = diaPY()
-  const productos = useConsulta<Producto[]>('/productos', { sector })
+  // Lo que el sector elabora y compra, más toda la materia prima (para «Entra»).
+  const productos = useConsulta<Producto[]>('/productos', { sector, materiaPrima: 'todas' })
   const lotes = useConsulta<LoteMP[]>(conLotes ? '/lotes-mp' : null, { disponibles: true })
-  // Los sectores sin lotes anotan la materia prima que usaron (opcional): sale del depósito Materia prima.
   const stock = useConsulta<StockFila[]>(conLotes ? null : '/stock', { sector })
   const deHoy = useConsulta<Registro[]>('/producciones', { sector, desde: hoy, hasta: hoy })
   const depositos = useDepositos()
-  // Adónde puede ir lo guardado: los almacenes (menos Materia prima). Lo cocinado va a un depósito de venta.
-  const destinos = depositos.almacenes.filter((d) => d.id !== DEPOSITO.materiaPrima)
-  const porDefecto = destinos.find((d) => d.id === DEPOSITO.frio)?.id ?? destinos[0]?.id ?? DEPOSITO.frio
   const categorias = useCategorias()
-  // I4: cada depósito de venta recibe solo sus categorías. Se ofrecen los que reciben algo de lo que produce el sector
-  // (a Chipería no le sirve Venta comedor) y, si no se elige, el que recibe más de sus productos.
-  const [ventaPedida, setVentaId] = useState<string>('')
+  // Adónde puede ir lo que sale: un depósito de venta o uno frío (no Materia prima).
+  const frios = depositos.almacenes.filter((d) => d.id !== DEPOSITO.materiaPrima)
+  const friosPorDefecto = frios.find((d) => d.id === DEPOSITO.frio)?.id ?? frios[0]?.id ?? DEPOSITO.frio
+  const esVenta = (id: string) => depositos.venta.some((d) => d.id === id)
 
   const [turno, setTurno] = useState<Turno>(() => turnoActual())
-  const [cant, setCant] = useState<Cantidades>({})
-  const [lotesMP, setLotesMP] = useState<string[]>([])
-  /** Lo escrito en la cantidad usada de cada lote de materia prima (E03), tal cual lo tipeó el operador. */
-  const [usado, setUsado] = useState<Record<string, string>>({})
-  /** Materia prima usada en los sectores sin lotes, tal cual la escribió el operador. */
-  const [usadoMP, setUsadoMP] = useState<Record<string, string>>({})
+  const [tabla, setTabla] = useState<Tabla>('entra')
+  const [categoria, setCategoria] = useState<string | null>(null)
   const [buscar, setBuscar] = useState('')
+  const [entra, setEntra] = useState<FilaEntra[]>([])
+  const [sale, setSale] = useState<FilaSale[]>([])
+  const [confirmando, setConfirmando] = useState(false)
   const [listo, setListo] = useState<Registro | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
+  const avisar = useAvisoFlotante()
   const guardarProduccion = useAccion((p: PedidoProduccion) => post<Registro>('/producciones', p))
 
-  const et = etiquetas(conLotes)
-  const activos = (productos.datos ?? []).filter((p) => p.activo && p.tipo === 'elaborado')
+  const lista = (productos.datos ?? []).filter((p) => p.activo)
+  const porId = new Map(lista.map((p) => [p.id, p]))
   const otros = categorias.lista.find((c) => c.sistema)?.id ?? ''
-  const recibe = (d: { categorias: string[] } | undefined, p: Producto) => p.sinStock || !d || d.categorias.includes(p.categoriaId ?? otros)
-  const cuantos = (d: { categorias: string[] }) => activos.filter((p) => !p.sinStock && recibe(d, p)).length
-  const ventasUtiles = depositos.venta.filter((d) => !activos.length || !categorias.datos || cuantos(d) > 0)
-  const ventas = ventasUtiles.length ? ventasUtiles : depositos.venta
-  const ventaId = ventas.find((d) => d.id === ventaPedida)?.id
-    ?? [...ventas].sort((a, b) => cuantos(b) - cuantos(a))[0]?.id ?? DEPOSITO.venta
-  const ventaElegida = depositos.venta.find((d) => d.id === ventaId)
-  /** «Venta comedor no recibe Cocina. Elegí Venta frente.» si algo de lo del horno no va ahí; si no, null. */
-  const problemaVenta = (lista: { productoId: string; cocinado: number }[]): string | null => {
-    const fuera = lista.map((i) => activos.find((p) => p.id === i.productoId)).filter((p): p is Producto => !!p && !recibe(ventaElegida, p))
-      .filter((p) => (lista.find((i) => i.productoId === p.id)?.cocinado ?? 0) > 0)
-    if (!fuera.length || !ventaElegida) return null
-    const cats = [...new Set(fuera.map((p) => categorias.nombre(p.categoriaId ?? otros) || 'Otros'))]
-    const otro = depositos.venta.find((d) => d.id !== ventaElegida.id && fuera.every((p) => recibe(d, p)))
-    const texto = cats.length > 1 ? `${cats.slice(0, -1).join(', ')} ni ${cats[cats.length - 1]}` : cats[0]
-    return `${ventaElegida.nombre} no recibe ${texto}. ${otro ? `Elegí ${otro.nombre}.` : 'Pedile al administrador que sume la categoría a un depósito de venta.'}`
-  }
-  const materiasPrimas = conLotes ? [] : (productos.datos ?? []).filter((p) => p.activo && p.tipo === 'materia_prima')
-  const hayMP = (id: string) => stock.datos?.find((f) => f.productoId === id)?.porDeposito[DEPOSITO.materiaPrima] ?? 0
-  const mpUsadas = materiasPrimas
-    .map((p) => ({ p, n: leerCantidad(usadoMP[p.id] ?? '') }))
-    .filter((x): x is { p: Producto; n: number } => x.n !== null)
+  const categoriaDe = (p: Producto) => p.categoriaId ?? otros
   const disponibles = (lotes.datos ?? []).filter((l) => l.disponible)
-  const elegidos = lotesMP.filter((id) => disponibles.some((l) => l.id === id))
-  const lotesElegidos = elegidos.map((id) => disponibles.find((l) => l.id === id)!)
-  const cantidadUsada = (l: LoteMP) => leerCantidad(usado[l.id] ?? '')
-  /** Qué está mal con la cantidad de un lote elegido, o null si está bien. */
-  const problemaCantidad = (l: LoteMP): string | null => {
-    const n = cantidadUsada(l)
-    if (n === null) return `Cargá cuánto usaste de ${l.descripcion}.`
-    if (!Number.isFinite(n)) return 'La cantidad tiene que ser un número, por ejemplo 5 o 12,5.'
-    if (n <= 0) return 'La cantidad tiene que ser mayor que cero.'
-    if (n > l.saldo) return `Solo quedan ${cantidadConUnidad(l.saldo, l.unidad)} de ${l.descripcion}.`
-    return null
+  const loteDe = (id: string) => disponibles.find((l) => l.id === id)
+  /** Lo que hay en el stock de materia prima, o null si no se sabe (materia prima que el sector no compra). */
+  const hayMP = (id: string): number | null => {
+    const f = stock.datos?.find((x) => x.productoId === id)
+    return f ? f.porDeposito[DEPOSITO.materiaPrima] ?? 0 : null
   }
   const amasadas = (deHoy.datos ?? []).map((p) => p.lote?.amasada ?? 0)
   const proximaAmasada = deHoy.datos ? Math.max(0, ...amasadas) + 1 : null
-
-  const valor = (id: string) => cant[id] ?? { cocinado: 0, guardado: 0, depositoId: porDefecto }
-  const conValor = (id: string) => valor(id).cocinado + valor(id).guardado > 0
-  const setValor = (id: string, campo: 'cocinado' | 'guardado', n: number) => {
-    setAviso(null)
-    setCant((c) => ({ ...c, [id]: { ...valor(id), ...c[id], [campo]: n } }))
+  const recibe = (depositoId: string, p: Producto) => p.sinStock || !!depositos.venta.find((d) => d.id === depositoId)?.categorias.includes(categoriaDe(p))
+  /** Si el destino de venta no recibe la categoría del producto, el texto que lo dice; si no, null. */
+  const problemaDestino = (f: FilaSale): string | null => {
+    const p = porId.get(f.productoId)
+    if (!p || !esVenta(f.destino) || recibe(f.destino, p)) return null
+    const otro = depositos.venta.find((d) => d.id !== f.destino && recibe(d.id, p))
+    return `${depositos.nombre(f.destino)} no recibe ${categorias.nombre(categoriaDe(p)) || 'Otros'}.${otro ? ` Elegí ${otro.nombre}.` : ''}`
   }
-  const setDeposito = (id: string, depositoId: string) => {
-    setAviso(null)
-    setCant((c) => ({ ...c, [id]: { ...valor(id), ...c[id], depositoId } }))
-  }
-  const items = activos.filter((p) => conValor(p.id)).map((p) => ({ productoId: p.id, ...valor(p.id) }))
-  const texto = buscar.trim().toLowerCase()
-  const visibles = activos.filter((p) => !texto || p.nombre.toLowerCase().includes(texto) || conValor(p.id))
 
-  const guardar = async () => {
+  // ---- Tocar en el medio ----
+  const agregarProducto = (p: Producto) => {
     setAviso(null)
-    setListo(null)
+    if (tabla === 'entra') {
+      if (p.tipo !== 'materia_prima') return avisar(`«${p.nombre}» no es materia prima: no va en ENTRA. Para el resultado, tocá la tabla SALE.`)
+      if (conLotes) return avisar(`En Chipería lo usado se elige por lote: entrá a «Materia prima» y tocá el lote de ${p.nombre}.`)
+      if (entra.some((f) => f.id === p.id)) return avisar(`«${p.nombre}» ya está en ENTRA.`)
+      setEntra((x) => [...x, { id: p.id, cantidad: '' }])
+      return
+    }
+    if (p.tipo !== 'elaborado') {
+      return avisar(`«${p.nombre}» ${p.tipo === 'materia_prima' ? 'es materia prima' : 'es de venta directa'}: no se produce, no va en SALE.${p.tipo === 'materia_prima' ? ' Para anotarla como usada, tocá la tabla ENTRA.' : ''}`)
+    }
+    const suyas = sale.filter((f) => f.productoId === p.id)
+    const ventaLibre = !suyas.some((f) => esVenta(f.destino))
+    const frioLibre = !p.sinStock && !suyas.some((f) => !esVenta(f.destino))
+    if (!ventaLibre && !frioLibre) return avisar(`«${p.nombre}» ya está en SALE${p.sinStock ? '' : ' para la venta y para guardar'}.`)
+    const venta = depositos.venta.find((d) => recibe(d.id, p))?.id ?? depositos.venta[0]?.id ?? DEPOSITO.venta
+    setSale((x) => [...x, { clave: Date.now() + Math.random(), productoId: p.id, cantidad: '', destino: ventaLibre ? venta : friosPorDefecto }])
+  }
+  const agregarLote = (l: LoteMP) => {
+    setAviso(null)
+    if (tabla === 'sale') return avisar('Un lote de materia prima va en ENTRA (lo usado). Tocá la tabla ENTRA.')
+    if (entra.some((f) => f.id === l.id)) return avisar(`El lote ${l.descripcion} ya está en ENTRA.`)
+    setEntra((x) => [...x, { id: l.id, cantidad: '' }])
+  }
+  const cambiarDestino = (f: FilaSale, destino: string) => {
+    const p = porId.get(f.productoId)
+    const mismo = sale.some((o) => o.clave !== f.clave && o.productoId === f.productoId && esVenta(o.destino) === esVenta(destino))
+    if (mismo) {
+      return avisar(esVenta(destino)
+        ? `«${p?.nombre}» ya tiene una fila que va a la venta. Sumá la cantidad en esa fila.`
+        : `«${p?.nombre}» ya tiene una fila que va a un depósito frío. Sumá la cantidad en esa fila.`)
+    }
+    setAviso(null)
+    setSale((x) => x.map((o) => (o.clave === f.clave ? { ...o, destino } : o)))
+  }
+
+  // ---- Lo que se manda ----
+  const cantidadEntra = (f: FilaEntra) => leerCantidad(f.cantidad)
+  const problemaEntra = (f: FilaEntra): string | null => {
+    const n = cantidadEntra(f)
+    const nombre = conLotes ? loteDe(f.id)?.descripcion ?? 'ese lote' : porId.get(f.id)?.nombre ?? 'esa materia prima'
+    if (n === null) return `Cargá cuánto usaste de ${nombre}.`
+    if (!Number.isFinite(n)) return 'La cantidad tiene que ser un número, por ejemplo 5 o 12,5.'
+    if (n <= 0) return `La cantidad usada de ${nombre} tiene que ser mayor que cero.`
+    const l = conLotes ? loteDe(f.id) : undefined
+    if (l && n > l.saldo) return `Solo quedan ${cantidadConUnidad(l.saldo, l.unidad)} de ${l.descripcion}.`
+    return null
+  }
+  const cantidadSale = (f: FilaSale) => {
+    const n = Number(f.cantidad.trim() || '0')
+    return Number.isInteger(n) && n >= 0 ? n : NaN
+  }
+  const conCantidad = sale.filter((f) => cantidadSale(f) > 0)
+  const items = [...new Set(conCantidad.map((f) => f.productoId))].map((productoId) => {
+    const filas = conCantidad.filter((f) => f.productoId === productoId)
+    const v = filas.find((f) => esVenta(f.destino))
+    const g = filas.find((f) => !esVenta(f.destino))
+    return {
+      productoId,
+      cocinado: v ? cantidadSale(v) : 0,
+      guardado: g ? cantidadSale(g) : 0,
+      ...(v ? { depositoVentaId: v.destino } : {}),
+      ...(g ? { depositoId: g.destino } : {}),
+    }
+  })
+
+  /** Revisa todo antes de mostrar la confirmación; devuelve el problema o null. */
+  const revisar = (): string | null => {
+    if (!entra.length) return conLotes ? 'Cargá lo usado: tocá ENTRA y elegí los lotes de materia prima.' : 'Cargá lo usado: tocá ENTRA y elegí al menos una materia prima.'
+    for (const f of entra) {
+      const mal = problemaEntra(f)
+      if (mal) return mal
+    }
+    const malSale = sale.find((f) => !Number.isFinite(cantidadSale(f)))
+    if (malSale) return `La cantidad de ${porId.get(malSale.productoId)?.nombre} tiene que ser un número entero.`
+    if (!items.length) return 'Cargá el resultado: tocá SALE, elegí los productos y escribí cuánto salió.'
+    const malDestino = conCantidad.map(problemaDestino).find(Boolean)
+    return malDestino ?? null
+  }
+  const pedirConfirmacion = () => {
     guardarProduccion.limpiarError()
-    if (!items.length) return setAviso('Cargá al menos una cantidad.')
-    const malVenta = problemaVenta(items)
-    if (malVenta) return setAviso(malVenta)
-    if (conLotes && !elegidos.length) return setAviso('Elegí los lotes de materia prima usados.')
-    const mala = conLotes ? lotesElegidos.find((l) => problemaCantidad(l)) : undefined
-    if (mala) return setAviso(problemaCantidad(mala))
-    const malaMP = mpUsadas.find((x) => !Number.isFinite(x.n) || x.n < 0)
-    if (malaMP) return setAviso(`Revisá cuánto usaste de ${malaMP.p.nombre}: tiene que ser un número, por ejemplo 5 o 12,5.`)
-    const lotesUsados = lotesElegidos.map((l) => ({ id: l.id, cantidad: cantidadUsada(l)! }))
-    const materiaPrima = mpUsadas.filter((x) => x.n > 0).map((x) => ({ productoId: x.p.id, cantidad: x.n }))
+    setListo(null)
+    const mal = revisar()
+    setAviso(mal)
+    if (!mal) setConfirmando(true)
+  }
+  const guardar = async () => {
+    const usados = entra.map((f) => ({ id: f.id, cantidad: cantidadEntra(f)! }))
     const r = await guardarProduccion.ejecutar({
-      sector, turno, items, depositoVentaId: ventaId, ...(conLotes ? { lotesMP: lotesUsados } : materiaPrima.length ? { materiaPrima } : {}),
+      sector, turno, items,
+      ...(conLotes ? { lotesMP: usados } : { materiaPrima: usados.map((u) => ({ productoId: u.id, cantidad: u.cantidad })) }),
     })
     if (r) {
+      setConfirmando(false)
       setListo(r)
-      setCant({})
-      setLotesMP([])
-      setUsado({})
-      setUsadoMP({})
-      stock.recargar()
+      setEntra([])
+      setSale([])
+      setCategoria(null)
       setBuscar('')
+      setTabla('entra')
+      stock.recargar()
+      deHoy.recargar()
+      if (conLotes) lotes.recargar()
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } else if (conLotes) {
-      // Si un lote se bloqueó o venció mientras tanto, la lista se actualiza y deja de mostrarlo.
       lotes.recargar()
     }
   }
 
-  const error = aviso ?? guardarProduccion.error
+  // ---- El medio: categorías y, adentro, sus productos con lupa ----
+  const enCategoria = (id: string) => lista.filter((p) => categoriaDe(p) === id)
+  const esMP = (id: string) => id === CATEGORIA_MATERIA_PRIMA
+  const cuantos = (id: string) => (conLotes && esMP(id) ? disponibles.length : enCategoria(id).length)
+  const cats = categorias.lista.filter((c) => c.activo)
+  const texto = buscar.trim().toLowerCase()
+  const marca = (id: string): string | null =>
+    entra.some((f) => f.id === id) ? 'en ENTRA' : sale.some((f) => f.productoId === id) ? 'en SALE' : null
+
+  const nombreFilaEntra = (f: FilaEntra) => (conLotes ? loteDe(f.id)?.descripcion : porId.get(f.id)?.nombre) ?? '—'
+  const unidadFilaEntra = (f: FilaEntra) => (conLotes ? loteDe(f.id)?.unidad : porId.get(f.id)?.unidad) ?? ''
+  const destinoTexto = (id: string) => depositos.nombre(id)
 
   return (
     <>
@@ -171,8 +234,10 @@ function Formulario() {
           <ul>
             {listo.items.map((i) => (
               <li key={i.productoId}>
-                {i.productoNombre}: {cifra(i.cocinado)} {et.cocinadoCorto}, {cifra(i.guardado)} {et.guardadoCorto}
-                {i.guardado > 0 && <> (a {depositos.nombre(i.depositoId)})</>}
+                {i.productoNombre}:
+                {i.cocinado > 0 && <> {cifra(i.cocinado)} a {depositos.nombre(i.depositoVentaId)}</>}
+                {i.cocinado > 0 && i.guardado > 0 && ','}
+                {i.guardado > 0 && <> {cifra(i.guardado)} a {depositos.nombre(i.depositoId)}</>}
               </li>
             ))}
           </ul>
@@ -187,7 +252,7 @@ function Formulario() {
         </div>
       )}
 
-      <div className="tarjeta prod-turno">
+      <div className="prod-barra">
         <div className="segmentado" role="group" aria-label="Turno">
           {(['dia', 'noche'] as Turno[]).map((t) => (
             <button key={t} type="button" className={turno === t ? 'activo' : ''} aria-pressed={turno === t} onClick={() => setTurno(t)}>
@@ -195,199 +260,263 @@ function Formulario() {
             </button>
           ))}
         </div>
-        {conLotes && (
-          <div className="campo prod-lotes-mp">
-            <span>
-              Lotes de materia prima usados
-              {proximaAmasada !== null && <> · amasada N° {proximaAmasada} de hoy</>}
-            </span>
-            <ConDatos consulta={lotes}>
-              {() =>
-                disponibles.length === 0 ? (
-                  <p className="suave">
-                    No hay lotes de materia prima disponibles. <Link className="btn-discreto chico" to="/sector/lotes">Cargalos en Materia prima y lotes</Link>.
-                  </p>
-                ) : (
-                  <>
-                  <div className="chips">
-                    {disponibles.map((l) => {
-                      const activo = lotesMP.includes(l.id)
-                      return (
-                        <button
-                          key={l.id}
-                          type="button"
-                          className={activo ? 'chip activo' : 'chip'}
-                          aria-pressed={activo}
-                          onClick={() => {
-                            setAviso(null)
-                            setLotesMP((s) => (s.includes(l.id) ? s.filter((x) => x !== l.id) : [...s, l.id]))
-                            setUsado((u) => (l.id in u ? Object.fromEntries(Object.entries(u).filter(([k]) => k !== l.id)) : u))
-                          }}
-                        >
-                          {l.descripcion}
-                        </button>
-                      )
-                    })}
-                  </div>
-                  {lotesElegidos.length > 0 && (
-                    <div className="prod-consumos">
-                      <span className="suave chico">Cuánto usaste de cada uno</span>
-                      {lotesElegidos.map((l) => {
-                        const n = cantidadUsada(l)
-                        const pasa = n !== null && Number.isFinite(n) && n > l.saldo
-                        return (
-                          <div className="prod-consumo" key={l.id}>
-                            <label htmlFor={`consumo-${l.id}`}>{l.descripcion}</label>
-                            <div className="prod-consumo-campo">
-                              <input
-                                id={`consumo-${l.id}`}
-                                type="text"
-                                inputMode="decimal"
-                                autoComplete="off"
-                                placeholder="0"
-                                value={usado[l.id] ?? ''}
-                                aria-invalid={pasa}
-                                onChange={(e) => {
-                                  setAviso(null)
-                                  setUsado((u) => ({ ...u, [l.id]: e.target.value }))
-                                }}
-                              />
-                              <span>{l.unidad}</span>
-                            </div>
-                            <span className={pasa ? 'error chico' : 'suave chico'}>
-                              {pasa ? `Pasa del saldo: quedan ${cantidadConUnidad(l.saldo, l.unidad)}` : `quedan ${cantidadConUnidad(l.saldo, l.unidad)}`}
-                            </span>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-                  </>
-                )
-              }
-            </ConDatos>
-          </div>
-        )}
-        {materiasPrimas.length > 0 && (
-          <details className="campo prod-lotes-mp" open={mpUsadas.length > 0 || undefined}>
-            <summary>Materia prima usada <span className="opcional">opcional</span></summary>
-            <p className="suave chico">Lo que anotes se descuenta del stock de materia prima (lo comprado).</p>
-            <div className="prod-consumos">
-              {materiasPrimas.map((p) => (
-                <div className="prod-consumo" key={p.id}>
-                  <label htmlFor={`mp-${p.id}`}>{p.nombre}</label>
-                  <div className="prod-consumo-campo">
-                    <input
-                      id={`mp-${p.id}`} type="text" inputMode="decimal" autoComplete="off" placeholder="0" value={usadoMP[p.id] ?? ''}
-                      onChange={(e) => {
-                        setAviso(null)
-                        setUsadoMP((u) => ({ ...u, [p.id]: e.target.value }))
-                      }}
-                    />
-                    <span>{p.unidad}</span>
-                  </div>
-                  <span className="suave chico">{stock.datos ? `hay ${cantidadConUnidad(hayMP(p.id), p.unidad)}` : ''}</span>
-                </div>
-              ))}
-            </div>
-          </details>
+        {!!deHoy.datos?.length && (
+          <BotonIcono
+            icono="abajo" className="en-texto" texto={`Ver ${deHoy.datos.length === 1 ? 'la carga' : `las ${deHoy.datos.length} cargas`} de hoy`}
+            palabra={deHoy.datos.length === 1 ? 'Ver la carga de hoy' : 'Ver cargas de hoy'}
+            onClick={() => document.getElementById('registros-hoy')?.scrollIntoView({ behavior: 'smooth' })}
+          />
         )}
       </div>
 
-      <p className="suave">
-        Lo que dejes vacío no se registra.
-        {!!deHoy.datos?.length && (
-          <>
-            {' '}
-            <BotonIcono
-              icono="abajo" className="en-texto" texto={`Ver ${deHoy.datos.length === 1 ? 'la carga' : `las ${deHoy.datos.length} cargas`} de hoy`}
-              palabra={deHoy.datos.length === 1 ? 'Ver la carga de hoy' : 'Ver cargas de hoy'}
-              onClick={() => document.getElementById('registros-hoy')?.scrollIntoView({ behavior: 'smooth' })}
-            />
-          </>
-        )}
-      </p>
-      <ConDatos consulta={productos}>
-        {() =>
-          activos.length === 0 ? (
-            <p className="suave">Este sector no tiene productos cargados.</p>
-          ) : (
-            <>
-              {activos.length > 10 && (
-                <input
-                  className="buscar"
-                  type="search"
-                  placeholder="Buscar producto"
-                  aria-label="Buscar producto"
-                  value={buscar}
-                  onChange={(e) => setBuscar(e.target.value)}
-                />
-              )}
-              {ventas.length > 1 && (
-                <div className="campo">
-                  <span>{conLotes ? 'Lo del horno va a' : 'Lo cocinado va a'}</span>
-                  <div className="segmentado" role="group" aria-label="Depósito de venta de lo cocinado">
-                    {ventas.map((d) => (
-                      <button key={d.id} type="button" className={ventaId === d.id ? 'activo' : ''} aria-pressed={ventaId === d.id} onClick={() => { setAviso(null); setVentaId(d.id) }}>
-                        {d.nombre}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <p className="suave chico">
-                {conLotes ? 'Lo que va al horno' : 'Lo cocinado'} pasa a «{depositos.nombre(ventaId)}»{ventaId === DEPOSITO.venta ? ', de donde lo descuenta la caja' : ''}.
-                {' '}{conLotes ? 'Lo del congelador' : 'Lo guardado'} va a «{depositos.nombre(porDefecto)}»{destinos.length > 1 ? ' o al depósito frío que elijas' : ''}.
+      <div className="prod-tablero">
+        {/* ENTRA: lo usado */}
+        <section
+          className={tabla === 'entra' ? 'prod-tabla prod-entra activa' : 'prod-tabla prod-entra'}
+          aria-label="Entra: lo usado" onClick={() => setTabla('entra')}
+        >
+          <button type="button" className="prod-tabla-cabeza" aria-pressed={tabla === 'entra'} onClick={() => setTabla('entra')}>
+            <strong>ENTRA · Lo usado</strong>
+            <span>{tabla === 'entra' ? '● agregando acá' : 'tocá para agregar acá'}</span>
+          </button>
+          {conLotes && proximaAmasada !== null && <p className="suave chico prod-tabla-nota">Amasada N° {proximaAmasada} de hoy · lotes de materia prima</p>}
+          <div className="prod-tabla-cuerpo">
+            {entra.length === 0 ? (
+              <p className="suave prod-vacia">
+                {conLotes ? 'Tocá «Materia prima» en el medio y elegí los lotes usados.' : 'Tocá una categoría en el medio y elegí la materia prima usada.'}
               </p>
-              <div className="lista-productos">
-                {visibles.map((p) => (
-                  <div key={p.id} className={conValor(p.id) ? 'fila-producto con-valor' : 'fila-producto'}>
-                    <span className="nombre">{p.nombre}</span>
-                    <Numero etiqueta={et.cocinado} valor={valor(p.id).cocinado} onChange={(n) => setValor(p.id, 'cocinado', n)} />
-                    {valor(p.id).cocinado > 0 && !recibe(ventaElegida, p) && (
-                      <span className="error chico prod-no-va">{problemaVenta([{ productoId: p.id, cocinado: 1 }])}</span>
-                    )}
-                    <Numero etiqueta={et.guardado} valor={valor(p.id).guardado} onChange={(n) => setValor(p.id, 'guardado', n)} />
-                    {valor(p.id).guardado > 0 && destinos.length > 1 && (destinos.length <= 3 ? (
-                      <div className="segmentado chico finalidad" role="group" aria-label={`Depósito de lo guardado de ${p.nombre}`}>
-                        {destinos.map((d) => (
-                          <button key={d.id} type="button" className={valor(p.id).depositoId === d.id ? 'activo' : ''} aria-pressed={valor(p.id).depositoId === d.id} onClick={() => setDeposito(p.id, d.id)}>
-                            {d.nombre}
-                          </button>
-                        ))}
+            ) : (
+              <ul className="prod-filas">
+                {entra.map((f) => {
+                  const l = conLotes ? loteDe(f.id) : undefined
+                  const mal = f.cantidad.trim() !== '' ? problemaEntra(f) : null
+                  return (
+                    <li key={f.id} className="prod-fila">
+                      <div className="prod-fila-nombre">
+                        <strong>{nombreFilaEntra(f)}</strong>
+                        <span className={mal ? 'error chico' : 'suave chico'}>
+                          {mal ?? (l ? `quedan ${cantidadConUnidad(l.saldo, l.unidad)}` : hayMP(f.id) !== null ? `hay ${cantidadConUnidad(hayMP(f.id)!, unidadFilaEntra(f))}` : '')}
+                        </span>
                       </div>
-                    ) : (
-                      <label className="campo finalidad">
-                        <span>Guardar en</span>
-                        <select value={valor(p.id).depositoId} onChange={(e) => setDeposito(p.id, e.target.value)}>
-                          {destinos.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
-                        </select>
+                      <label className="prod-cantidad">
+                        <span className="solo-lector">Cuánto usaste de {nombreFilaEntra(f)}</span>
+                        <input
+                          type="text" inputMode="decimal" autoComplete="off" placeholder="0" value={f.cantidad} aria-invalid={!!mal}
+                          onChange={(e) => { setAviso(null); setEntra((x) => x.map((o) => (o.id === f.id ? { ...o, cantidad: e.target.value } : o))) }}
+                        />
+                        <span>{unidadFilaEntra(f)}</span>
                       </label>
-                    ))}
-                  </div>
-                ))}
-                {visibles.length === 0 && <p className="suave prod-sin-resultados">Ningún producto coincide con “{buscar.trim()}”.</p>}
+                      <BotonIcono icono="cancelar" texto={`Sacar ${nombreFilaEntra(f)}`} tono="peligro" onClick={() => setEntra((x) => x.filter((o) => o.id !== f.id))} />
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+          <p className="suave chico prod-tabla-pie">
+            {entra.length ? `${entra.length} ${entra.length === 1 ? 'fila' : 'filas'} · ` : ''}se descuenta del stock de materia prima
+          </p>
+        </section>
+
+        {/* El selector: categorías y sus productos */}
+        <section className="prod-selector" aria-label="Productos">
+          {categoria === null ? (
+            <>
+              <h2 className="prod-selector-titulo">Elegí una categoría</h2>
+              <div className="prod-selector-cuerpo">
+                <ConDatos consulta={categorias}>
+                  {() => (
+                    <div className="prod-cuadros">
+                      {cats.map((c) => (
+                        <button key={c.id} type="button" className="prod-cuadro prod-categoria" onClick={() => { setCategoria(c.id); setBuscar('') }}>
+                          <strong>{c.nombre}</strong>
+                          <span className="suave chico">{productos.datos ? `${cuantos(c.id)} ${conLotes && esMP(c.id) ? (cuantos(c.id) === 1 ? 'lote' : 'lotes') : cuantos(c.id) === 1 ? 'producto' : 'productos'}` : ''}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </ConDatos>
               </div>
             </>
-          )
-        }
-      </ConDatos>
+          ) : (
+            <>
+              <div className="prod-selector-titulo">
+                <BotonIcono icono="volver" texto="Volver a las categorías" palabra="Categorías" onClick={() => setCategoria(null)} />
+                <h2>{categorias.nombre(categoria)}</h2>
+              </div>
+              <label className="prod-lupa">
+                <Icono nombre="buscar" />
+                <input type="search" placeholder="Buscar por nombre" aria-label={`Buscar en ${categorias.nombre(categoria)}`} value={buscar} onChange={(e) => setBuscar(e.target.value)} />
+              </label>
+              <div className="prod-selector-cuerpo">
+                {conLotes && esMP(categoria) ? (
+                  <ConDatos consulta={lotes}>
+                    {() => {
+                      const visibles = disponibles.filter((l) => !texto || l.descripcion.toLowerCase().includes(texto))
+                      if (!disponibles.length) {
+                        return <p className="suave">No hay lotes de materia prima disponibles. <Link className="btn-discreto chico" to="/sector/lotes">Cargalos en Materia prima y lotes</Link>.</p>
+                      }
+                      if (!visibles.length) return <p className="suave">Ningún lote coincide con “{buscar.trim()}”.</p>
+                      return (
+                        <div className="prod-cuadros">
+                          {visibles.map((l) => {
+                            const p = l.productoId ? porId.get(l.productoId) : undefined
+                            const m = marca(l.id)
+                            return (
+                              <button key={l.id} type="button" className={m ? 'prod-cuadro marcado' : 'prod-cuadro'} onClick={() => agregarLote(l)}>
+                                {p ? <ImagenProducto id={p.id} nombre={p.nombre} imagen={p.imagen} /> : <SinFoto nombre={l.insumo} />}
+                                <span className="prod-cuadro-nombre">{l.descripcion}</span>
+                                <span className={m ? 'prod-cuadro-marca' : 'suave chico'}>{m ? `✓ ${m}` : `quedan ${cantidadConUnidad(l.saldo, l.unidad)}`}</span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )
+                    }}
+                  </ConDatos>
+                ) : (
+                  <ConDatos consulta={productos}>
+                    {() => {
+                      const todos = enCategoria(categoria)
+                      const visibles = todos.filter((p) => !texto || p.nombre.toLowerCase().includes(texto) || p.codigo.toLowerCase().includes(texto))
+                      if (!todos.length) return <p className="suave">Esta categoría no tiene productos para este sector.</p>
+                      if (!visibles.length) return <p className="suave">Ningún producto coincide con “{buscar.trim()}”.</p>
+                      return (
+                        <div className="prod-cuadros">
+                          {visibles.map((p) => {
+                            const m = marca(p.id)
+                            return (
+                              <button key={p.id} type="button" className={m ? 'prod-cuadro marcado' : 'prod-cuadro'} onClick={() => agregarProducto(p)}>
+                                <ImagenProducto id={p.id} nombre={p.nombre} imagen={p.imagen} />
+                                <span className="prod-cuadro-nombre">{p.nombre}</span>
+                                {m && <span className="prod-cuadro-marca">✓ {m}</span>}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )
+                    }}
+                  </ConDatos>
+                )}
+              </div>
+            </>
+          )}
+          <div className="prod-selector-pie">
+            <p className="suave chico">Lo que toques se agrega en <strong>{tabla === 'entra' ? 'ENTRA' : 'SALE'}</strong> (la tabla marcada).</p>
+            <Aviso>{aviso}</Aviso>
+            <button type="button" className="btn-primario prod-guardar" onClick={pedirConfirmacion} disabled={guardarProduccion.enviando}>
+              Guardar producción
+            </button>
+          </div>
+        </section>
+
+        {/* SALE: el resultado */}
+        <section
+          className={tabla === 'sale' ? 'prod-tabla prod-sale activa' : 'prod-tabla prod-sale'}
+          aria-label="Sale: el resultado" onClick={() => setTabla('sale')}
+        >
+          <button type="button" className="prod-tabla-cabeza" aria-pressed={tabla === 'sale'} onClick={() => setTabla('sale')}>
+            <strong>SALE · Resultado</strong>
+            <span>{tabla === 'sale' ? '● agregando acá' : 'tocá para agregar acá'}</span>
+          </button>
+          <div className="prod-tabla-cuerpo">
+            {sale.length === 0 ? (
+              <p className="suave prod-vacia">Tocá esta tabla, después una categoría en el medio, y elegí lo que salió.</p>
+            ) : (
+              <ul className="prod-filas">
+                {sale.map((f) => {
+                  const p = porId.get(f.productoId)
+                  const mal = problemaDestino(f) ?? (Number.isFinite(cantidadSale(f)) ? null : 'Tiene que ser un número entero.')
+                  return (
+                    <li key={f.clave} className="prod-fila prod-fila-sale">
+                      <div className="prod-fila-nombre">
+                        <strong>{p?.nombre ?? '—'}</strong>
+                        {mal && <span className="error chico">{mal}</span>}
+                      </div>
+                      <label className="prod-cantidad">
+                        <span className="solo-lector">Cuánto salió de {p?.nombre}</span>
+                        <input
+                          type="text" inputMode="numeric" autoComplete="off" placeholder="0" value={f.cantidad}
+                          onChange={(e) => { setAviso(null); setSale((x) => x.map((o) => (o.clave === f.clave ? { ...o, cantidad: e.target.value.replace(/\D/g, '') } : o))) }}
+                        />
+                      </label>
+                      <label className="prod-destino">
+                        <span className="solo-lector">Destino de {p?.nombre}</span>
+                        <select value={f.destino} onChange={(e) => cambiarDestino(f, e.target.value)} aria-invalid={!!problemaDestino(f)}>
+                          <optgroup label="Venta">
+                            {depositos.venta.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
+                          </optgroup>
+                          {!p?.sinStock && (
+                            <optgroup label={conLotes ? 'Congelador / depósito frío' : 'Depósito frío'}>
+                              {frios.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
+                            </optgroup>
+                          )}
+                        </select>
+                      </label>
+                      <BotonIcono icono="cancelar" texto={`Sacar ${p?.nombre}`} tono="peligro" onClick={() => setSale((x) => x.filter((o) => o.clave !== f.clave))} />
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+          <p className="prod-tabla-pie prod-total">{textoTotal(conCantidad.map((f) => ({ n: cantidadSale(f), destino: destinoTexto(f.destino) })))}</p>
+        </section>
+      </div>
+
+      {confirmando && (
+        <Modal titulo="¿Guardar esta producción?" alCerrar={() => { if (!guardarProduccion.enviando) setConfirmando(false) }}>
+          <div className="prod-resumen">
+            <p>{NOMBRE_TURNO[turno]}{conLotes && proximaAmasada !== null ? ` · amasada N° ${proximaAmasada}` : ''}</p>
+            <h3 className="prod-resumen-entra">Entra (se descuenta)</h3>
+            <ul>{entra.map((f) => <li key={f.id}>{nombreFilaEntra(f)}: {cantidadConUnidad(cantidadEntra(f)!, unidadFilaEntra(f))}</li>)}</ul>
+            <h3 className="prod-resumen-sale">Sale (se suma)</h3>
+            <ul>
+              {[...new Set(conCantidad.map((f) => f.destino))].map((d) => (
+                <li key={d}>
+                  <strong>{destinoTexto(d)}:</strong>{' '}
+                  {conCantidad.filter((f) => f.destino === d).map((f) => `${porId.get(f.productoId)?.nombre} ${cifra(cantidadSale(f))}`).join(' · ')}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <Aviso>{guardarProduccion.error}</Aviso>
+          <div className="prod-confirmar-botones">
+            <button type="button" className="btn-secundario" onClick={() => setConfirmando(false)} disabled={guardarProduccion.enviando}>Volver</button>
+            <button type="button" className="btn-primario" onClick={() => void guardar()} disabled={guardarProduccion.enviando}>
+              {guardarProduccion.enviando ? 'Guardando…' : 'Sí, guardar'}
+            </button>
+          </div>
+        </Modal>
+      )}
 
       <h2 id="registros-hoy">Registros de hoy</h2>
       <RegistrosDeHoy consulta={deHoy} conLotes={conLotes} nombreDeposito={depositos.nombre} />
-
-      <div className="accion-fija">
-        <Aviso>{error}</Aviso>
-        <button className="btn-primario" onClick={() => void guardar()} disabled={guardarProduccion.enviando}>
-          {guardarProduccion.enviando
-            ? 'Guardando…'
-            : items.length
-              ? `Guardar producción (${items.length} ${items.length === 1 ? 'producto' : 'productos'})`
-              : 'Guardar producción'}
-        </button>
-      </div>
+      {avisar.elemento}
     </>
   )
+}
+
+/** «Total: 340 · Venta frente 210 · Cámara 1 130». */
+function textoTotal(filas: { n: number; destino: string }[]): string {
+  if (!filas.length) return 'Todavía no hay resultado.'
+  const por = new Map<string, number>()
+  for (const f of filas) por.set(f.destino, (por.get(f.destino) ?? 0) + f.n)
+  return `Total: ${cifra(filas.reduce((s, f) => s + f.n, 0))} · ${[...por].map(([d, n]) => `${d} ${cifra(n)}`).join(' · ')}`
+}
+
+/** Aviso que aparece abajo unos segundos cuando algo no se puede agregar (Mati: «se bloquea y salta un mensaje»). */
+function useAvisoFlotante() {
+  const [texto, setTexto] = useState<string | null>(null)
+  const reloj = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(reloj.current), [])
+  const avisar = (t: string) => {
+    setTexto(t)
+    window.clearTimeout(reloj.current)
+    reloj.current = window.setTimeout(() => setTexto(null), 4500)
+  }
+  avisar.elemento = texto ? <div className="prod-aviso-flotante" role="alert" onClick={() => setTexto(null)}>{texto}</div> : null
+  return avisar
 }
 
 function RegistrosDeHoy({ consulta, conLotes, nombreDeposito }: {
@@ -411,8 +540,10 @@ function RegistrosDeHoy({ consulta, conLotes, nombreDeposito }: {
           <ul>
             {p.items.map((i) => (
               <li key={i.productoId}>
-                {i.productoNombre}: {cifra(i.cocinado)} {et.cocinadoCorto} · {cifra(i.guardado)} {et.guardadoCorto}
-                {i.guardado > 0 && <span className="suave chico"> · {nombreDeposito(i.depositoId)}</span>}
+                {i.productoNombre}: {cifra(i.cocinado)} {et.cocinadoCorto}
+                {i.cocinado > 0 && <span className="suave chico"> ({nombreDeposito(i.depositoVentaId)})</span>}
+                {' · '}{cifra(i.guardado)} {et.guardadoCorto}
+                {i.guardado > 0 && <span className="suave chico"> ({nombreDeposito(i.depositoId)})</span>}
               </li>
             ))}
           </ul>
