@@ -122,7 +122,9 @@ describe('usuarios con alcance', () => {
     expect(await p.sql('SELECT alcance FROM usuarios_alcance WHERE usuario_id = ?', prod.body.id)).toEqual([{ alcance: 'comedor' }])
     // Cambiarle solo las cajas también corta su sesión, para que entre con el menú nuevo.
     const t = await p.entrar('n1', 'segura123')
-    expect((await p.pedir<Usuario>(admin, 'PATCH', `/usuarios/${prod.body.id}`, { puntos: ['frente', 'comedor'] })).body.puntos).toEqual(['frente', 'comedor'])
+    // Cada vendedor tiene una sola caja (Mati, 2026-12-18).
+    expect((await p.pedir(admin, 'PATCH', `/usuarios/${prod.body.id}`, { puntos: ['frente', 'comedor'] })).status).toBe(400)
+    expect((await p.pedir<Usuario>(admin, 'PATCH', `/usuarios/${prod.body.id}`, { puntos: ['frente'] })).body.puntos).toEqual(['frente'])
     expect((await p.pedir(t, 'GET', '/auth/yo')).status).toBe(401)
   })
 

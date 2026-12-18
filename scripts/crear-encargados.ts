@@ -1,5 +1,5 @@
 // Crea los usuarios de cada rol en la base de Cloudflare D1, todos con la misma contraseña: cuatro productores (uno por
-// sector), supervisor, dos vendedores (caja del frente y del comedor) y el usuario Dev (Mati, 2026-12-18: reemplaza al
+// sector), supervisor, tres vendedores (Frente, Comedor 1 y Comedor 2) y el usuario Dev (Mati, 2026-12-18: reemplaza al
 // modo super-administrador). Después el administrador le pone a cada uno la suya desde Usuarios (al Dev, el propio Dev).
 // Uso: npm run crear-encargados -- <contraseña> [--remoto]
 // Si un usuario ya existe (por id o por nombre de usuario) no se toca. Las contraseñas se cambian desde Usuarios.
@@ -17,7 +17,8 @@ const ENCARGADOS = [
   ['usr-cocina', 'Encargado Cocina', 'cocina', 'productor', ['cocina']],
   ['usr-supervisor', 'Supervisión', 'supervisor', 'supervisor', []],
   ['usr-cajero', 'Caja', 'cajero', 'vendedor', ['frente']],
-  ['usr-comedor', 'Caja Comedor', 'comedor', 'vendedor', ['comedor']],
+  ['usr-comedor', 'Caja Comedor 1', 'comedor', 'vendedor', ['comedor']],
+  ['usr-comedor2', 'Caja Comedor 2', 'comedor2', 'vendedor', ['comedor-2']],
   ['usr-dev', 'Dev', 'dev', 'dev', []],
 ] as const
 
@@ -39,4 +40,4 @@ writeFileSync(archivo, sql + '\n')
 execFileSync('npx', ['wrangler', 'd1', 'execute', 'chipa-tia', resto.includes('--remoto') ? '--remote' : '--local', `--file=${archivo}`], {
   stdio: 'inherit',
 })
-console.log('Listo: productores de Chipería, Chipitas, Panadería y Cocina, supervisor, vendedores del frente y del comedor y Dev (los que ya existían quedaron igual).')
+console.log('Listo: productores de Chipería, Chipitas, Panadería y Cocina, supervisor, vendedores de Frente, Comedor 1 y Comedor 2 y Dev (los que ya existían quedaron igual).')

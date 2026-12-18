@@ -10,20 +10,21 @@ import { useSearchParams } from 'react-router-dom'
 import { ErrorDeApi, post } from '../../cliente/api'
 import { claveBorradorVenta, guardarBorradorVenta, leerBorradorVenta, type PlatoVenta } from '../../cliente/borrador-venta'
 import { usePuntos } from '../../cliente/catalogo'
+import { nombreArchivoReporte } from '../../cliente/imprimir'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import { imprimir, nombreSeguro } from '../../cliente/imprimir'
 import { usePuede, useUsuario } from '../../cliente/sesion'
 import { Aviso, ConDatos } from '../../components/Estado'
-import { EncabezadoImpresion } from '../../components/Impresion'
+import { BotonPDF, EncabezadoImpresion } from '../../components/Impresion'
 import { Icono } from '../../components/Iconos'
 import Avisos from '../../components/Avisos'
 import { gs, leerImporte, miles } from '../../shared/dinero'
-import { diaLegible, fechaHoraPY } from '../../shared/hora'
+import { diaLegible, diaPY, fechaHoraPY } from '../../shared/hora'
 import { MINUTOS_ANULAR_PROPIA } from '../../shared/permisos'
 import { montoPlato, textoPlato, type ConfigComedor, type Mesa, type ProductoKilo } from '../../shared/mesas'
 import {
   MEDIOS_PAGO, NOMBRE_MEDIO_PAGO, describirParte, tipoDePunto, type PuntoCaja,
-  type Caja as TipoCaja, type MedioPago, type MovimientoCaja, type PedidoVenta, type ProductoVenta, type Venta, type VentaItem,
+  type Caja as TipoCaja, type MedioPago, type MovimientoCaja, type PedidoVenta, type ProductoVenta, type Usuario, type Venta, type VentaItem,
 } from '../../shared/tipos'
 import { ConfigurarFactura, useFactura } from './Factura'
 import TableroMesas, { PesarPlato, SEGUNDOS_REFRESCO_MESAS } from './Mesas'
@@ -70,7 +71,9 @@ export default function Caja() {
   // El administrador mira las mesas y los precios del kilo aunque la caja del comedor esté cerrada
   // (M10, ronda 2); la caja del comedor necesita la caja abierta para operarlas.
   const mesasSinCaja = pestana === 'mesas' && !puede('mesas.operar')
-  const necesitaCaja = (pestana === 'mesas' && !mesasSinCaja) || pestana === 'vender' || pestana === 'ventas' || pestana === 'caja'
+  // El administrador ve en «Ventas» todas las ventas de todas las cajas, con filtros (Mati, 2026-12-18); no depende de una caja.
+  const todasLasVentas = pestana === 'ventas' && puede('reportes.detallados')
+  const necesitaCaja = (pestana === 'mesas' && !mesasSinCaja) || pestana === 'vender' || (pestana === 'ventas' && !todasLasVentas) || pestana === 'caja'
   // La caja del comedor la abre otro usuario: el aviso «está cerrada» se vuelve a pedir al entrar a Mesas, cada 15 s y al
   // volver a la pestaña del navegador (ronda 3). El tablero hace lo mismo con las mesas (TableroMesas).
   const recargarCaja = caja.recargar
@@ -88,7 +91,7 @@ export default function Caja() {
       <div className="titulo"><span className="icono-titulo"><Icono nombre="caja" /></span><h1>{eligePunto || tipo === 'frente' ? 'Caja' : `Caja ${todosLosPuntos.nombre(punto)}`}</h1></div>
       {/* Con la caja de otro día a la vista, el aviso de abajo (con el botón al cierre) reemplaza a este. */}
       {!(necesitaCaja && !eligePunto && caja.datos?.deOtroDia) && <Avisos tipos={['caja_sin_cerrar']} />}
-      {eligePunto && pestana !== 'factura' && pestana !== 'historial' && (
+      {eligePunto && pestana !== 'factura' && pestana !== 'historial' && !todasLasVentas && (
         <div className="segmentado" role="tablist" aria-label="Qué caja">
           {puntos.map((pu) => (
             <button key={pu} type="button" role="tab" aria-selected={punto === pu} className={punto === pu ? 'activo' : ''} onClick={() => ir(pestana, pu)}>
@@ -126,6 +129,7 @@ export default function Caja() {
           <TableroMesas />
         </>
       )}
+      {todasLasVentas && <TodasLasVentas />}
       {pestana === 'factura' && <ConfigurarFactura />}
       {pestana === 'historial' && <Historial />}
     </>
@@ -540,6 +544,130 @@ function VentasDeLaCaja({ cajaId, punto }: { cajaId: string; punto: PuntoCaja })
             </tbody>
           </table>
         ) : <p className="suave">Todavía no hay ventas en esta caja.</p>}
+      </ConDatos>
+      {factura.vista}
+    </>
+  )
+}
+
+// ---------- Todas las ventas (administrador) ----------
+
+/**
+ * Todas las ventas de todas las cajas (Mati, 2026-12-18): el administrador las filtra por vendedor, por caja y por rango
+ * de días (por defecto, hoy) y las descarga en PDF tal como están filtradas. Desde acá también reimprime la factura y
+ * anula una venta (con motivo).
+ */
+function TodasLasVentas() {
+  const hoy = diaPY()
+  const [desde, setDesde] = useState(hoy)
+  const [hasta, setHasta] = useState(hoy)
+  const [usuario, setUsuario] = useState('')
+  const [cajaDe, setCajaDe] = useState('')
+  const usuarios = useConsulta<Usuario[]>('/usuarios')
+  const puntos = usePuntos()
+  const ventas = useConsulta<Venta[]>('/ventas', { desde, hasta, usuario: usuario || undefined, cajaDe: cajaDe || undefined })
+  const factura = useFactura()
+  const [anulando, setAnulando] = useState<string | null>(null)
+  const [motivo, setMotivo] = useState('')
+  const anular = useAccion((id: string) => post<Venta>(`/ventas/${id}/anular`, { motivo }))
+  const vendedores = (usuarios.datos ?? []).filter((x) => x.rol === 'vendedor')
+  const lista = ventas.datos ?? []
+  const validas = lista.filter((v) => !v.anulada)
+  const total = validas.reduce((n, v) => n + v.total, 0)
+  const anuladas = lista.length - validas.length
+  const nombreUsuario = vendedores.find((x) => x.id === usuario)?.nombre
+  const periodo = desde === hasta ? diaLegible(desde) : `${diaLegible(desde)} al ${diaLegible(hasta)}`
+  const detalle = [periodo, cajaDe && `Caja ${puntos.nombre(cajaDe)}`, nombreUsuario].filter(Boolean).join(' · ')
+  const archivo = nombreArchivoReporte(desde, hasta, ['Ventas', cajaDe && puntos.nombre(cajaDe), nombreUsuario].filter(Boolean).join(' '))
+  const rangoMal = desde > hasta
+  return (
+    <>
+      <EncabezadoImpresion titulo="Ventas" detalle={detalle} />
+      <div className="tarjeta filtros no-imprimir">
+        <label className="campo"><span>Desde</span><input type="date" value={desde} max={hasta} onChange={(e) => e.target.value && setDesde(e.target.value)} /></label>
+        <label className="campo"><span>Hasta</span><input type="date" value={hasta} min={desde} onChange={(e) => e.target.value && setHasta(e.target.value)} /></label>
+        <label className="campo">
+          <span>Vendedor</span>
+          <select value={usuario} onChange={(e) => setUsuario(e.target.value)}>
+            <option value="">Todos</option>
+            {vendedores.map((x) => <option key={x.id} value={x.id}>{x.nombre} ({x.usuario})</option>)}
+          </select>
+        </label>
+        <label className="campo">
+          <span>Caja</span>
+          <select value={cajaDe} onChange={(e) => setCajaDe(e.target.value)}>
+            <option value="">Todas</option>
+            {puntos.lista.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
+          </select>
+        </label>
+        <BotonPDF archivo={archivo} />
+      </div>
+      {rangoMal && <Aviso>La fecha desde no puede ser posterior a la fecha hasta.</Aviso>}
+      <Aviso>{factura.error ?? anular.error}</Aviso>
+      <ConDatos consulta={ventas}>
+        {() => (
+          <>
+            <div className="cifras">
+              <div className="cifra"><span className="suave chico">Ventas</span><strong>{validas.length}</strong></div>
+              <div className="cifra"><span className="suave chico">Total vendido</span><strong>{gs(total)}</strong></div>
+              {anuladas > 0 && <div className="cifra"><span className="suave chico">Anuladas (no suman)</span><strong>{anuladas}</strong></div>}
+            </div>
+            {lista.length ? (
+              <table className="tabla tabla-tarjetas">
+                <thead>
+                  <tr>
+                    <th>Venta</th><th>Fecha</th><th>Caja</th><th>Vendedor</th><th>Detalle</th><th>Medio</th><th className="num">Total</th>
+                    <th className="acciones no-imprimir"><span className="solo-lector">Acciones</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lista.map((v) => (
+                    <Fragment key={v.id}>
+                      <tr className={v.anulada ? 'apagado' : ''}>
+                        <td data-etiqueta="Venta">
+                          <strong>N° {v.numero}</strong>{v.anulada && <span className="etq-compra anulada">Anulada</span>}
+                          {v.mesa && <div className="suave chico">{v.mesa}</div>}
+                          {v.clienteNombre && <div className="suave chico">{v.clienteNombre}</div>}
+                        </td>
+                        <td data-etiqueta="Fecha">{fechaHoraPY(v.fecha).slice(0, 16)}</td>
+                        <td data-etiqueta="Caja">{v.puntoNombre}</td>
+                        <td data-etiqueta="Vendedor">{v.usuarioNombre}</td>
+                        <td data-etiqueta="Detalle" className="texto-largo">
+                          {v.items.map(textoItem).join(', ')}
+                          {v.anulada && v.motivoAnulacion && <div className="suave chico">Anulada: {v.motivoAnulacion}</div>}
+                        </td>
+                        <td data-etiqueta="Medio">{v.total === 0 ? 'Sin cobro' : detalleCobro(v)}</td>
+                        <td data-etiqueta="Total" className="num"><strong>{gs(v.total)}</strong></td>
+                        <td className="acciones no-imprimir">
+                          {!v.anulada && (
+                            <Acciones>
+                              <BotonIcono icono="imprimir" texto={v.factura ? 'Reimprimir factura' : 'Imprimir factura'} disabled={factura.enviando} onClick={() => void factura.imprimir(`/ventas/${v.id}/factura`)} />
+                              <BotonIcono icono="anular" texto={`Anular la venta N° ${v.numero}`} palabra="Anular" tono="peligro" presionado={anulando === v.id}
+                                onClick={() => { setAnulando(anulando === v.id ? null : v.id); setMotivo('') }} />
+                            </Acciones>
+                          )}
+                        </td>
+                      </tr>
+                      {anulando === v.id && (
+                        <tr className="fila-detalle no-imprimir">
+                          <td colSpan={8}>
+                            <div className="filtros anular">
+                              <span>¿Anular la venta N° {v.numero} por {gs(v.total)}? Lo vendido vuelve al stock.</span>
+                              <label className="campo"><span>Motivo</span><input value={motivo} maxLength={300} autoFocus onChange={(e) => setMotivo(e.target.value)} /></label>
+                              <button type="button" className="btn-primario" disabled={anular.enviando || !motivo.trim()}
+                                onClick={() => void anular.ejecutar(v.id).then((r) => { if (r) { setAnulando(null); ventas.recargar() } })}>Sí, anular</button>
+                              <button type="button" className="btn-secundario" onClick={() => setAnulando(null)}>No</button>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            ) : <p className="suave">No hay ventas con esos filtros.</p>}
+          </>
+        )}
       </ConDatos>
       {factura.vista}
     </>

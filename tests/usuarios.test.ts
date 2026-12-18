@@ -11,14 +11,14 @@ describe('usuarios', () => {
     const admin = await p.entrar('admin')
     const r = await p.pedir(admin, 'GET', '/usuarios')
     expect(r.status).toBe(200)
-    expect(r.body).toHaveLength(8)
+    expect(r.body).toHaveLength(9)
     expect(new Set(r.body.map((u: any) => u.rol))).toEqual(new Set(['productor', 'vendedor', 'supervisor', 'admin']))
     expect(r.body[0]).toEqual({
       id: expect.any(String), nombre: expect.any(String), usuario: expect.any(String), rol: 'productor', sectores: ['chiperia'], puntos: [],
       activo: true, debeCambiarClave: false, creadoEn: expect.any(String),
     })
     const deDev = await p.pedir(await p.entrar('dev'), 'GET', '/usuarios')
-    expect(deDev.body).toHaveLength(9)
+    expect(deDev.body).toHaveLength(10)
     expect(deDev.body.at(-1)).toMatchObject({ usuario: 'dev', rol: 'dev', sectores: [], puntos: [] })
     // El administrador no ve, no edita y no da el rol Dev.
     expect((await p.pedir(admin, 'PATCH', '/usuarios/usr-dev', { nombre: 'X' })).status).toBe(404)
@@ -95,7 +95,7 @@ describe('usuarios', () => {
       expect(r.body.error.codigo).toBe('datos_invalidos')
       expect(r.body.error.mensaje).toMatch(mensaje)
     }
-    expect(await p.sql('SELECT id FROM usuarios')).toHaveLength(9)
+    expect(await p.sql('SELECT id FROM usuarios')).toHaveLength(10)
   })
 
   it('un usuario desactivado no puede entrar y pierde su sesión; reactivado vuelve a entrar (A04)', async () => {
@@ -264,7 +264,7 @@ describe('usuarios', () => {
     expect((await p.pedir(null, 'POST', '/auth/login', { usuario: 'cocina', clave: '1234' })).status).toBe(401)
     const lista = await p.pedir(admin, 'GET', '/usuarios')
     expect(lista.body.map((u: any) => u.id)).not.toContain('usr-cocina')
-    expect(lista.body).toHaveLength(6)
+    expect(lista.body).toHaveLength(7)
     // La fila sigue (el historial la necesita) y se registra en la auditoría.
     const [fila] = await p.sql('SELECT nombre, usuario, activo, borrado_en FROM usuarios WHERE id = ?', 'usr-cocina')
     expect(fila).toMatchObject({ usuario: 'cocina~usr-cocina', activo: 0, borrado_en: expect.any(String) })
@@ -288,7 +288,7 @@ describe('usuarios', () => {
     expect((await p.pedir(admin, 'POST', '/usuarios/borrar', { ids: ['usr-cocina', yo.id], clave: '1234' })).status).toBe(403)
     expect((await p.pedir(admin, 'POST', '/usuarios/borrar', { ids: ['no-existe'], clave: '1234' })).status).toBe(404)
     // Nada se borró a medias.
-    expect((await p.pedir(admin, 'GET', '/usuarios')).body).toHaveLength(8)
+    expect((await p.pedir(admin, 'GET', '/usuarios')).body).toHaveLength(9)
     const op = await p.entrar('chiperia')
     expect((await p.pedir(op, 'POST', '/usuarios/borrar', { ids: ['usr-cocina'], clave: '1234' })).status).toBe(403)
   })

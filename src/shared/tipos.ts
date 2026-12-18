@@ -1133,7 +1133,11 @@ export interface Venta {
   /** Efectivo que entregó el cliente (para el vuelto de la parte en efectivo). */
   recibido: number | null
   vuelto: number | null
+  usuarioId: string
   usuarioNombre: string
+  /** La caja (punto de venta) donde se hizo: id y nombre. */
+  punto: PuntoCaja
+  puntoNombre: string
   fecha: string
   dia: string
   anulada: boolean

@@ -36,7 +36,7 @@ describe('rol Caja Comedor', () => {
     expect(yo).toMatchObject({ rol: 'vendedor', puntos: ['comedor'], sectores: [] })
     // El administrador puede crear más usuarios con este rol.
     const admin = await p.entrar('admin')
-    const nuevo = await p.pedir<Usuario>(admin, 'POST', '/usuarios', { nombre: 'Comedor 2', usuario: 'comedor2', clave: 'clave1234', rol: 'vendedor', puntos: ['comedor'] })
+    const nuevo = await p.pedir<Usuario>(admin, 'POST', '/usuarios', { nombre: 'Comedor 2', usuario: 'comedor3', clave: 'clave1234', rol: 'vendedor', puntos: ['comedor'] })
     expect(nuevo.status, JSON.stringify(nuevo.body)).toBe(200)
     expect(nuevo.body).toMatchObject({ rol: 'vendedor', puntos: ['comedor'] })
   })

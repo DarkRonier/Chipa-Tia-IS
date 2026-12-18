@@ -49,7 +49,8 @@ async function alcance(db: BaseD1, r: Rol, b: Record<string, unknown>, antes?: U
   if (r === 'vendedor') {
     const v = b.puntos ?? (antes?.rol === 'vendedor' ? antes.puntos : undefined)
     const puntos = await validarPuntos(db, v)
-    if (!puntos.length) throw invalido('Elegí al menos una caja.')
+    // Cada vendedor tiene una sola caja (Mati, 2026-12-18): abre solo la suya, sin elegir.
+    if (puntos.length !== 1) throw invalido('Elegí la caja de este vendedor: cada vendedor tiene una sola.')
     return { sectores: [], puntos }
   }
   return { sectores: [], puntos: [] }

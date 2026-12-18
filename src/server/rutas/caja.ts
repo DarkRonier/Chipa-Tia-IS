@@ -644,7 +644,10 @@ interface FilaVenta {
   total: number
   medio: MedioPago
   recibido: number | null
+  usuario_id: string
   usuario_nombre: string
+  punto: string
+  punto_nombre: string | null
   fecha: string
   dia: string
   anulada_en: string | null
@@ -653,9 +656,9 @@ interface FilaVenta {
 }
 
 const SQL_VENTA = `SELECT v.id, v.numero, v.caja_id, v.cliente_nombre, v.cliente_ruc, v.cliente_direccion, v.subtotal, v.descuento, v.motivo_descuento, v.total, v.medio, v.recibido,
-    u.nombre AS usuario_nombre, v.fecha, v.dia, v.anulada_en, v.motivo_anulacion,
+    v.usuario_id, u.nombre AS usuario_nombre, k.punto, pv.nombre AS punto_nombre, v.fecha, v.dia, v.anulada_en, v.motivo_anulacion,
     (SELECT me.nombre FROM mesa_cuentas mc JOIN mesas me ON me.id = mc.mesa_id WHERE mc.venta_id = v.id) AS mesa
-  FROM ventas v JOIN usuarios u ON u.id = v.usuario_id`
+  FROM ventas v JOIN usuarios u ON u.id = v.usuario_id JOIN cajas k ON k.id = v.caja_id LEFT JOIN puntos_venta pv ON pv.id = k.punto`
 
 export const numeroFactura = (prefijo: string, numero: number) => `${prefijo}-${String(numero).padStart(7, '0')}`
 
@@ -694,7 +697,10 @@ export async function leerVentas(db: BaseD1, where = '', ...params: ValorSQL[]):
           ? pagos.filter((x) => x.venta_id === f.id && x.medio === 'efectivo').reduce((s, x) => s + x.importe, 0)
           : f.total)
         : null,
+      usuarioId: f.usuario_id,
       usuarioNombre: f.usuario_nombre,
+      punto: f.punto,
+      puntoNombre: f.punto_nombre ?? f.punto,
       fecha: f.fecha,
       dia: f.dia,
       anulada: f.anulada_en !== null,
@@ -735,6 +741,11 @@ rutasCaja.get('/ventas', verVentas, async (c) => {
   const hasta = diaOpcional(q.hasta, 'La fecha hasta')
   if (desde) { partes.push('v.dia >= ?'); params.push(desde) }
   if (hasta) { partes.push('v.dia <= ?'); params.push(hasta) }
+  // El administrador filtra todas las ventas por quién vendió y por caja (Mati, 2026-12-18).
+  if (puede(c.get('usuario'), 'reportes.detallados')) {
+    if (!vacio(q.usuario)) { partes.push('v.usuario_id = ?'); params.push(texto(q.usuario, 'el usuario', { max: 100 })) }
+    if (!vacio(q.cajaDe)) { partes.push('k.punto = ?'); params.push(texto(q.cajaDe, 'la caja', { max: 100 })) }
+  }
   const ventas = await leerVentas(db, partes.length ? `WHERE ${partes.join(' AND ')}` : '', ...params)
   // Las cajas (Mati, 10/12): en su última venta, hasta cuándo la pueden anular ellas mismas.
   const u = c.get('usuario')
@@ -1178,7 +1189,7 @@ async function documentoEnvio(db: BaseD1, envioId: string): Promise<Venta> {
   return {
     id: envioId, numero: 0, cajaId: '', clienteNombre: filas[0].sucursal, clienteRuc: '', clienteDireccion: '',
     subtotal: total, descuento: 0, total, medio: 'efectivo', pagos: [], recibido: null, vuelto: null,
-    usuarioNombre: filas[0].usuario, fecha: filas[0].fecha, dia: filas[0].dia, anulada: false, anuladaEn: null, motivoAnulacion: null,
+    usuarioId: '', usuarioNombre: filas[0].usuario, punto: '', puntoNombre: '', fecha: filas[0].fecha, dia: filas[0].dia, anulada: false, anuladaEn: null, motivoAnulacion: null,
     items, factura: fac ? aFactura(fac) : null,
   }
 }

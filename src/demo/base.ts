@@ -17,7 +17,8 @@ export const USUARIOS_DEMO = [
   { id: 'usr-cocina', nombre: 'Encargado Cocina', usuario: 'cocina', rol: 'productor', alcance: ['cocina'] },
   { id: 'usr-supervisor', nombre: 'Supervisión', usuario: 'supervisor', rol: 'supervisor', alcance: [] },
   { id: 'usr-cajero', nombre: 'Caja', usuario: 'cajero', rol: 'vendedor', alcance: ['frente'] },
-  { id: 'usr-comedor', nombre: 'Caja Comedor', usuario: 'comedor', rol: 'vendedor', alcance: ['comedor'] },
+  { id: 'usr-comedor', nombre: 'Caja Comedor 1', usuario: 'comedor', rol: 'vendedor', alcance: ['comedor'] },
+  { id: 'usr-comedor2', nombre: 'Caja Comedor 2', usuario: 'comedor2', rol: 'vendedor', alcance: ['comedor-2'] },
   { id: 'usr-admin', nombre: 'Administración', usuario: 'admin', rol: 'admin', alcance: [] },
   { id: 'usr-dev', nombre: 'Dev', usuario: 'dev', rol: 'dev', alcance: [] },
 ] as const
