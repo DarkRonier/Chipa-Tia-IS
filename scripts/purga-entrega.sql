@@ -40,11 +40,12 @@ DELETE FROM cajas;
 
 -- 4. Stock, producción, lotes y compras.
 DELETE FROM movimientos;
-DELETE FROM lote_chipa_mp;
+DELETE FROM lote_mp_usos;
 DELETE FROM lotes_chipa;
 DELETE FROM produccion_items;
 DELETE FROM producciones;
 DELETE FROM lotes_mp;
+DELETE FROM lotes_proveedor;
 DELETE FROM compra_items;
 DELETE FROM compras;
 DELETE FROM auditoria;

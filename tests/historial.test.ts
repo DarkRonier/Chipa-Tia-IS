@@ -17,8 +17,15 @@ describe('historial de la demo', () => {
     // Los registros quedan repartidos en 14 días y los lotes llevan el código de su día.
     const dias = await p.sql('SELECT COUNT(DISTINCT dia) AS n FROM producciones')
     expect(dias[0].n).toBeGreaterThanOrEqual(13)
-    const lotes = await p.sql('SELECT codigo, dia, amasada FROM lotes_chipa')
-    for (const l of lotes) expect(l.codigo).toBe(`CH-${l.dia.slice(2).replaceAll('-', '')}-${l.amasada}`)
+    const prefijo: Record<string, string> = { chiperia: 'CH', chipitas: 'CS', panaderia: 'PN' }
+    const lotes = await p.sql('SELECT codigo, dia, amasada, sector FROM lotes_chipa')
+    for (const l of lotes) expect(l.codigo).toBe(`${prefijo[l.sector]}-${l.dia.slice(2).replaceAll('-', '')}-${l.amasada}`)
+    expect(new Set(lotes.map((l) => l.sector))).toEqual(new Set(['chiperia', 'chipitas', 'panaderia']))
+    // Los lotes de materia prima llevan el código del proveedor y el día en que entraron (PPP-AAMMDD-N, VAR-AAMMDD).
+    const mp = await p.sql('SELECT codigo, fecha_ingreso FROM lotes_mp')
+    for (const l of mp) expect(l.codigo).toMatch(new RegExp(`^[A-Z]{3}-${l.fecha_ingreso.slice(2).replaceAll('-', '')}(-[1-9])?$`))
+    expect(mp.some((l) => l.codigo.startsWith('VAR-'))).toBe(true)
+    expect(mp.some((l) => l.codigo.startsWith('LAC-') && l.codigo.endsWith('-2'))).toBe(true)
     // Ningún stock queda negativo y hay temperaturas fuera de rango para mostrar.
     const negativos = await p.sql('SELECT sector, producto_id, lote, SUM(cantidad) AS s FROM movimientos GROUP BY 1, 2, 3 HAVING s < 0')
     expect(negativos).toEqual([])
@@ -28,11 +35,11 @@ describe('historial de la demo', () => {
     // los cargados a mano); hay compras pagadas, con pago parcial y pendientes.
     expect(await cuenta('proveedores')).toBeGreaterThanOrEqual(4)
     const [queso] = await p.sql(`SELECT mp.producto_id,
-        (SELECT SUM(cantidad) FROM lote_chipa_mp WHERE lote_mp_id = mp.id) AS usado,
-        (SELECT SUM(l.cantidad - COALESCE((SELECT SUM(r.cantidad) FROM lote_chipa_mp r WHERE r.lote_mp_id = l.id), 0))
+        (SELECT SUM(cantidad) FROM lote_mp_usos WHERE lote_mp_id = mp.id) AS usado,
+        (SELECT SUM(l.cantidad - COALESCE((SELECT SUM(r.cantidad) FROM lote_mp_usos r WHERE r.lote_mp_id = l.id), 0))
            FROM lotes_mp l WHERE l.producto_id = mp.producto_id) AS saldos,
         (SELECT SUM(m.cantidad) FROM movimientos m WHERE m.producto_id = mp.producto_id AND m.deposito_id = 'materia_prima') AS stock
-      FROM lotes_mp mp WHERE mp.compra_id IS NOT NULL`)
+      FROM lotes_mp mp JOIN productos pr ON pr.id = mp.producto_id WHERE mp.compra_id IS NOT NULL AND pr.nombre = 'Queso Paraguay'`)
     expect(queso.usado).toBeGreaterThan(0)
     expect(queso.stock).toBe(queso.saldos)
     expect(await cuenta('pagos_proveedor')).toBe(2)

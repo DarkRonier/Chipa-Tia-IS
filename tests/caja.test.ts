@@ -378,11 +378,12 @@ describe('tres talonarios y factura de los envíos a sucursal', () => {
     await p.pedir(admin, 'PATCH', `/productos/${EMPANADA}`, { precioVenta: 4000, iva: 10 })
     await p.pedir(admin, 'PATCH', `/productos/${CHIPITAS}`, { precioVenta: 6000, iva: 10 })
     const sucursal = (await p.pedir<{ id: string }>(await p.entrar('dev'), 'POST', '/sucursales', { nombre: 'Sucursal Coronel Bogado' })).body
-    for (const [sector, productoId] of [['cocina', EMPANADA], ['chipitas', CHIPITAS]]) {
-      expect((await p.pedir(admin, 'POST', '/ajustes', { sector, tipo: 'stock_inicial', productoId, cantidad: 10, motivo: 'Inicial', depositoId: 'frio' })).status).toBe(200)
+    // Chipitas lleva lote (CS-…); Cocina no.
+    for (const [sector, productoId, lote] of [['cocina', EMPANADA, undefined], ['chipitas', CHIPITAS, 'CS-261001-1']]) {
+      expect((await p.pedir(admin, 'POST', '/ajustes', { sector, tipo: 'stock_inicial', productoId, lote, cantidad: 10, motivo: 'Inicial', depositoId: 'frio' })).status).toBe(200)
     }
-    const enviar = async (quien: string, productoId: string) => {
-      const r = await p.pedir<{ envioId: string }>(await p.entrar(quien), 'POST', '/envios', { sucursalId: sucursal.id, desde: 'frio', items: [{ productoId, cantidad: 3 }] })
+    const enviar = async (quien: string, productoId: string, lote?: string) => {
+      const r = await p.pedir<{ envioId: string }>(await p.entrar(quien), 'POST', '/envios', { sucursalId: sucursal.id, desde: 'frio', items: [{ productoId, cantidad: 3, lote }] })
       expect(r.body).toMatchObject({ envioId: expect.any(String) })
       return r.body.envioId
     }
@@ -397,7 +398,7 @@ describe('tres talonarios y factura de los envíos a sucursal', () => {
     const otra = await p.pedir<{ venta: Venta }>(cocina, 'POST', `/envios/${deCocina}/factura`)
     expect(otra.body.venta.factura).toMatchObject({ talonario: 'frente', impresiones: 2 })
 
-    const deChipitas = await enviar('chipitas', CHIPITAS)
+    const deChipitas = await enviar('chipitas', CHIPITAS, 'CS-261001-1')
     const g = await p.pedir<{ venta: Venta; config: ConfigFactura }>(await p.entrar('chipitas'), 'POST', `/envios/${deChipitas}/factura`)
     expect(g.body.config.talonario).toBe('chipasticks')
     expect(g.body.venta).toMatchObject({ total: 18_000, factura: { talonario: 'chipasticks' } })

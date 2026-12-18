@@ -1,5 +1,8 @@
 // C01–C04, E02–E04: registros de producción. Un registro junta todos los productos de una carga;
-// lo cocinado entra en un depósito de venta (Venta frente si no se elige), lo guardado en el almacén elegido (si no, Frío) y, en Chipería, cada registro es una amasada con su lote CH-AAMMDD-N.
+// lo cocinado entra en un depósito de venta (Venta frente si no se elige), lo guardado en el almacén elegido (si no, Frío) y,
+// en los sectores con lotes, cada registro es un lote CC-AAMMDD-N (Chipería CH, Chipitas CS, Panadería PN; Cocina sin
+// lote). Lo usado sale de los lotes de materia prima (lote_mp_usos): los elegidos o, si se elige solo el producto, del
+// lote más viejo con saldo.
 import { Hono } from 'hono'
 import { DEPOSITO, textoNoRecibeEnCorreccion, type Produccion, type ProduccionItem, type SectorId, type Turno } from '../../shared/tipos'
 import { sentenciaAuditoria } from '../auditoria'
@@ -14,7 +17,6 @@ import { almacenPorDefecto, leerDeposito } from './stock'
 
 export const rutasProduccion = new Hono<Entorno>()
 
-const SECTOR_CON_LOTES: SectorId = 'chiperia'
 const TURNOS: readonly Turno[] = ['dia', 'noche']
 const MAX_ITEMS = 300
 const MAX_CANTIDAD_MP = 1_000_000
@@ -130,9 +132,9 @@ async function controlarCategoriasVenta(db: BaseD1, venta: { id: string; nombre:
 interface UsoPedido {
   id: string
   cantidad: number
-  /** Si el lote entró con una compra: su producto, para descontarlo del depósito Materia prima. */
+  /** Producto de materia prima del lote, para descontarlo del depósito Materia prima. */
   productoId: string | null
-  numeroLote: string
+  codigo: string
   unidad: string
 }
 
@@ -146,7 +148,7 @@ const conUnidad = (n: number, unidad: string) => `${formatoCantidad.format(n)} $
 async function leerUsos(db: BaseD1, v: unknown): Promise<UsoPedido[]> {
   if (v !== undefined && v !== null && !Array.isArray(v)) throw invalido('Los lotes de materia prima no son válidos.')
   const lista = (v ?? []) as unknown[]
-  if (!lista.length) throw invalido('Elegí los lotes de materia prima usados.')
+  if (!lista.length) return []
   if (lista.length > 50) throw invalido('Son demasiados lotes de materia prima.')
   const vistos = new Set<string>()
   const usos = lista.map((x) => {
@@ -171,7 +173,7 @@ async function leerUsos(db: BaseD1, v: unknown): Promise<UsoPedido[]> {
     if (u.cantidad > lote.saldo + 0.0005) {
       throw invalido(`Del lote ${lote.descripcion} solo quedan ${conUnidad(lote.saldo, lote.unidad)} y cargaste ${conUnidad(u.cantidad, lote.unidad)}.`)
     }
-    return { id: lote.id, cantidad: u.cantidad, productoId: lote.productoId, numeroLote: lote.numeroLote, unidad: lote.unidad }
+    return { id: lote.id, cantidad: u.cantidad, productoId: lote.productoId, codigo: lote.codigo, unidad: lote.unidad }
   })
 }
 
@@ -180,7 +182,7 @@ async function leerUsos(db: BaseD1, v: unknown): Promise<UsoPedido[]> {
  * así que no depende de las categorías que el sector compra; Cocina no compra materia prima pero la usa), cada una una vez, con cantidad > 0 (hasta 3 decimales). No se controla el stock: lo usado ya se usó (ver
  * la migración 0016).
  */
-async function leerMateriaPrima(db: BaseD1, v: unknown): Promise<{ productoId: string; cantidad: number; sector: SectorId }[]> {
+async function leerMateriaPrima(db: BaseD1, v: unknown): Promise<{ productoId: string; cantidad: number; sector: SectorId; nombre: string }[]> {
   if (v === undefined || v === null) return []
   if (!Array.isArray(v)) throw invalido('La materia prima usada no es válida.')
   if (v.length > 50) throw invalido('Son demasiadas materias primas.')
@@ -200,8 +202,35 @@ async function leerMateriaPrima(db: BaseD1, v: unknown): Promise<{ productoId: s
     const p = porId.get(x.productoId)
     if (!p) throw invalido('Esa materia prima no existe. Recargá la página y probá de nuevo.')
     if (p.tipo !== 'materia_prima') throw invalido(`${p.nombre} no es materia prima.`)
-    return { ...x, sector: p.sector }
+    return { ...x, sector: p.sector, nombre: p.nombre }
   })
+}
+
+/**
+ * Materia prima elegida por producto (Cocina, Mati 2026-12-18): sale de los lotes de ese producto, el más viejo primero,
+ * hasta donde alcance su saldo. Lo que no alcanza a cubrir ningún lote sale igual, sin lote (lo usado ya se usó).
+ */
+async function repartirEnLotes(db: BaseD1, productoId: string, cantidad: number, yaUsado: Map<string, number>): Promise<{ loteId: string | null; codigo: string | null; cantidad: number }[]> {
+  const lotes = await leerLotesMP(db, { productoId, disponibles: true })
+  const partes: { loteId: string | null; codigo: string | null; cantidad: number }[] = []
+  let falta = cantidad
+  for (const l of lotes) {
+    if (falta <= 0.0005) break
+    const libre = Math.round((l.saldo - (yaUsado.get(l.id) ?? 0)) * 1000) / 1000
+    if (libre <= 0) continue
+    const usa = Math.min(libre, falta)
+    partes.push({ loteId: l.id, codigo: l.codigo, cantidad: Math.round(usa * 1000) / 1000 })
+    yaUsado.set(l.id, (yaUsado.get(l.id) ?? 0) + usa)
+    falta = Math.round((falta - usa) * 1000) / 1000
+  }
+  if (falta > 0.0005) partes.push({ loteId: null, codigo: null, cantidad: falta })
+  return partes
+}
+
+/** Prefijo del lote de lo que produce el sector (CH, CS, PN) o null si no hace lotes. */
+async function prefijoLote(db: BaseD1, sector: SectorId): Promise<string | null> {
+  const f = await una<{ prefijo_lote: string | null }>(db, 'SELECT prefijo_lote FROM sectores WHERE id = ?', sector)
+  return f?.prefijo_lote ?? null
 }
 
 const sentenciaMovimiento = (db: BaseD1, m: {
@@ -276,18 +305,17 @@ rutasProduccion.post('/producciones', requiere('produccion.cargar', 'La producci
     await controlarCategoriasVenta(db, d, items.filter((i) => i.cocinado > 0 && ventaDe(i) === d.id && !productos.get(i.productoId)!.sin_stock).map((i) => i.productoId))
   }
 
-  // E02/E03: Chipería elige los lotes de materia prima usados y cuánto de cada uno; tienen que estar disponibles (E07)
-  // y la cantidad no puede pasar del saldo que le queda al lote.
-  const conLotes = sector === SECTOR_CON_LOTES
-  let usos: UsoPedido[] = []
-  if (conLotes) {
-    usos = await leerUsos(db, b.lotesMP)
+  // E02/E03: lo usado. Los sectores con lotes eligen los lotes de materia prima y cuánto de cada uno (disponibles,
+  // E07, y sin pasar del saldo). Cualquier sector puede elegir solo el producto (Cocina siempre): sale del lote más viejo.
+  const prefijo = await prefijoLote(db, sector)
+  const usos = await leerUsos(db, b.lotesMP)
+  const materiaPrima = await leerMateriaPrima(db, b.materiaPrima)
+  if (!usos.length && !materiaPrima.length) {
+    throw invalido(prefijo ? 'Elegí los lotes de materia prima usados.' : 'Cargá lo usado: al menos una materia prima con su cantidad.')
   }
-
-  // Los otros sectores anotan la materia prima de su sector que usaron (obligatorio, Mati 2026-12-18: la producción se
-  // carga en dos tablas, lo usado y el resultado): sale del depósito Materia prima.
-  const materiaPrima = conLotes ? [] : await leerMateriaPrima(db, b.materiaPrima)
-  if (!conLotes && !materiaPrima.length) throw invalido('Cargá lo usado: al menos una materia prima con su cantidad.')
+  const yaUsado = new Map(usos.map((x) => [x.id, x.cantidad]))
+  const repartos = []
+  for (const m of materiaPrima) repartos.push({ ...m, partes: await repartirEnLotes(db, m.productoId, m.cantidad, yaUsado) })
 
   const id = nuevoId()
   const { fecha, dia } = ahora()
@@ -299,26 +327,34 @@ rutasProduccion.post('/producciones', requiere('produccion.cargar', 'La producci
         id, i.productoId, i.cocinado, i.guardado, i.depositoId, ventaDe(i))),
   ]
 
-  // E03: el lote CH-AAMMDD-N se numera dentro de la misma transacción (N = amasada del día),
+  // E03: el lote CC-AAMMDD-N se numera dentro de la misma transacción (N = número de lote del sector en el día),
   // así dos cargas simultáneas no pueden tomar el mismo número.
-  const loteId = conLotes ? nuevoId() : null
+  const loteId = prefijo ? nuevoId() : null
   if (loteId) {
-    const prefijo = `CH-${dia.slice(2).replaceAll('-', '')}-`
-    sentencias.push(
-      sentencia(db,
-        `INSERT INTO lotes_chipa (id, codigo, produccion_id, amasada, dia)
-         SELECT ?, ? || n, ?, n, ? FROM (SELECT COALESCE(MAX(amasada), 0) + 1 AS n FROM lotes_chipa WHERE dia = ?)`,
-        loteId, prefijo, id, dia, dia),
-      ...usos.map((u) => sentencia(db, 'INSERT INTO lote_chipa_mp (lote_chipa_id, lote_mp_id, cantidad) VALUES (?, ?, ?)', loteId, u.id, u.cantidad)),
-      // La materia prima que entró con una compra sale del depósito Materia prima (con su número de lote, como entró).
-      // No se frena si el depósito no alcanza (ver la migración 0016): el saldo del lote ya se controló.
-      ...usos.filter((x) => x.productoId).map((x) => sentencia(db,
-        `INSERT INTO movimientos (id, sector, producto_id, lote, tipo, cantidad, deposito_id, motivo, produccion_id, usuario_id, fecha, dia)
-         SELECT ?, p.sector, p.id, ?, 'produccion', ?, '${DEPOSITO.materiaPrima}',
-                'Usado en la amasada ' || (SELECT codigo FROM lotes_chipa WHERE id = ?), ?, ?, ?, ?
-           FROM productos p WHERE p.id = ?`,
-        nuevoId(), x.numeroLote || null, -x.cantidad, loteId, id, u.id, fecha, dia, x.productoId)),
-    )
+    sentencias.push(sentencia(db,
+      `INSERT INTO lotes_chipa (id, codigo, produccion_id, amasada, dia, sector)
+       SELECT ?, ? || n, ?, n, ?, ? FROM (SELECT COALESCE(MAX(amasada), 0) + 1 AS n FROM lotes_chipa WHERE dia = ? AND sector = ?)`,
+      loteId, `${prefijo}-${dia.slice(2).replaceAll('-', '')}-`, id, dia, sector, dia, sector))
+  }
+  const motivoUso = loteId ? `'Usado en el lote ' || (SELECT codigo FROM lotes_chipa WHERE id = '${loteId}')` : `'Usado en la producción'`
+  // Lo usado de cada lote queda anotado (para el saldo del lote y la trazabilidad) y sale del depósito Materia prima con
+  // el código del lote. No se frena si el depósito no alcanza (ver la migración 0016): el saldo del lote ya se controló.
+  const usoDeLote = (loteMpId: string, cantidad: number) =>
+    sentencia(db, 'INSERT INTO lote_mp_usos (produccion_id, lote_mp_id, cantidad) VALUES (?, ?, ?)', id, loteMpId, cantidad)
+  const salidaMP = (productoId: string, codigo: string | null, cantidad: number) => sentencia(db,
+    `INSERT INTO movimientos (id, sector, producto_id, lote, tipo, cantidad, deposito_id, motivo, produccion_id, usuario_id, fecha, dia)
+     SELECT ?, p.sector, p.id, ?, 'produccion', ?, '${DEPOSITO.materiaPrima}', ${motivoUso}, ?, ?, ?, ?
+       FROM productos p WHERE p.id = ?`,
+    nuevoId(), codigo, -cantidad, id, u.id, fecha, dia, productoId)
+  for (const x of usos) {
+    sentencias.push(usoDeLote(x.id, x.cantidad))
+    if (x.productoId) sentencias.push(salidaMP(x.productoId, x.codigo || null, x.cantidad))
+  }
+  for (const m of repartos) {
+    for (const parte of m.partes) {
+      if (parte.loteId) sentencias.push(usoDeLote(parte.loteId, parte.cantidad))
+      sentencias.push(salidaMP(m.productoId, parte.codigo, parte.cantidad))
+    }
   }
 
   // D01/E05: lo cocinado (en Chipería, lo que va al horno) va directo a la venta: entra en el depósito de venta elegido
@@ -334,13 +370,6 @@ rutasProduccion.post('/producciones', requiere('produccion.cargar', 'La producci
     if (productos.get(i.productoId)!.sin_stock) continue
     if (i.cocinado > 0) sentencias.push(entrada(i.productoId, i.cocinado, ventaDe(i)))
     if (i.guardado > 0) sentencias.push(entrada(i.productoId, i.guardado, i.depositoId))
-  }
-
-  for (const m of materiaPrima) {
-    sentencias.push(sentencia(db,
-      `INSERT INTO movimientos (id, sector, producto_id, lote, tipo, cantidad, deposito_id, motivo, produccion_id, usuario_id, fecha, dia)
-       VALUES (?, ?, ?, NULL, 'produccion', ?, '${DEPOSITO.materiaPrima}', 'Usado en la producción', ?, ?, ?, ?)`,
-      nuevoId(), m.sector, m.productoId, -m.cantidad, id, u.id, fecha, dia))
   }
 
   try {
@@ -388,7 +417,7 @@ rutasProduccion.patch('/producciones/:id', async (c) => {
   for (const ventaId of new Set(nuevosAlHorno.map((i) => ventaDe(i.productoId)))) {
     const venta = await una<{ id: string; nombre: string }>(db, 'SELECT id, nombre FROM depositos WHERE id = ?', ventaId)
     await controlarCategoriasVenta(db, venta ?? { id: ventaId, nombre: 'El depósito de venta' },
-      nuevosAlHorno.filter((i) => ventaDe(i.productoId) === ventaId).map((i) => i.productoId), { conLotes: original.sector === SECTOR_CON_LOTES })
+      nuevosAlHorno.filter((i) => ventaDe(i.productoId) === ventaId).map((i) => i.productoId), { conLotes: !!original.lote })
   }
 
   // El depósito de lo que ya estaba guardado no se cambia desde acá (para eso está «Transferir» en Stock).

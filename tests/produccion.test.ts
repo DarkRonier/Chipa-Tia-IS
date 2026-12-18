@@ -16,13 +16,13 @@ const sumarDias = (dia: string, n: number) => {
   return d.toISOString().slice(0, 10)
 }
 
-/** Lote de materia prima cargado directo en la base (el módulo de lotes es otro). */
-async function loteMP(p: Prueba, o: { id?: string; insumo?: string; proveedor?: string; numero?: string; vence?: string; bloqueado?: boolean } = {}) {
+/** Lote de materia prima cargado directo en la base (el módulo de lotes es otro). `codigo` '' = sin código. */
+async function loteMP(p: Prueba, o: { id?: string; insumo?: string; proveedor?: string; codigo?: string; bloqueado?: boolean } = {}) {
   const id = o.id ?? `mp-${Math.random().toString(36).slice(2)}`
   await p.sql(
-    `INSERT INTO lotes_mp (id, insumo, proveedor, numero_lote, fecha_ingreso, cantidad, unidad, vencimiento, bloqueado, usuario_id, creado_en)
-     VALUES (?, ?, ?, ?, ?, 50, 'kg', ?, ?, 'usr-admin', ?)`,
-    id, o.insumo ?? 'Harina', o.proveedor ?? 'Molino Central', o.numero ?? 'H-77', diaPY(), o.vence ?? sumarDias(diaPY(), 90),
+    `INSERT INTO lotes_mp (id, codigo, insumo, proveedor, numero_lote, fecha_ingreso, cantidad, unidad, vencimiento, bloqueado, usuario_id, creado_en)
+     VALUES (?, ?, ?, ?, '', ?, 50, 'kg', '', ?, 'usr-admin', ?)`,
+    id, o.codigo === '' ? null : o.codigo ?? 'MOL-261218-1', o.insumo ?? 'Harina', o.proveedor ?? 'Molino Central', diaPY(),
     o.bloqueado ? 1 : 0, new Date().toISOString(),
   )
   return id
@@ -278,7 +278,7 @@ describe('Chipería: lotes de materia prima y de chipa (E02–E04)', () => {
   it('liga la producción al lote de harina, crea su lote y guarda horno y congelador (anexo E02–E04)', async () => {
     const p = await nuevaPrueba()
     const t = await p.entrar('chiperia')
-    const harina = await loteMP(p, { insumo: 'Harina', proveedor: 'Molino Central', numero: 'H-77' })
+    const harina = await loteMP(p, { insumo: 'Harina', proveedor: 'Molino Central', codigo: 'MOL-261218-1' })
     const r = await p.pedir<Produccion>(t, 'POST', '/producciones', {
       turno: 'dia', lotesMP: [{ id: harina, cantidad: 1 }], items: [{ productoId: CHIPA, cocinado: 200, guardado: 300 }],
     })
@@ -287,9 +287,9 @@ describe('Chipería: lotes de materia prima y de chipa (E02–E04)', () => {
     expect(r.body.items).toEqual([{ productoId: CHIPA, productoNombre: 'Chipa tradicional', cocinado: 200, guardado: 300, depositoId: 'frio', depositoVentaId: 'venta' }])
     expect(r.body.lote).toMatchObject({
       codigo, amasada: 1, dia: diaPY(), produccionId: r.body.id, horno: 200, congelador: 300, stock: 300,
-      lotesMP: [{ id: harina, descripcion: 'Harina · Molino Central · lote H-77', cantidad: 1, unidad: 'kg' }],
+      lotesMP: [{ id: harina, descripcion: 'Harina · MOL-261218-1', cantidad: 1, unidad: 'kg' }],
     })
-    expect(await p.sql('SELECT lote_mp_id, cantidad FROM lote_chipa_mp')).toEqual([{ lote_mp_id: harina, cantidad: 1 }])
+    expect(await p.sql('SELECT lote_mp_id, cantidad FROM lote_mp_usos')).toEqual([{ lote_mp_id: harina, cantidad: 1 }])
     // Horno a Directo a Venta y congelador a Frío, los dos con el código del lote.
     const movs = await p.sql('SELECT tipo, cantidad, lote, deposito_id, produccion_id FROM movimientos ORDER BY cantidad')
     expect(movs).toEqual([
@@ -302,8 +302,8 @@ describe('Chipería: lotes de materia prima y de chipa (E02–E04)', () => {
   it('numera las amasadas del día y pone el lote en cada movimiento', async () => {
     const p = await nuevaPrueba()
     const t = await p.entrar('chiperia')
-    const queso = await loteMP(p, { insumo: 'Queso', proveedor: 'Lácteos Tatiana', numero: '' })
-    const almidon = await loteMP(p, { insumo: 'Almidón', proveedor: 'Codipsa', numero: '0612' })
+    const queso = await loteMP(p, { insumo: 'Queso', proveedor: 'Lácteos Tatiana', codigo: '' })
+    const almidon = await loteMP(p, { insumo: 'Almidón', proveedor: 'Codipsa', codigo: 'COD-261218-1' })
     const prefijo = `CH-${diaPY().slice(2).replaceAll('-', '')}-`
     const codigos: string[] = []
     for (let i = 0; i < 3; i++) {
@@ -315,7 +315,7 @@ describe('Chipería: lotes de materia prima y de chipa (E02–E04)', () => {
       expect(r.body.lote!.amasada).toBe(i + 1)
       expect(r.body.lote!.lotesMP.map((l) => l.id).sort()).toEqual([queso, almidon].sort())
       expect(r.body.lote!.lotesMP.map((l) => [l.id, l.cantidad]).sort()).toEqual([[queso, 2], [almidon, 3.5]].sort())
-      expect(r.body.lote!.lotesMP.find((l) => l.id === queso)!.descripcion).toMatch(/^Queso · Lácteos Tatiana · ingreso \d\d\/\d\d\/\d{4}$/)
+      expect(r.body.lote!.lotesMP.find((l) => l.id === queso)!.descripcion).toBe('Queso · Lácteos Tatiana')
       codigos.push(r.body.lote!.codigo)
     }
     expect(codigos).toEqual([`${prefijo}1`, `${prefijo}2`, `${prefijo}3`])
@@ -333,15 +333,13 @@ describe('Chipería: lotes de materia prima y de chipa (E02–E04)', () => {
     const p = await nuevaPrueba()
     const t = await p.entrar('chiperia')
     const items = [{ productoId: CHIPA, cocinado: 1, guardado: 1 }]
-    const sinLotes = await p.pedir(t, 'POST', '/producciones', { turno: 'dia', items })
+    const sinLotes = await p.pedir(t, 'POST', '/producciones', { turno: 'dia', items, lotesMP: [] })
     expect(sinLotes.status).toBe(400)
     expect(sinLotes.body.error.mensaje).toMatch(/lotes de materia prima/)
-    expect((await p.pedir(t, 'POST', '/producciones', { turno: 'dia', items, lotesMP: [] })).status).toBe(400)
 
     const bueno = await loteMP(p)
     const bloqueado = await loteMP(p, { insumo: 'Queso', bloqueado: true })
-    const vencido = await loteMP(p, { insumo: 'Almidón', vence: sumarDias(diaPY(), -1) })
-    for (const [lotes, texto] of [[[bueno, bloqueado], /bloqueado/], [[vencido], /vencido/], [[bueno, 'no-existe'], /ya no existe/]] as const) {
+    for (const [lotes, texto] of [[[bueno, bloqueado], /bloqueado/], [[bueno, 'no-existe'], /ya no existe/]] as const) {
       const r = await p.pedir(t, 'POST', '/producciones', { turno: 'dia', items, lotesMP: lotes.map((id) => ({ id, cantidad: 1 })) })
       expect(r.status).toBe(409)
       expect(r.body.error.codigo).toBe('lote_mp_no_disponible')
@@ -349,10 +347,6 @@ describe('Chipería: lotes de materia prima y de chipa (E02–E04)', () => {
     }
     expect(await p.sql('SELECT COUNT(*) AS n FROM producciones')).toEqual([{ n: 0 }])
     expect(await p.sql('SELECT COUNT(*) AS n FROM lotes_chipa')).toEqual([{ n: 0 }])
-
-    // Vence hoy: todavía se puede usar.
-    const venceHoy = await loteMP(p, { vence: diaPY() })
-    expect((await p.pedir(t, 'POST', '/producciones', { turno: 'dia', items, lotesMP: [{ id: venceHoy, cantidad: 1 }] })).status).toBe(200)
   })
 
   it('Chipería carga con lote; los otros sectores no crean lotes', async () => {
@@ -541,14 +535,14 @@ describe('consumo de materia prima por lote (E03)', () => {
     const p = await nuevaPrueba()
     const t = await p.entrar('chiperia')
     const harina = await loteMP(p, { insumo: 'Harina' }) // 50 kg
-    const queso = await loteMP(p, { insumo: 'Queso', numero: '' })
+    const queso = await loteMP(p, { insumo: 'Queso', codigo: '' })
     const r = await p.pedir<Produccion>(t, 'POST', '/producciones', {
       turno: 'dia', items: ITEMS, lotesMP: [{ id: harina, cantidad: 7.5 }, { id: queso, cantidad: 12 }],
     })
     expect(r.status).toBe(200)
     expect(r.body.lote!.lotesMP.map((l) => [l.id, l.cantidad, l.unidad]).sort())
       .toEqual([[harina, 7.5, 'kg'], [queso, 12, 'kg']].sort())
-    expect(await p.sql('SELECT lote_mp_id, cantidad FROM lote_chipa_mp ORDER BY cantidad')).toEqual([
+    expect(await p.sql('SELECT lote_mp_id, cantidad FROM lote_mp_usos ORDER BY cantidad')).toEqual([
       { lote_mp_id: harina, cantidad: 7.5 }, { lote_mp_id: queso, cantidad: 12 },
     ])
 
@@ -582,7 +576,7 @@ describe('consumo de materia prima por lote (E03)', () => {
       expect(r.body.error.mensaje).toMatch(texto)
     }
     expect(await p.sql('SELECT COUNT(*) AS n FROM producciones')).toEqual([{ n: 0 }])
-    expect(await p.sql('SELECT COUNT(*) AS n FROM lote_chipa_mp')).toEqual([{ n: 0 }])
+    expect(await p.sql('SELECT COUNT(*) AS n FROM lote_mp_usos')).toEqual([{ n: 0 }])
     // Justo el saldo sí se puede.
     expect((await p.pedir(t, 'POST', '/producciones', { turno: 'dia', items: ITEMS, lotesMP: [{ id: harina, cantidad: 50 }] })).status).toBe(200)
   })
@@ -627,23 +621,13 @@ describe('consumo de materia prima por lote (E03)', () => {
   it('la base impide que dos cargas simultáneas dejen el saldo en negativo', async () => {
     const p = await nuevaPrueba()
     const harina = await loteMP(p)
-    await p.sql("INSERT INTO lotes_chipa (id, codigo, amasada, dia) VALUES ('lc1', 'CH-T-1', 1, ?), ('lc2', 'CH-T-2', 2, ?)", diaPY(), diaPY())
-    await p.sql('INSERT INTO lote_chipa_mp (lote_chipa_id, lote_mp_id, cantidad) VALUES (?, ?, 40)', 'lc1', harina)
-    await expect(p.sql('INSERT INTO lote_chipa_mp (lote_chipa_id, lote_mp_id, cantidad) VALUES (?, ?, 11)', 'lc2', harina))
+    await p.sql(`INSERT INTO producciones (id, sector, usuario_id, fecha, dia, turno, deposito_venta_id)
+      VALUES ('p1', 'chiperia', 'usr-chiperia', ?, ?, 'dia', 'venta'), ('p2', 'chiperia', 'usr-chiperia', ?, ?, 'dia', 'venta')`,
+    new Date().toISOString(), diaPY(), new Date().toISOString(), diaPY())
+    await p.sql('INSERT INTO lote_mp_usos (produccion_id, lote_mp_id, cantidad) VALUES (?, ?, 40)', 'p1', harina)
+    await expect(p.sql('INSERT INTO lote_mp_usos (produccion_id, lote_mp_id, cantidad) VALUES (?, ?, 11)', 'p2', harina))
       .rejects.toThrow(/SALDO_LOTE_INSUFICIENTE/)
-    await p.sql('INSERT INTO lote_chipa_mp (lote_chipa_id, lote_mp_id, cantidad) VALUES (?, ?, 10)', 'lc2', harina)
-  })
-
-  it('los usos anteriores a E03 (sin cantidad) quedan como «sin dato» y no descuentan saldo', async () => {
-    const p = await nuevaPrueba()
-    const t = await p.entrar('chiperia')
-    const harina = await loteMP(p)
-    await p.sql("INSERT INTO lotes_chipa (id, codigo, amasada, dia) VALUES ('lc-viejo', 'CH-V-1', 1, ?)", diaPY())
-    await p.sql('INSERT INTO lote_chipa_mp (lote_chipa_id, lote_mp_id) VALUES (?, ?)', 'lc-viejo', harina)
-    const lotes = await p.pedir<LoteMP[]>(t, 'GET', '/lotes-mp')
-    expect(lotes.body[0]).toMatchObject({ consumido: 0, saldo: 50, disponible: true })
-    const chipa = await p.pedir(t, 'GET', '/lotes-chipa')
-    expect(chipa.body[0].lotesMP).toEqual([expect.objectContaining({ id: harina, cantidad: null, unidad: 'kg' })])
+    await p.sql('INSERT INTO lote_mp_usos (produccion_id, lote_mp_id, cantidad) VALUES (?, ?, 10)', 'p2', harina)
   })
 
   it('corregir una producción no toca la materia prima ni su cantidad', async () => {

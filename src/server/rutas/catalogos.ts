@@ -70,18 +70,18 @@ function donde(partes: [boolean, string, ...ValorSQL[]][]): { where: string; par
 
 // ---------- Sectores ----------
 
-interface FilaSector { id: SectorId; nombre: string; con_lotes: number }
-const aSector = (f: FilaSector): Sector => ({ id: f.id, nombre: f.nombre, conLotes: !!f.con_lotes })
+interface FilaSector { id: SectorId; nombre: string; con_lotes: number; prefijo_lote: string | null }
+const aSector = (f: FilaSector): Sector => ({ id: f.id, nombre: f.nombre, conLotes: !!f.con_lotes, prefijoLote: f.prefijo_lote ?? null })
 
 rutasCatalogos.get('/sectores', async (c) => {
-  const filas = await todas<FilaSector>(c.env.DB, 'SELECT id, nombre, con_lotes FROM sectores ORDER BY orden')
+  const filas = await todas<FilaSector>(c.env.DB, 'SELECT id, nombre, con_lotes, prefijo_lote FROM sectores ORDER BY orden')
   return c.json<Sector[]>(filas.map(aSector))
 })
 
 rutasCatalogos.patch('/sectores/:id', soloAdmin, async (c) => {
   const b = await cuerpo(c)
   const db = c.env.DB
-  const fila = await una<FilaSector>(db, 'SELECT id, nombre, con_lotes FROM sectores WHERE id = ?', c.req.param('id'))
+  const fila = await una<FilaSector>(db, 'SELECT id, nombre, con_lotes, prefijo_lote FROM sectores WHERE id = ?', c.req.param('id'))
   if (!fila) throw noEncontrado('No se encontró ese sector.')
   const nombre = texto(b.nombre, 'el nombre', { max: 40 })
   const otros = await todas<{ id: string; nombre: string; activo: number }>(db, 'SELECT id, nombre, 1 AS activo FROM sectores')

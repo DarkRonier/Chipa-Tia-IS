@@ -151,7 +151,7 @@ export function htmlResumen(o: {
 
   if (r.lotesChipa.length) {
     const max = 15
-    partes.push(titulo('Lotes de Chipería'))
+    partes.push(titulo('Lotes de producción'))
     partes.push(tabla([['Lote', 'left'], ['Horno', 'right'], ['Congelador', 'right'], ['Queda', 'right']],
       r.lotesChipa.slice(0, max).map((l) => [esc(l.codigo), miles(l.horno), miles(l.congelador), miles(l.stock)])))
     if (r.lotesChipa.length > max) partes.push(nada(`Y ${r.lotesChipa.length - max} lotes más en el reporte completo.`))

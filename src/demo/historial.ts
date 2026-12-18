@@ -87,16 +87,45 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
     for (const [id, antes, despues] of nuevas) {
       sql('UPDATE auditoria SET fecha = ?, antes = ?, despues = ? WHERE id = ?', fecha, correr(antes) as string | null, correr(despues) as string | null, id as string)
     }
+    // Lotes de proveedor (PPP-AAMMDD-N): se numeraron con el día de hoy; pasan al día que corresponde.
+    const codigos = (d1.db.exec('SELECT DISTINCT codigo FROM lotes_mp WHERE creado_en >= ? AND codigo IS NOT NULL', [marca])[0]?.values ?? [])
+      .map((x) => x[0] as string)
+    for (const codigo of codigos) renombrarLoteProveedor(codigo, dia)
+    sql('UPDATE lotes_mp SET fecha_ingreso = ? WHERE creado_en >= ?', dia, marca)
     sql('UPDATE lotes_mp SET creado_en = ? WHERE creado_en >= ?', fecha, marca)
     return res
   }
 
-  /** El lote se numeró con la fecha de hoy: se renombra con la del día que corresponde. */
+  /** El lote de proveedor se numeró con el día de hoy: se renombra con el del día que corresponde. */
+  function renombrarLoteProveedor(codigo: string, dia: string) {
+    const fila = d1.db.exec('SELECT proveedor_id, numero FROM lotes_proveedor WHERE codigo = ?', [codigo])[0]?.values[0]
+    if (!fila) return
+    const [proveedorId, numero] = fila as [string, number]
+    const prefijo = codigo.slice(0, 3)
+    let nuevo: string
+    if (numero === 0) {
+      nuevo = `${prefijo}-${dia.slice(2).replaceAll('-', '')}`
+      if (nuevo !== codigo) {
+        sql('DELETE FROM lotes_proveedor WHERE codigo = ?', codigo)
+        sql('INSERT OR IGNORE INTO lotes_proveedor (codigo, proveedor_id, dia, numero) VALUES (?, ?, ?, 0)', nuevo, proveedorId, dia)
+      }
+    } else {
+      const n = ((d1.db.exec('SELECT COALESCE(MAX(numero), 0) + 1 FROM lotes_proveedor WHERE proveedor_id = ? AND dia = ? AND codigo <> ?', [proveedorId, dia, codigo])[0]
+        ?.values[0][0] as number) ?? 1)
+      nuevo = `${prefijo}-${dia.slice(2).replaceAll('-', '')}-${n}`
+      sql('UPDATE lotes_proveedor SET codigo = ?, dia = ?, numero = ? WHERE codigo = ?', nuevo, dia, n, codigo)
+    }
+    sql('UPDATE lotes_mp SET codigo = ? WHERE codigo = ?', nuevo, codigo)
+    sql('UPDATE movimientos SET lote = ? WHERE lote = ?', nuevo, codigo)
+    sql('UPDATE compra_items SET lote = ? WHERE lote = ?', nuevo, codigo)
+  }
+
+  /** El lote se numeró con la fecha de hoy: se renombra con la del día que corresponde (CH, CS o PN). */
   function renombrarLote(p: Produccion | null, dia: string): string | null {
     if (!p?.lote) return null
-    const amasada = (d1.db.exec('SELECT COALESCE(MAX(amasada), 0) + 1 FROM lotes_chipa WHERE dia = ? AND id <> ?', [dia, p.lote.id])[0]
+    const amasada = (d1.db.exec('SELECT COALESCE(MAX(amasada), 0) + 1 FROM lotes_chipa WHERE dia = ? AND sector = ? AND id <> ?', [dia, p.sector, p.lote.id])[0]
       ?.values[0][0] as number) ?? 1
-    const codigo = `CH-${dia.slice(2).replaceAll('-', '')}-${amasada}`
+    const codigo = `${p.lote.codigo.slice(0, 2)}-${dia.slice(2).replaceAll('-', '')}-${amasada}`
     sql('UPDATE lotes_chipa SET codigo = ?, dia = ?, amasada = ? WHERE id = ?', codigo, dia, amasada, p.lote.id)
     sql('UPDATE movimientos SET lote = ? WHERE lote = ?', codigo, p.lote.codigo)
     return codigo
@@ -177,41 +206,45 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
     }
   })
   // M10: proveedores. Qué categorías compra cada sector viene de la migración 0021.
-  const proveedor = async (nombre: string, ruc: string, telefono: string, notas = '') =>
-    (await pedir<{ id: string }>(t.admin, 'POST', '/proveedores', { nombre, ruc, telefono, notas })).id
-  const tatiana = await proveedor('Lácteos Tatiana', '80023456-1', '0981 222 333', 'Queso Paraguay fresco. Entrega martes y viernes.')
-  const molinos = await proveedor('Molinos del Sur', '80034567-2', '0971 444 555', 'Harina 000 y 0000 en bolsas de 25 y 50 kg.')
-  const bebidas = await proveedor('Distribuidora Central', '80045678-3', '021 600 700', 'Gaseosas, agua y jugos. Pedido mínimo: 5 cajones.')
+  // Cada proveedor con su código de 3 letras para los lotes (Mati, 2026-12-18): LAC-AAMMDD-1.
+  const proveedor = async (nombre: string, codigo: string, ruc: string, telefono: string, notas = '') =>
+    (await pedir<{ id: string }>(t.admin, 'POST', '/proveedores', { nombre, codigo, ruc, telefono, notas })).id
+  const tatiana = await proveedor('Lácteos Tatiana', 'LAC', '80023456-1', '0981 222 333', 'Queso Paraguay fresco y leche. Entrega martes y viernes.')
+  const molinos = await proveedor('Molinos del Sur', 'MOL', '80034567-2', '0971 444 555', 'Harina 000 y 0000 en bolsas de 25 y 50 kg.')
+  const bebidas = await proveedor('Distribuidora Central', 'DIC', '80045678-3', '021 600 700', 'Gaseosas, agua y jugos. Pedido mínimo: 5 cajones.')
+  const codipsa = await proveedor('Codipsa', 'COD', '80056789-4', '0983 111 222', 'Almidón de mandioca en bolsas de 25 kg.')
+  const donCayo = await proveedor('Lácteos Don Cayo', 'LDC', '80090123-8', '0976 555 666', 'Leche, manteca y queso Paraguay. Paga a 15 días.')
   // Más proveedores de ejemplo (sin compras), para que la lista se vea como en un negocio real.
-  for (const [nombre, ruc, telefono, notas] of [
-    ['Codipsa', '80056789-4', '0983 111 222', 'Almidón de mandioca en bolsas de 25 kg.'],
-    ['Frigorífico San Lorenzo', '80067890-5', '021 580 900', 'Carne vacuna y de cerdo. Pedido por WhatsApp hasta las 16:00.'],
-    ['Granja Avícola Itauguá', '80078901-6', '0985 333 444', 'Huevos por maple de 30 y pollo entero.'],
-    ['Cervecería del Este', '80089012-7', '061 570 300', 'Cerveza en lata y retornable. Pasa los jueves.'],
-    ['Lácteos Don Cayo', '80090123-8', '0976 555 666', 'Leche, manteca y queso Paraguay. Paga a 15 días.'],
-    ['Mercado 4 · Puesto Doña Rosa', '4567890-1', '0991 777 888', 'Verduras, cebolla y locote. Solo contado.'],
-    ['Distribuidora Guaraní', '80001234-9', '021 290 450', 'Aceite, azúcar, sal y descartables.'],
-  ] as const) await proveedor(nombre, ruc, telefono, notas)
+  for (const [nombre, codigo, ruc, telefono, notas] of [
+    ['Frigorífico San Lorenzo', 'FRI', '80067890-5', '021 580 900', 'Carne vacuna y de cerdo. Pedido por WhatsApp hasta las 16:00.'],
+    ['Granja Avícola Itauguá', 'GRA', '80078901-6', '0985 333 444', 'Huevos por maple de 30 y pollo entero.'],
+    ['Cervecería del Este', 'CER', '80089012-7', '061 570 300', 'Cerveza en lata y retornable. Pasa los jueves.'],
+    ['Mercado 4 · Puesto Doña Rosa', 'MER', '4567890-1', '0991 777 888', 'Verduras, cebolla y locote. Solo contado.'],
+    ['Distribuidora Guaraní', 'DIG', '80001234-9', '021 290 450', 'Aceite, azúcar, sal y descartables.'],
+  ] as const) await proveedor(nombre, codigo, ruc, telefono, notas)
   const compra = (token: string, dia: string, horas: number, cuerpo: Record<string, unknown>) =>
     el(dia, horas, () => pedir<{ id: string; total: number }>(token, 'POST', '/compras', { diaCompra: dia, ...cuerpo }))
   // M14: un gasto fijo y un sueldo, para que la pantalla de Finanzas tenga algo.
   await pedir(t.admin, 'POST', '/gastos-fijos', { nombre: 'Alquiler del local', categoria: 'Alquiler', importe: 4_500_000, diaDelMes: 5 })
   await pedir(t.admin, 'POST', '/gastos-fijos', { nombre: 'Sueldo de cajera', importe: 2_800_000, diaDelMes: 30, esSueldo: true })
-  const nuevoLoteMP = async (insumo: string, proveedor: string, numeroLote: string, dia: string, cantidad: number, vence: number) =>
-    (await el(dia, 6.5, () => pedir<{ id: string }>(t.chiperia, 'POST', '/lotes-mp', {
-      insumo, proveedor, numeroLote, fechaIngreso: dia, cantidad, unidad: 'kg', vencimiento: sumarDias(hoy, vence),
-    })))!
-  const queso1 = await nuevoLoteMP('Queso Paraguay', 'Lácteos Tatiana', '', inicio, 120, 20)
-  const almidon = await nuevoLoteMP('Almidón de mandioca', 'Codipsa', 'A-1206', inicio, 500, 120)
-  const harina = await nuevoLoteMP('Harina de trigo', 'Molinos del Sur', 'H-0921', inicio, 200, 90)
-  // El segundo queso entra con una compra de Chipería: su lote de materia prima se crea solo (E01) y lo que usan las
-  // amasadas sale del depósito Materia prima.
+  // Lotes de materia prima (Mati, 2026-12-18): el lote es del proveedor, PPP-AAMMDD-N (una factura por número, hasta 9
+  // por día); sin proveedor, VAR-AAMMDD. Los que entran sin compra se cargan en «Materia prima y lotes».
+  const nuevoLoteMP = async (nombre: string, proveedorId: string | null, dia: string, cantidad: number) =>
+    (await el(dia, 6.5, () => pedir<{ id: string }>(t.chiperia, 'POST', '/lotes-mp', { productoId: deCompra.get(nombre), proveedorId, cantidad })))!
+  const queso1 = await nuevoLoteMP('Queso Paraguay', tatiana, inicio, 120)
+  const almidon = await nuevoLoteMP('Almidón de mandioca', codipsa, inicio, 800)
+  const harina = await nuevoLoteMP('Harina 000', molinos, inicio, 600)
+  // El segundo queso entra con una compra de Chipería: su lote se crea solo (E01). La leche del mismo proveedor, en otra
+  // factura del mismo día, es su lote -2.
   const compraQueso = await compra(t.chiperia, sumarDias(inicio, 7), 6.5, {
     proveedorId: tatiana, comprobante: '001-002-0004512', vencimiento: sumarDias(inicio, 22),
-    items: [{ productoId: deCompra.get('Queso Paraguay'), cantidad: 120, precioUnitario: 32_000, lote: 'LT-1107', vencimiento: sumarDias(hoy, 27) }],
+    items: [{ productoId: deCompra.get('Queso Paraguay'), cantidad: 120, precioUnitario: 32_000 }],
   })
   const queso2 = { id: (d1.db.exec('SELECT id FROM lotes_mp WHERE compra_id = ?', [compraQueso!.id])[0].values[0][0]) as string }
-  sql('UPDATE lotes_mp SET fecha_ingreso = ? WHERE id = ?', sumarDias(inicio, 7), queso2.id)
+  await compra(t.supervisor, sumarDias(inicio, 7), 9, {
+    proveedorId: tatiana, comprobante: '001-002-0004519',
+    items: [{ productoId: deCompra.get('Leche entera 1 L'), cantidad: 60, precioUnitario: 6_500 }],
+  })
   const compraHarina = await compra(t.panaderia, sumarDias(inicio, 3), 8, {
     proveedorId: molinos, comprobante: '001-001-0019876',
     items: [{ productoId: deCompra.get('Harina 000'), cantidad: 200, precioUnitario: 4_500 }],
@@ -223,17 +256,17 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
       { productoId: deCompra.get('Agua 500 ml'), cantidad: 24, precioUnitario: 2_800 },
     ],
   })
+  // La carne la trae el frigorífico de a poco; un día, también una compra chica sin proveedor (lote VAR).
+  await compra(t.supervisor, sumarDias(inicio, 1), 7, {
+    proveedorId: null, items: [{ productoId: deCompra.get('Carne fileteada'), cantidad: 15, precioUnitario: 38_000 }],
+  })
   // La harina ya se pagó; el queso, la mitad; las bebidas siguen pendientes.
   if (compraHarina) await el(sumarDias(inicio, 5), 11, () => pedir(t.supervisor, 'POST', `/compras/${compraHarina.id}/pagos`, { total: true, medio: 'transferencia', diaPago: sumarDias(inicio, 5) }))
   if (compraQueso) await el(sumarDias(inicio, 10), 11, () => pedir(t.supervisor, 'POST', `/compras/${compraQueso.id}/pagos`, { importe: 1_920_000, medio: 'efectivo', diaPago: sumarDias(inicio, 10) }))
-  // Vence en pocos días y no se usa: sale en las alertas de vencimiento (E10).
-  await nuevoLoteMP('Leche en polvo', 'Lácteos Tatiana', 'LP-310', sumarDias(hoy, -2), 25, 3)
-  const quesoMalo = await nuevoLoteMP('Queso Paraguay', 'Lácteos San Juan', 'SJ-88', sumarDias(inicio, 9), 40, 15)
+  // Un lote de leche que entró sin compra ni proveedor (VAR) y un queso que salió malo: el administrador lo bloquea (E07).
+  await nuevoLoteMP('Leche entera 1 L', null, sumarDias(hoy, -2), 24)
+  const quesoMalo = await nuevoLoteMP('Queso Paraguay', donCayo, sumarDias(inicio, 9), 40)
   await el(sumarDias(inicio, 10), 9, () => pedir(t.admin, 'PATCH', `/lotes-mp/${quesoMalo.id}`, { bloqueado: true }))
-  // Un lote ya vencido, que no se puede elegir (E07).
-  sql(`INSERT INTO lotes_mp (id, insumo, proveedor, numero_lote, fecha_ingreso, cantidad, unidad, vencimiento, bloqueado, usuario_id, creado_en)
-       VALUES ('mp-demo-vencido', 'Grasa vacuna', 'Frigorífico Itapúa', 'G-77', ?, 30, 'kg', ?, 0, 'usr-chiperia', ?)`,
-  sumarDias(inicio, -20), sumarDias(hoy, -3), fechaISO(sumarDias(inicio, -20), 7))
 
   const areas = new Map<string, AreaLimpieza[]>()
   for (const s of ['chiperia', 'chipitas', 'panaderia', 'cocina'] as const) {
@@ -306,7 +339,7 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
     }))
 
     // Chipitas y Panadería.
-    await el(dia, 7, () => pedir(t.chipitas, 'POST', '/producciones', {
+    const prodChipitas = await el(dia, 7, () => pedir<Produccion>(t.chipitas, 'POST', '/producciones', {
       turno: 'dia',
       items: [
         { productoId: 'prod-chipitas-01', cocinado: entre(150, 250), guardado: entre(250, 350) },
@@ -314,11 +347,15 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
       ],
       materiaPrima: [{ productoId: deCompra.get('Almidón de mandioca'), cantidad: entre(15, 25) }, { productoId: deCompra.get('Harina 000'), cantidad: entre(3, 5) }],
     }))
-    await el(dia, 13, () => pedir(t.chipitas, 'POST', '/envios', {
-      sucursalId: n % 2 ? 'suc-encarnacion' : 'suc-centro',
-      items: [{ productoId: 'prod-chipitas-01', cantidad: entre(150, 220) }, { productoId: 'prod-chipitas-02', cantidad: entre(40, 70) }],
-    }))
-    await el(dia, 4.5, () => pedir(t.panaderia, 'POST', '/producciones', {
+    // Chipitas (CS) y Panadería (PN) también hacen lotes (Mati, 2026-12-18): los envíos salen de su lote.
+    const loteCS = renombrarLote(prodChipitas, dia)
+    if (loteCS) {
+      await el(dia, 13, () => pedir(t.chipitas, 'POST', '/envios', {
+        sucursalId: n % 2 ? 'suc-encarnacion' : 'suc-centro',
+        items: [{ productoId: 'prod-chipitas-01', lote: loteCS, cantidad: entre(150, 220) }, { productoId: 'prod-chipitas-02', lote: loteCS, cantidad: entre(40, 70) }],
+      }))
+    }
+    const prodPanaderia = await el(dia, 4.5, () => pedir<Produccion>(t.panaderia, 'POST', '/producciones', {
       turno: 'dia',
       items: [
         { productoId: 'prod-panaderia-01', cocinado: entre(300, 450), guardado: 0 },
@@ -328,10 +365,13 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
       // Panadería anota cuánto usó (obligatorio): sale del depósito Materia prima.
       materiaPrima: [{ productoId: deCompra.get('Harina 000'), cantidad: 12.5 }],
     }))
-    await el(dia, 8, () => pedir(t.panaderia, 'POST', '/envios', {
-      sucursalId: 'suc-ruta1',
-      items: [{ productoId: 'prod-panaderia-02', cantidad: entre(10, 20) }],
-    }))
+    const lotePN = renombrarLote(prodPanaderia, dia)
+    if (lotePN) {
+      await el(dia, 8, () => pedir(t.panaderia, 'POST', '/envios', {
+        sucursalId: 'suc-ruta1',
+        items: [{ productoId: 'prod-panaderia-02', lote: lotePN, cantidad: entre(10, 20) }],
+      }))
+    }
 
     // Temperaturas: inicio y fin de jornada en los equipos fríos; buffet con T° inicial e intermedia (F01–F04).
     const lecturas: [string, string, Momento, number, number][] = [

@@ -1,6 +1,7 @@
 // H01–H04: reporte del administrador para cualquier rango de fechas (todos los sectores o uno), exportación
 // a Excel y envío de un resumen de prueba por correo. El enlace del correo abre esta pantalla con
 // ?desde=…&hasta=… (si hace falta entrar primero, se recuerda el enlace hasta después del login).
+import { SECTORES_CON_LOTES } from '../../shared/permisos'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { post } from '../../cliente/api'
@@ -338,10 +339,10 @@ function VistaReporte({ r, sector, nombre, actualizando }: {
         )}
       </Seccion>
 
-      {(!sector || sector === 'chiperia') && (
-        <Seccion titulo="Lotes de Chipería" detalle={r.lotesChipa.length ? `${r.lotesChipa.length} ${r.lotesChipa.length === 1 ? 'lote' : 'lotes'}` : undefined}>
-          {r.lotesChipa.length === 0 ? <Vacio>No hubo producción de chipas en el período.</Vacio> : (
-            <Tabla etiqueta="Lotes de Chipería" tarjetas columnas={[
+      {(!sector || SECTORES_CON_LOTES.includes(sector)) && (
+        <Seccion titulo="Lotes de producción" detalle={r.lotesChipa.length ? `${r.lotesChipa.length} ${r.lotesChipa.length === 1 ? 'lote' : 'lotes'}` : undefined}>
+          {r.lotesChipa.length === 0 ? <Vacio>No hubo producción con lote en el período.</Vacio> : (
+            <Tabla etiqueta="Lotes de producción" tarjetas columnas={[
               { titulo: 'Lote' }, { titulo: 'Día' }, { titulo: 'Horno', num: true }, { titulo: 'Congelador', num: true },
               { titulo: 'Queda', num: true }, { titulo: 'Materia prima' },
             ]}>
@@ -518,15 +519,15 @@ function hojasDelReporte(r: Reporte, sector: SectorId | '', nombre: (s: SectorId
       filas: r.salidas.map((s) => [nombre(s.sector), nombreSalida(s), s.cantidad, s.materiaPrima ? s.unidad : 'unidades']),
     },
   ]
-  if (!sector || sector === 'chiperia') {
+  if (!sector || SECTORES_CON_LOTES.includes(sector)) {
     hojas.push({
-      nombre: 'Lotes de chipa',
-      arriba: arriba('Lotes de Chipería'),
-      encabezados: ['Lote', 'Día', 'Amasada', 'Horno', 'Congelador', 'Queda', 'Materia prima'],
+      nombre: 'Lotes',
+      arriba: arriba('Lotes de producción (CH, CS, PN)'),
+      encabezados: ['Lote', 'Día', 'N°', 'Horno', 'Congelador', 'Queda', 'Materia prima'],
       filas: r.lotesChipa.map((l) => [l.codigo, celdaDia(l.dia), l.amasada, l.horno, l.congelador, l.stock, l.lotesMP.map(textoUsoMP).join(' · ')]),
     }, {
       nombre: 'Consumo de materia prima',
-      arriba: arriba('Materia prima usada en cada lote de Chipería'),
+      arriba: arriba('Materia prima usada en cada lote'),
       encabezados: ['Lote', 'Día', 'Materia prima', 'Cantidad usada', 'Unidad'],
       filas: r.lotesChipa.flatMap((l) => l.lotesMP.map((m): Celda[] => [l.codigo, celdaDia(l.dia), m.descripcion, m.cantidad ?? 'Sin dato', m.unidad])),
     })
