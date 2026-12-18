@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { esVistaDeSector, menuDe, SIGLA_SECTOR } from '../cliente/menu'
-import { nombreRol as nombreDelRol, useSectores } from '../cliente/catalogo'
+import { nombreRol as nombreDelRol, usePuntos, useSectores } from '../cliente/catalogo'
 import { useSesion, useUsuario } from '../cliente/sesion'
 import { fijarSectorPedido } from '../cliente/api'
 import { Icono } from './Iconos'
@@ -51,6 +51,7 @@ export default function Layout() {
   const usuario = useUsuario()
   const { salir } = useSesion()
   const sectores = useSectores()
+  const puntos = usePuntos()
   // Dev, administrador y supervisor miran todos los sectores y eligen cuál en el menú. El productor trabaja en los suyos
   // (si tiene varios, elige en el menú); el vendedor no tiene sector.
   const general = veTodosLosSectores(usuario)
@@ -124,8 +125,8 @@ export default function Layout() {
     }
   }
 
-  // Un vendedor de una sola caja la lleva en el nombre («Vendedor · Comedor»); con las dos, la elige arriba en Caja.
-  const nombreRol = propio ? sector.nombre : usuario.rol === 'vendedor' && usuario.puntos.length === 1 ? nombreDelRol(usuario, sectores.nombre) : NOMBRE_ROL[usuario.rol] ?? ''
+  // Un vendedor de una sola caja la lleva en el nombre («Vendedor · Comedor 1»); con varias, la elige arriba en Caja.
+  const nombreRol = propio ? sector.nombre : usuario.rol === 'vendedor' && usuario.puntos.length === 1 ? nombreDelRol(usuario, sectores.nombre, puntos.nombre) : NOMBRE_ROL[usuario.rol] ?? ''
   const iniciales = (texto: string) => texto.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase()
   const logo = <img className="logo" src="./logo.png" alt="Chipa Tía, ir al inicio" width="50" height="40" />
 

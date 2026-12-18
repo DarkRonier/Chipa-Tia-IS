@@ -17,7 +17,7 @@ La planilla de comprobación del anexo está escrita como prueba en [`tests/anex
   A los operadores nunca se les pide.
 - **Roles y permisos.** Hay 5 roles (Mati, 2026-12-18; migración 0029): `dev`, `admin` y `supervisor`, con alcance
   global, y `vendedor` y `productor`, con alcance limitado a lo que tienen permitido en `usuarios_alcance` (uno o varios):
-  las cajas (`frente`, `comedor`) del vendedor y los sectores del productor. `Usuario` trae `sectores` y `puntos`.
+  las cajas (puntos de venta: `frente`, `comedor`, `comedor-2`…) del vendedor y los sectores del productor. `Usuario` trae `sectores` y `puntos`.
   Qué puede hacer cada uno está en una sola tabla, `src/shared/permisos.ts` (`puede({ rol, sectores, puntos }, permiso)`),
   que usan la API (`requiere(permiso)` en `src/server/sesion.ts`) y las pantallas. Sin el permiso: `403 prohibido`.
   - **Dev**: lo mismo que el administrador y, además, lo que antes era el modo super-administrador (`soloDev`): crear y
@@ -26,8 +26,8 @@ La planilla de comprobación del anexo está escrita como prueba en [`tests/anex
   - **Productor con varios sectores**: cada pedido dice en cuál trabaja con la cabecera `X-Sector` (la manda la app con
     el sector elegido en el menú); si falta o no es suyo, se usa el primero de los suyos. `?sector=` acepta cualquiera de
     los suyos. Lotes y trazabilidad, solo si tiene Chipería.
-  - **Vendedor con varias cajas**: elige con `?punto=frente|comedor` (sin `punto`, la primera de las suyas; una ajena da
-    `403`). Con el comedor, también `mesas.operar`.
+  - **Vendedor con varias cajas**: elige con `?punto=<id del punto de venta>` (sin `punto`, la primera activa de las
+    suyas; una ajena da `403`). Con alguna caja del comedor, también `mesas.operar`.
   - **Administrador**: todo menos registrar ventas: opera la caja, ve y anula ventas y factura, pero las ventas las
     registran solo el cajero y la caja del comedor.
   - **Supervisor**: ve producción, stock, salidas, máquinas, limpieza, lotes, trazabilidad y reportes de todos los
@@ -379,6 +379,26 @@ Lo pagado nunca supera el total (trigger `pagos_proveedor_sin_exceso`). Importes
 
 Medios de pago: `efectivo`, `transferencia`, `tarjeta`, `qr`, `cheque`. Avisos nuevos en `/alertas` (supervisor y
 admin): `compra_por_vencer` (vence en 3 días o menos) y `compra_vencida`.
+
+## Puntos de venta (cajas) · todos ven, solo Dev crea y cambia
+
+Mati, 2026-12-18, migración 0033. Hay varios de cada tipo (hoy Frente, Comedor 1 y Comedor 2). Cada punto es una caja
+con su apertura, arqueos y cierre (como mucho una abierta por punto). El **tipo** (`frente` o `comedor`) decide el precio
+(`precioVenta` o `precioComedor`), el depósito del que descuenta (Venta frente o Venta comedor) y el talonario; el
+comedor tiene además mesas y pesaje. El id empieza con el tipo (`frente`, `comedor`, `comedor-2`…): `tipoDePunto(id)`.
+Amandau no es un punto de venta del sistema.
+
+| Método | Ruta | Qué hace |
+|---|---|---|
+| GET | `/puntos-venta` | `PuntoVenta[]`: `{ id, nombre, tipo, activo, orden, cajaAbierta }`, también los desactivados. |
+| POST | `/puntos-venta` | Dev. `{ nombre, tipo }` → id `tipo` o `tipo-N` (el número que sigue). Nombre repetido: `409`. |
+| PATCH | `/puntos-venta/:id` | Dev. `{ nombre?, activo? }`. El tipo no cambia. No se desactiva con la caja abierta ni la última activa (`409`). |
+
+Las rutas de caja, ventas y `/stock/caja` eligen la caja con `?punto=<id>`. `Caja` trae `punto`, `puntoNombre` y `tipo`.
+Mesas (`/mesas/:id/items` y `/mesas/:id/pagos`): con `?punto=` (una caja del comedor) o, sin él, la primera caja del
+comedor abierta de quien pide. Cada pago parcial queda en la caja que lo cobró (`mesa_pagos.caja_id`) y la mesa se
+termina de cobrar en esa misma caja (`409 mesa_en_otra_caja`). Al cerrar una caja del comedor, sus mesas sin pagos pasan a
+otra caja del comedor abierta; con pagos parciales en su cajón, no cierra.
 
 ## Caja, ventas y facturas (M11–M13) · cajero, caja comedor (y admin, que no vende)
 

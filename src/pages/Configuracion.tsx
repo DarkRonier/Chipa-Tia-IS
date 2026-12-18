@@ -7,6 +7,7 @@ import { Link } from 'react-router-dom'
 import Volver from '../components/Volver'
 import { useEsDev, useUsuario } from '../cliente/sesion'
 import { GestionMesas } from './caja/Mesas'
+import { GestionPuntos } from './caja/PuntosVenta'
 
 type Tema = 'claro' | 'oscuro' | 'sistema'
 
@@ -102,14 +103,15 @@ export default function Configuracion() {
 }
 
 /** Lo que hace solo el usuario Dev: todo lo que se hace cada varios meses. */
-export const LO_QUE_HACE_DEV = 'crear y borrar depósitos fríos y sucursales, agregar, desactivar y reactivar máquinas, y crear mesas'
+export const LO_QUE_HACE_DEV = 'crear y borrar depósitos fríos y sucursales, agregar, desactivar y reactivar máquinas, crear cajas (puntos de venta) y crear mesas'
 
-/** Herramientas de Dev: las mesas del comedor (alta, nombre y baja). Depósitos y máquinas, en sus pantallas. */
+/** Herramientas de Dev: las cajas y las mesas del comedor (alta, nombre y baja). Depósitos y máquinas, en sus pantallas. */
 function HerramientasDev() {
   return (
     <section className="tarjeta ajustes-avanzados">
       <h2>Herramientas de Dev</h2>
       <p className="suave chico">Como Dev podés {LO_QUE_HACE_DEV}. Los depósitos y las máquinas se manejan desde sus pantallas.</p>
+      <GestionPuntos />
       <GestionMesas />
     </section>
   )

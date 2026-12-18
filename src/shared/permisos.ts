@@ -37,7 +37,7 @@
 // - Pantallas de administración (/admin/registros, /admin/controles, /admin/historial): solo administrador y
 //   supervisor (`veAdministracion`). El botón «Controlar» de la limpieza, solo con `limpieza.controlar`.
 import { diaPY } from './hora'
-import type { PuntoCaja, Rol, SectorId } from './tipos'
+import { tipoDePunto, type PuntoCaja, type Rol, type SectorId } from './tipos'
 
 export type Permiso =
   // Producción
@@ -182,7 +182,7 @@ export interface Quien {
 }
 
 export function permisosDe(q: Quien): readonly Permiso[] {
-  if (q.rol === 'vendedor') return q.puntos?.includes('comedor') ? [...DE_CAJA, 'mesas.operar'] : DE_CAJA
+  if (q.rol === 'vendedor') return q.puntos?.some((p) => tipoDePunto(p) === 'comedor') ? [...DE_CAJA, 'mesas.operar'] : DE_CAJA
   if (q.rol === 'productor') {
     return q.sectores?.includes('chiperia') ? [...DE_SECTOR, 'lotes.ver', 'lotes.cargar', 'trazabilidad.ver'] : DE_SECTOR
   }

@@ -60,7 +60,7 @@ describe('rol Caja Comedor', () => {
     expect((await p.pedir<ProductoVenta[]>(cajero, 'GET', '/ventas/productos')).body.some((x) => x.id === 'prod-chiperia-01')).toBe(true)
     const chipa = await p.pedir(comedor, 'POST', '/ventas', { items: [{ productoId: 'prod-chiperia-01', cantidad: 1 }], medio: 'efectivo' })
     expect(chipa.status).toBe(400)
-    expect(chipa.body.error.mensaje).toContain('Chipa tradicional no tiene precio en la caja del comedor')
+    expect(chipa.body.error.mensaje).toContain('Chipa tradicional no tiene precio para las cajas del comedor')
 
     const venta = await p.pedir<Venta>(comedor, 'POST', '/ventas', { items: [{ productoId: gaseosa.id, cantidad: 2 }], medio: 'efectivo' })
     expect(venta.status, JSON.stringify(venta.body)).toBe(200)
@@ -129,7 +129,7 @@ describe('rol Caja Comedor', () => {
     expect(await precio(comedor)).toBeUndefined()
     const r = await p.pedir(comedor, 'POST', '/ventas', { items: [{ productoId: postre.body.id, cantidad: 1 }], medio: 'efectivo' })
     expect(r.status).toBe(400)
-    expect(r.body.error.mensaje).toContain('no tiene precio en la caja del comedor')
+    expect(r.body.error.mensaje).toContain('no tiene precio para las cajas del comedor')
     expect(await precio(cajero)).toBe(5000)
     // El supervisor no pone precios.
     const sup = await p.pedir(await p.entrar('supervisor'), 'PATCH', `/productos/${postre.body.id}`, { precioComedor: 7000 })
@@ -162,6 +162,6 @@ describe('rol Caja Comedor', () => {
     const avisos = async (t: string) => (await p.pedir<Alerta[]>(t, 'GET', '/alertas')).body.filter((a) => a.tipo === 'caja_sin_cerrar')
     expect((await avisos(comedor)).map((a) => a.texto)).toEqual([expect.stringMatching(/^La caja está abierta desde/)])
     expect(await avisos(cajero)).toEqual([])
-    expect((await avisos(admin)).map((a) => a.texto)).toEqual([expect.stringMatching(/^Caja del comedor está abierta/)])
+    expect((await avisos(admin)).map((a) => a.texto)).toEqual([expect.stringMatching(/^La caja Comedor 1 está abierta/)])
   })
 })
