@@ -95,13 +95,13 @@ describe('las reversas no son salidas ni entradas en los reportes (ronda 3, hall
 
 describe('corrección de producción: lo que el depósito de venta de la carga no recibe (ronda 3, hallazgo 2)', () => {
   it('el texto dice lo que se puede hacer, en singular, plural y sin otro depósito', () => {
-    expect(textoNoRecibeEnCorreccion('Venta comedor', 'Chipas y bocaditos', 1, 'Venta frente'))
-      .toBe('Venta comedor no recibe Chipas y bocaditos: cargalo como guardado o hacé una carga nueva a Venta frente.')
-    expect(textoNoRecibeEnCorreccion('Venta comedor', 'Chipas y bocaditos', 2, 'Venta frente'))
-      .toBe('Venta comedor no recibe Chipas y bocaditos: cargalos como guardado o hacé una carga nueva a Venta frente.')
+    expect(textoNoRecibeEnCorreccion('Venta comedor', 'Cocina', 1, 'Venta frente'))
+      .toBe('Venta comedor no recibe Cocina: cargalo como guardado o hacé una carga nueva a Venta frente.')
+    expect(textoNoRecibeEnCorreccion('Venta comedor', 'Cocina', 2, 'Venta frente'))
+      .toBe('Venta comedor no recibe Cocina: cargalos como guardado o hacé una carga nueva a Venta frente.')
     expect(textoNoRecibeEnCorreccion('Venta frente', 'Otros', 1, null)).toBe('Venta frente no recibe Otros: cargalo como guardado.')
-    expect(textoNoRecibeEnCorreccion('Venta comedor', 'Chipas y bocaditos', 1, 'Venta frente', true))
-      .toBe('Venta comedor no recibe Chipas y bocaditos: cargalo en el congelador o hacé una carga nueva a Venta frente.')
+    expect(textoNoRecibeEnCorreccion('Venta comedor', 'Cocina', 1, 'Venta frente', true))
+      .toBe('Venta comedor no recibe Cocina: cargalo en el congelador o hacé una carga nueva a Venta frente.')
   })
 
   it('el servidor lo rechaza con ese texto, también si un producto que solo tenía guardado pasa a tener cocinado', async () => {
@@ -115,7 +115,7 @@ describe('corrección de producción: lo que el depósito de venta de la carga n
     })
     expect(original.status, JSON.stringify(original.body)).toBe(200)
     const ruta = `/producciones/${original.body.id}`
-    const texto = 'Venta comedor no recibe Chipas y bocaditos: cargalo como guardado o hacé una carga nueva a Venta frente.'
+    const texto = 'Venta comedor no recibe Cocina: cargalo como guardado o hacé una carga nueva a Venta frente.'
     const r = await p.pedir(cocina, 'PATCH', ruta, { items: [{ productoId: EMPANADA, cocinado: 2, guardado: 4 }] })
     expect(r.status).toBe(400)
     expect(r.body.error.mensaje).toBe(texto)

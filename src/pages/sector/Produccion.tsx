@@ -74,7 +74,7 @@ function Formulario() {
   const ventaId = ventas.find((d) => d.id === ventaPedida)?.id
     ?? [...ventas].sort((a, b) => cuantos(b) - cuantos(a))[0]?.id ?? DEPOSITO.venta
   const ventaElegida = depositos.venta.find((d) => d.id === ventaId)
-  /** «Venta comedor no recibe Chipas y bocaditos. Elegí Venta frente.» si algo de lo del horno no va ahí; si no, null. */
+  /** «Venta comedor no recibe Cocina. Elegí Venta frente.» si algo de lo del horno no va ahí; si no, null. */
   const problemaVenta = (lista: { productoId: string; cocinado: number }[]): string | null => {
     const fuera = lista.map((i) => activos.find((p) => p.id === i.productoId)).filter((p): p is Producto => !!p && !recibe(ventaElegida, p))
       .filter((p) => (lista.find((i) => i.productoId === p.id)?.cocinado ?? 0) > 0)

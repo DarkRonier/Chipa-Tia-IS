@@ -44,7 +44,7 @@ async function catalogo() {
     sector: 'cocina', nombre: 'Queso Paraguay', unidad: 'kg', tipo: 'materia_prima', categoriaId: lacteos.id,
   }))
   const gaseosa = ok(await p.pedir<Producto>(admin, 'POST', '/productos', {
-    sector: 'cocina', nombre: 'Gaseosa 500 ml', tipo: 'reventa', categoriaId: bebidas.id, precioVenta: 7000,
+    sector: 'cocina', nombre: 'Gaseosa 500 ml', tipo: 'reventa', categoriaId: bebidas.id, precioVenta: 7000, precioComedor: 7000,
   }))
   const sup = await p.entrar('supervisor')
   const proveedor = ok(await p.pedir<Proveedor>(sup, 'POST', '/proveedores', { nombre: 'Lácteos del Sur' }))
@@ -253,7 +253,7 @@ describe('caja del comedor junto a la del frente', () => {
     const { p, admin, cajero, gaseosa } = await frente()
     // Buffet general y Buffet Asados a 60.000 el kilo (los precios se cambian en Productos); sin tara en el sistema.
     const [BUFFET, ASADOS] = PRODUCTOS_KILO
-    for (const id of [BUFFET, ASADOS]) ok(await p.pedir(admin, 'PATCH', `/productos/${id}`, { precioVenta: 60_000 }))
+    for (const id of [BUFFET, ASADOS]) ok(await p.pedir(admin, 'PATCH', `/productos/${id}`, { precioComedor: 60_000 }))
     ok(await p.pedir(admin, 'POST', '/ajustes', { sector: 'cocina', tipo: 'stock_inicial', productoId: gaseosa.id, cantidad: 10, motivo: 'Inicial', depositoId: 'comedor' }))
     await p.sql("UPDATE usuarios SET rol = 'dev' WHERE id = 'usr-admin'") // lo que antes era el modo super-administrador
     const mesa = ok(await p.pedir<Mesa>(admin, 'POST', '/mesas', { nombre: 'Mesa 1' }))

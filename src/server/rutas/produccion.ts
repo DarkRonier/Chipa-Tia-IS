@@ -91,7 +91,7 @@ function controlarProductos(items: ItemPedido[], productos: Map<string, FilaProd
 /**
  * Lo del horno entra en el depósito de venta elegido, que recibe solo los productos de sus categorías (sin categoría
  * cuenta como «Otros»). Si alguno no va ahí, se frena todo con un mensaje que dice adónde sí va (I4, revisión del
- * 30/11): «Venta comedor no recibe Chipas y bocaditos. Elegí Venta frente.». Los «sin stock» (buffet) no se controlan:
+ * 30/11): «Venta comedor no recibe Cocina. Elegí Venta frente.». Los «sin stock» (buffet) no se controlan:
  * no tienen movimientos.
  */
 async function controlarCategoriasVenta(db: BaseD1, venta: { id: string; nombre: string }, productoIds: string[], correccion?: { conLotes: boolean }) {

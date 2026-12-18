@@ -7,7 +7,7 @@ import type { Producto } from '../src/shared/tipos'
 
 const base: Producto = {
   id: '', sector: 'chiperia', nombre: '', unidad: 'unidades', activo: true,
-  categoriaId: null, subcategoria: '', sinStock: false, precioVenta: null, iva: 10, codigo: '', tipo: 'elaborado',
+  categoriaId: null, subcategoria: '', sinStock: false, precioVenta: null, precioComedor: null, iva: 10, codigo: '', tipo: 'elaborado',
 }
 const prod = (id: string, cambios: Partial<Producto> = {}): Producto => ({ ...base, id, nombre: id, ...cambios })
 
@@ -87,7 +87,7 @@ describe('exportación', () => {
   it('una fila por producto con todas las columnas', () => {
     const filas = filasExportacion(lista.slice(0, 3), nombres)
     expect(filas.every((f) => f.length === ENCABEZADOS_EXPORTACION.length)).toBe(true)
-    expect(filas[2]).toEqual(['Coca-Cola 500 ml', '', 'Cocina y buffet', 'Venta directa', 'Bebidas', 'Gaseosas', 'unidades', 'Con stock', 'Gs. 8.000', 'IVA 10 %', 'Activo'])
+    expect(filas[2]).toEqual(['Coca-Cola 500 ml', '', 'Cocina y buffet', 'Venta directa', 'Bebidas', 'Gaseosas', 'unidades', 'Con stock', 'Gs. 8.000', '', 'IVA 10 %', 'Activo'])
     expect(filas[1][8]).toBe('')
   })
 

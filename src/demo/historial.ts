@@ -121,30 +121,33 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
       await pedir(t.admin, 'POST', '/ajustes', { sector: 'cocina', productoId, tipo: 'stock_inicial', cantidad, motivo: 'Stock existente al empezar a usar el sistema' })
     }
   })
-  // M11: precios de venta, para poder vender en la demo con el usuario cajero.
-  for (const [productoId, precioVenta] of [
-    ['prod-chiperia-01', 3000], ['prod-chiperia-02', 3500], ['prod-chiperia-03', 4000], ['prod-chiperia-04', 4500], ['prod-chiperia-05', 5000],
-    ['prod-chipitas-01', 6000], ['prod-panaderia-01', 1000], ['prod-cocina-04', 5000], ['prod-cocina-10', 6000], ['prod-cocina-15', 7000],
-    // Buffet: lo vende la caja del comedor (usuario comedor).
-    ['prod-cocina-02', 6000], ['prod-cocina-03', 4000], ['prod-cocina-25', 35000], ['prod-cocina-26', 15000],
+  // M11: precios de venta, para poder vender en la demo con el usuario cajero. Cada caja tiene su precio (frente,
+  // comedor); null = esa caja no lo vende.
+  for (const [productoId, precioVenta, precioComedor] of [
+    ['prod-chiperia-01', 3000, null], ['prod-chiperia-02', 3500, null], ['prod-chiperia-03', 4000, null], ['prod-chiperia-04', 4500, null],
+    ['prod-chiperia-05', 5000, null], ['prod-chipitas-01', 6000, null], ['prod-panaderia-01', 1000, null], ['prod-cocina-04', 5000, null],
+    ['prod-cocina-10', 6000, null], ['prod-cocina-15', 7000, null],
+    // Cocidos: los venden las dos cajas, el comedor un poco más caro. El menú del buffet, solo el comedor.
+    ['prod-cocina-02', 6000, 7000], ['prod-cocina-03', 4000, 5000], ['prod-cocina-25', null, 35000], ['prod-cocina-26', null, 15000],
   ] as const) {
-    await pedir(t.admin, 'PATCH', `/productos/${productoId}`, { precioVenta })
+    await pedir(t.admin, 'PATCH', `/productos/${productoId}`, { precioVenta, precioComedor })
   }
   // Productos de compra: materias primas y venta directa (lo elaborado no se compra).
   const deCompra = new Map<string, string>()
   // Sin categoría, la materia prima va sola a «Materia prima».
-  for (const [sector, nombre, unidad, tipo, precioVenta, categoriaId] of [
+  for (const [sector, nombre, unidad, tipo, precioVenta, categoriaId, precioComedor = precioVenta] of [
     ['chiperia', 'Queso Paraguay', 'kg', 'materia_prima', null, null], ['chiperia', 'Almidón de mandioca', 'kg', 'materia_prima', null, null],
     ['panaderia', 'Harina 000', 'kg', 'materia_prima', null, null], ['cocina', 'Carne fileteada', 'kg', 'materia_prima', null, null],
     // Materia prima que también se vende en caja (sale del depósito Materia prima).
-    ['cocina', 'Leche entera 1 L', 'unidades', 'materia_prima', 9000, null],
+    ['cocina', 'Leche entera 1 L', 'unidades', 'materia_prima', 9000, null, null],
     ['cocina', 'Gaseosa 500 ml', 'unidades', 'reventa', 8000, 'cat-bebidas'], ['cocina', 'Cerveza 1 L', 'unidades', 'reventa', 15000, 'cat-bebidas'],
     ['cocina', 'Agua 500 ml', 'unidades', 'reventa', 5000, 'cat-bebidas'],
-    ['cocina', 'Helado Amandau 1 L', 'unidades', 'reventa', 35000, 'cat-amandau'], ['cocina', 'Cucurucho Amandau', 'unidades', 'reventa', 8000, 'cat-amandau'],
-    ['cocina', 'Flan casero', 'unidades', 'elaborado', 7000, 'cat-buffet'],
+    ['cocina', 'Helado Amandau 1 L', 'unidades', 'reventa', 35000, 'cat-amandau', null], ['cocina', 'Cucurucho Amandau', 'unidades', 'reventa', 8000, 'cat-amandau', null],
+    // Postre: 7.000 en el frente y 8.000 en el comedor (cada caja descuenta de su depósito).
+    ['cocina', 'Flan casero', 'unidades', 'elaborado', 7000, 'cat-postres', 8000],
   ] as const) {
     const p = await pedir<{ id: string }>(t.admin, 'POST', '/productos', {
-      sector, nombre, unidad, tipo, precioVenta, categoriaId,
+      sector, nombre, unidad, tipo, precioVenta, precioComedor, categoriaId,
     })
     deCompra.set(nombre, p.id)
   }

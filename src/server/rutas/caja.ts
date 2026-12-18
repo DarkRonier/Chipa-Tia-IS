@@ -461,7 +461,7 @@ export interface FilaProductoVenta {
   por_kilo: number
   /** Depósito del que sale al venderlo: Venta frente (o Venta comedor), o Materia prima para la materia prima que se vende (la leche). */
   deposito_id: string
-  /** La caja del comedor vende solo las categorías de Venta comedor. */
+  /** 0 = esta caja no lo vende nunca (la del frente no vende lo que se cobra por kilo). */
   en_esta_caja: number
   categoria: string | null
   stock: number
@@ -472,14 +472,13 @@ export interface FilaProductoVenta {
 // En la caja del comedor, lo que no es materia prima sale de Venta comedor.
 const depositoDeVenta = (punto: PuntoCaja) =>
   `CASE p.tipo WHEN 'materia_prima' THEN '${DEPOSITO.materiaPrima}' ELSE '${punto === 'comedor' ? DEPOSITO.comedor : DEPOSITO.venta}' END`
-// La caja del comedor vende solo lo de las categorías que recibe Venta comedor (buffet, bebidas…); sin categoría
-// cuenta como «Otros». La del frente vende todo lo que tiene precio, menos los productos por kilo (son del comedor).
-const sqlProductoVenta = (punto: PuntoCaja) => `SELECT p.id, p.nombre, p.sector, s.nombre AS sector_nombre, p.precio_venta, p.iva, p.activo, s.con_lotes, p.sin_stock, p.por_kilo,
+// Cada caja tiene su precio (Mati, 2026-12-18): `precio_venta` es el del frente y `precio_comedor` el del comedor; sin
+// precio, esa caja no lo vende. Acá `precio_venta` es siempre el precio de la caja que pregunta. La del frente no vende
+// lo que se cobra por kilo (es del comedor).
+const columnaPrecio = (punto: PuntoCaja) => (punto === 'comedor' ? 'p.precio_comedor' : 'p.precio_venta')
+const sqlProductoVenta = (punto: PuntoCaja) => `SELECT p.id, p.nombre, p.sector, s.nombre AS sector_nombre, ${columnaPrecio(punto)} AS precio_venta, p.iva, p.activo, s.con_lotes, p.sin_stock, p.por_kilo,
     ${depositoDeVenta(punto)} AS deposito_id,
-    ${punto === 'comedor'
-      ? `EXISTS (SELECT 1 FROM deposito_categorias dc WHERE dc.deposito_id = '${DEPOSITO.comedor}'
-           AND dc.categoria_id = COALESCE(p.categoria_id, (SELECT id FROM categorias WHERE sistema = 1 ORDER BY orden LIMIT 1)))`
-      : 'p.por_kilo = 0'} AS en_esta_caja,
+    ${punto === 'comedor' ? '1' : 'p.por_kilo = 0'} AS en_esta_caja,
     (SELECT nombre FROM categorias WHERE id = p.categoria_id) AS categoria,
     COALESCE((SELECT SUM(m.cantidad) FROM movimientos m WHERE m.sector = p.sector AND m.producto_id = p.id AND m.deposito_id = ${depositoDeVenta(punto)}), 0) AS stock
   FROM productos p JOIN sectores s ON s.id = p.sector`
@@ -489,16 +488,14 @@ export async function productosDeVenta(db: BaseD1, punto: PuntoCaja, ids: string
   return new Map((await todasPorTrozos<FilaProductoVenta>(db, ids, (m) => `${sqlProductoVenta(punto)} WHERE p.id IN (${m})`)).map((p) => [p.id, p]))
 }
 
-/** Que un producto se pueda vender en esta caja (activo, con precio y de una categoría que la caja vende). */
+/** Que un producto se pueda vender en esta caja (activo y con precio en esta caja). */
 export function controlarVendible(p: FilaProductoVenta, punto: PuntoCaja) {
   if (!p.activo) throw invalido(`${p.nombre} está desactivado.`)
-  if (p.precio_venta === null) throw invalido(`${p.nombre} no tiene precio de venta. Pedile al administrador que lo cargue.`)
-  if (!p.en_esta_caja) {
-    if (p.por_kilo) throw invalido(`${p.nombre} se cobra por kilo en la caja del comedor.`)
-    throw invalido(`La caja del comedor no vende ${p.categoria ?? 'Otros'}, así que ${p.nombre} no va acá. ` +
-      'Lo vende la caja del frente, o el administrador suma esa categoría a «Venta comedor» en Depósitos.')
-  }
   if (punto === 'frente' && p.por_kilo) throw invalido(`${p.nombre} se cobra por kilo en la caja del comedor.`)
+  if (p.precio_venta === null) {
+    throw invalido(`${p.nombre} no tiene precio en la ${NOMBRE_PUNTO_CAJA[punto].toLowerCase()}, así que no se vende acá. ` +
+      'Pedile al administrador que lo cargue en Productos.')
+  }
 }
 
 /**
@@ -615,7 +612,7 @@ const verVentas: MiddlewareHandler<Entorno> = async (c, next) => {
  */
 rutasCaja.get('/ventas/productos', requiere('ventas.registrar'), async (c) => {
   const filas = await todas<FilaProductoVenta>(
-    c.env.DB, `${sqlProductoVenta(puntoDelPedido(c))} WHERE p.activo = 1 AND p.precio_venta IS NOT NULL AND en_esta_caja ORDER BY s.orden, p.orden, p.nombre`,
+    c.env.DB, `${sqlProductoVenta(puntoDelPedido(c))} WHERE p.activo = 1 AND ${columnaPrecio(puntoDelPedido(c))} IS NOT NULL AND en_esta_caja ORDER BY s.orden, p.orden, p.nombre`,
   )
   return c.json<ProductoVenta[]>(filas.map((f) => ({
     id: f.id, nombre: f.nombre, sector: f.sector, sectorNombre: f.sector_nombre, precio: f.precio_venta!, iva: f.iva,

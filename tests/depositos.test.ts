@@ -35,8 +35,8 @@ describe('catálogo de depósitos', () => {
     ])
     // Cada depósito de venta admite sus categorías; los fríos, cualquiera.
     expect(r.body.map((d) => d.categorias)).toEqual([
-      ['cat-bocaditos', 'cat-sticks', 'cat-panificados', 'cat-bebidas', 'cat-amandau', 'cat-otros'],
-      ['cat-buffet', 'cat-bebidas'],
+      ['cat-bocaditos', 'cat-cocina', 'cat-minutas', 'cat-postres', 'cat-bebidas', 'cat-panificados', 'cat-amandau', 'cat-sticks', 'cat-otros'],
+      ['cat-postres', 'cat-buffet', 'cat-bebidas'],
       [],
     ])
     expect(r.body.every((d) => d.maquina === null)).toBe(true)
@@ -184,7 +184,7 @@ describe('stock por depósito, sin separar por sector', () => {
       const sectores = new Set(r.body.map((f) => f.sector))
       expect(sectores).toEqual(new Set(['chiperia', 'chipitas', 'panaderia', 'cocina']))
       expect(r.body.find((f) => f.productoId === CHIPA)).toMatchObject({ sector: 'chiperia', categoriaId: 'cat-bocaditos', total: 6, porDeposito: { frio: 6 } })
-      expect(r.body.find((f) => f.productoId === EMPANADA)).toMatchObject({ sector: 'cocina', categoriaId: 'cat-bocaditos', unidad: 'unidades', total: 4 })
+      expect(r.body.find((f) => f.productoId === EMPANADA)).toMatchObject({ sector: 'cocina', categoriaId: 'cat-cocina', unidad: 'unidades', total: 4 })
       expect(r.body.some((f) => f.productoId === buffet.id)).toBe(false)
     }
     // A un producto con stock no se le puede poner «sin stock».
@@ -205,12 +205,12 @@ describe('sacar para la venta y envíos', () => {
     await cargar(p, admin, EMPANADA, 5, 'materia_prima')
     const r = await p.pedir<Movimiento>(cocina, 'POST', '/salidas', { productoId: EMPANADA, cantidad: 3 })
     expect(r.body).toMatchObject({ tipo: 'salida_venta', depositoId: 'frio', cantidad: -3, motivo: 'De «Cámara 1» a «Venta frente»' })
-    // Venta comedor no recibe «Chipas y bocaditos» hasta que el administrador suma esa categoría.
+    // Venta comedor no recibe «Cocina» hasta que el administrador suma esa categoría.
     const noVa = await p.pedir(cocina, 'POST', '/salidas', { productoId: EMPANADA, cantidad: 2, hacia: 'comedor' })
     expect(noVa.status).toBe(400)
-    expect(noVa.body.error.mensaje).toContain('«Venta comedor» no recibe productos de la categoría Chipas y bocaditos')
-    const sumada = await p.pedir<Deposito>(admin, 'PATCH', '/depositos/comedor', { categorias: ['cat-buffet', 'cat-bebidas', 'cat-bocaditos'] })
-    expect(sumada.body.categorias).toEqual(['cat-bocaditos', 'cat-buffet', 'cat-bebidas'])
+    expect(noVa.body.error.mensaje).toContain('«Venta comedor» no recibe productos de la categoría Cocina')
+    const sumada = await p.pedir<Deposito>(admin, 'PATCH', '/depositos/comedor', { categorias: ['cat-buffet', 'cat-bebidas', 'cat-cocina'] })
+    expect(sumada.body.categorias).toEqual(['cat-cocina', 'cat-buffet', 'cat-bebidas'])
     const comedor = await p.pedir<Movimiento>(cocina, 'POST', '/salidas', { productoId: EMPANADA, cantidad: 2, hacia: 'comedor' })
     expect(comedor.body.motivo).toBe('De «Cámara 1» a «Venta comedor»')
     // La materia prima no es un depósito: no se vende desde ahí.

@@ -96,7 +96,7 @@ export default function Productos() {
                   <thead>
                     <tr>
                       <th>Producto</th><th>Sector</th><th>Tipo</th><th>Categoría</th>
-                      <th className="num">Precio de venta</th><th>Estado</th>
+                      <th className="num">Precio frente</th><th className="num">Precio comedor</th><th>Estado</th>
                       <th className="acciones"><span className="solo-lector">Acciones</span></th>
                     </tr>
                   </thead>
@@ -147,8 +147,8 @@ export default function Productos() {
 }
 
 /** En el PDF van las columnas que entran en una hoja A4 (el CSV lleva todas). */
-// En el PDF no entran todas: sin «Tipo» ni «Stock», para que quepa en una hoja apaisada.
-const COLUMNAS_PDF = [0, 1, 2, 4, 5, 6, 8, 9, 10]
+// En el PDF no entran todas: sin «Tipo», «Unidad» ni «Stock», para que quepa en una hoja apaisada.
+const COLUMNAS_PDF = [0, 1, 2, 4, 5, 8, 9, 10, 11]
 const ENCABEZADOS_PDF = COLUMNAS_PDF.map((i) => ENCABEZADOS_EXPORTACION[i])
 
 // ---------- Filtro ----------
@@ -269,7 +269,8 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
         <td data-etiqueta="Sector" title={p.tipo === 'elaborado' ? 'Lo elabora' : 'Lo compran y usan (según su categoría)'}>{textoSectores(p, nombres)}</td>
         <td data-etiqueta="Tipo" className="sin-cortar"><span className={`prod-tipo tipo-${p.tipo}`}>{TIPO_CORTO[p.tipo]}</span></td>
         <td data-etiqueta="Categoría" className={categoria ? undefined : 'vacia'}>{categoria || nada}</td>
-        <td data-etiqueta="Precio de venta" className="num">{p.precioVenta === null ? <span className="suave">No se vende</span> : gs(p.precioVenta)}</td>
+        <td data-etiqueta="Precio frente" className="num">{p.precioVenta === null ? <span className="suave">No se vende</span> : gs(p.precioVenta)}</td>
+        <td data-etiqueta="Precio comedor" className="num">{p.precioComedor === null ? <span className="suave">No se vende</span> : gs(p.precioComedor)}</td>
         <td data-etiqueta="Estado">
           {p.activo ? <span className="prod-estado activo">Activo</span> : <span className="prod-estado">Desactivado</span>}
         </td>
@@ -322,6 +323,7 @@ interface Datos {
   unidad: string
   sinStock: boolean
   precioVenta: string
+  precioComedor: string
   iva: Iva
 }
 
@@ -339,6 +341,7 @@ const datosDe = (p: Producto): Datos => ({
   unidad: p.unidad,
   sinStock: p.sinStock,
   precioVenta: p.precioVenta === null ? '' : miles(p.precioVenta),
+  precioComedor: p.precioComedor === null ? '' : miles(p.precioComedor),
   iva: p.iva,
 })
 
@@ -353,6 +356,7 @@ function cuerpo(d: Datos) {
     unidad: d.unidad.trim() || 'unidades',
     sinStock: d.sinStock,
     precioVenta: d.precioVenta.trim() || null,
+    precioComedor: d.precioComedor.trim() || null,
     iva: d.iva,
   }
 }
@@ -361,7 +365,7 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
   modo: Modo
   categorias: Categoria[]
   sectores: Sector[]
-  /** Para sugerir las subcategorías que ya se usan en la categoría elegida (ej.: «Minutas» en Chipas y bocaditos). */
+  /** Para sugerir las subcategorías que ya se usan en la categoría elegida (ej.: «Gaseosas» en Bebidas). */
   productos: Producto[]
   alCerrar: () => void
   alGuardar: (mensaje: string) => void
@@ -372,7 +376,7 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
   const original = modo.tipo === 'editar' ? modo.producto : null
   const [d, setD] = useState<Datos>(() => original ? datosDe(original) : {
     sector: sectorArriba, conLote: false, nombre: '', codigo: '', tipo: 'elaborado', categoriaId: categorias.find((k) => k.sistema)?.id ?? '',
-    subcategoria: '', unidad: 'unidades', sinStock: false, precioVenta: '', iva: 10,
+    subcategoria: '', unidad: 'unidades', sinStock: false, precioVenta: '', precioComedor: '', iva: 10,
   })
   const set = (c: Partial<Datos>) => setD((x) => ({ ...x, ...c }))
   // En un producto nuevo, la categoría acompaña al tipo: materia prima va a «Materia prima»; si deja de serlo, vuelve a
@@ -415,7 +419,7 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
   }
 
   const unidades = UNIDADES.includes(d.unidad) || !d.unidad ? UNIDADES : [...UNIDADES, d.unidad]
-  const seVende = d.precioVenta.trim() !== ''
+  const seVende = d.precioVenta.trim() !== '' || d.precioComedor.trim() !== ''
   const visibles = categorias.filter((k) => k.activo || k.id === d.categoriaId)
   const subcategorias = [...new Set(productos.filter((p) => p.categoriaId === d.categoriaId && p.subcategoria).map((p) => p.subcategoria))]
     .sort((a, b) => a.localeCompare(b, 'es'))
@@ -474,7 +478,7 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
           </label>
           <label className="campo">
             <span>Subcategoría <span className="opcional">opcional</span></span>
-            <input value={d.subcategoria} onChange={(e) => set({ subcategoria: e.target.value })} maxLength={60} placeholder="Ej.: minutas, gaseosas, tortas"
+            <input value={d.subcategoria} onChange={(e) => set({ subcategoria: e.target.value })} maxLength={60} placeholder="Ej.: gaseosas, tortas"
               list="prod-subcategorias" />
             <datalist id="prod-subcategorias">{subcategorias.map((x) => <option key={x} value={x} />)}</datalist>
           </label>
@@ -493,8 +497,12 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
           <legend>Venta en caja</legend>
           <div className="prod-form-grilla">
             <label className="campo">
-              <span>Precio de venta en Gs.</span>
-              <input value={d.precioVenta} inputMode="numeric" disabled={!ponePrecio} onChange={(e) => set({ precioVenta: e.target.value })} maxLength={15} placeholder="Vacío = no se vende" />
+              <span>Precio frente (Gs.)</span>
+              <input value={d.precioVenta} inputMode="numeric" disabled={!ponePrecio} onChange={(e) => set({ precioVenta: e.target.value })} maxLength={15} placeholder="Vacío = el frente no lo vende" />
+            </label>
+            <label className="campo">
+              <span>Precio comedor (Gs.)</span>
+              <input value={d.precioComedor} inputMode="numeric" disabled={!ponePrecio} onChange={(e) => set({ precioComedor: e.target.value })} maxLength={15} placeholder="Vacío = el comedor no lo vende" />
             </label>
             <label className="campo">
               <span>IVA</span>
@@ -506,13 +514,13 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
               <input type="checkbox" checked={d.sinStock} onChange={(e) => set({ sinStock: e.target.checked })} />
               Sin stock: solo se registra lo que se vende (por ejemplo, el buffet por kilo)
             </label>
-            {!ponePrecio && <p className="pista-campo ancho">El precio de venta y el IVA los define el administrador.</p>}
+            {!ponePrecio && <p className="pista-campo ancho">Los precios y el IVA los define el administrador.</p>}
             <p className="pista-campo ancho">
               {d.sinStock
                 ? 'No se lleva cuánto hay: en Depósitos aparece solo lo vendido.'
                 : d.tipo === 'materia_prima'
                   ? 'Materia prima con precio (por ejemplo, la leche): se vende en caja y se descuenta del depósito «Materia prima». Sin precio no se vende.'
-                  : 'Lo que se vende en la caja del frente se descuenta de «Venta frente», y en la del comedor, de «Venta comedor».'}
+                  : 'Cada caja cobra su precio y descuenta de su depósito: la del frente de «Venta frente» y la del comedor de «Venta comedor». Ejemplo: 3 leches a 5.000 en el frente y 6.000 en el comedor.'}
             </p>
           </div>
         </fieldset>

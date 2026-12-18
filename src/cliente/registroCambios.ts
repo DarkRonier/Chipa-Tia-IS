@@ -64,14 +64,14 @@ const CAMPO: Record<string, string> = {
   sector: 'Sector', controladoEn: 'Controlada el', corregidoEn: 'Corregido el', bytes: 'Tamaño',
   origen: 'Origen', dia: 'Día', creadoEn: 'Creado el', stockMinimo: 'Stock mínimo', stockObligatorio: 'Stock obligatorio',
   descripcion: 'Descripción', resolucion: 'Qué se hizo', resueltaEn: 'Resuelta el', deposito: 'Depósito',
-  precioVenta: 'Precio de venta', iva: 'IVA', subcategoria: 'Subcategoría', sinStock: 'Solo registra ventas (sin stock)',
+  precioVenta: 'Precio frente', precioComedor: 'Precio comedor', iva: 'IVA', subcategoria: 'Subcategoría', sinStock: 'Solo registra ventas (sin stock)',
   ruc: 'RUC', telefono: 'Teléfono', direccion: 'Dirección', notas: 'Notas', contacto: 'Contacto', correo: 'Correo',
   importe: 'Importe', monto: 'Importe', total: 'Total', medio: 'Medio de pago', comprobante: 'Comprobante',
   vencimiento: 'Vence', diaVence: 'Vence el día', anuladaEn: 'Anulada el', categorias: 'Categorías',
 }
 
 /** Datos que son plata (se muestran como «Gs. 24.000»). */
-const PLATA = new Set(['precioVenta', 'importe', 'monto', 'total', 'subtotal', 'descuento', 'esperado', 'contado', 'diferencia'])
+const PLATA = new Set(['precioVenta', 'precioComedor', 'importe', 'monto', 'total', 'subtotal', 'descuento', 'esperado', 'contado', 'diferencia'])
 
 type Obj = Record<string, unknown>
 const esObjeto = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v)
