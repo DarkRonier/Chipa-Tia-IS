@@ -1,6 +1,6 @@
 // A01–A04: el administrador crea usuarios, cambia nombre, rol y contraseña, y borra usuarios.
 // Cinco roles (Mati, 2026-12-18): Dev, Administrador y Supervisor ven todo; Vendedor y Productor, lo que tienen permitido:
-// las cajas (Frente, Comedor 1, Comedor 2…) o los sectores, uno o varios, que se marcan al crear o editar el usuario. El rol Dev solo lo
+// su caja (Frente, Comedor 1, Comedor 2…; una sola por vendedor) o los sectores, uno o varios, que se marcan al crear o editar el usuario. El rol Dev solo lo
 // ve y lo da otro Dev.
 import { useState, type FormEvent } from 'react'
 import { patch, post } from '../../cliente/api'
@@ -10,7 +10,7 @@ import { useUsuario } from '../../cliente/sesion'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { diaLegible, diaPY } from '../../shared/hora'
 import { NOMBRE_ROL } from '../../shared/permisos'
-import { ordenarPuntos, ROLES, SECTOR_IDS, type PuntoCaja, type Rol, type SectorId, type Usuario } from '../../shared/tipos'
+import { ROLES, SECTOR_IDS, type PuntoCaja, type Rol, type SectorId, type Usuario } from '../../shared/tipos'
 import '../../styles/catalogos.css'
 import BotonIcono from '../../components/BotonIcono'
 
@@ -21,7 +21,7 @@ type NombreDeRol = (u: Pick<Usuario, 'rol' | 'sectores' | 'puntos'>) => string
 /** Qué hace cada rol, en una línea, debajo de la lista para elegir. */
 const AYUDA_ROL: Record<Rol, string> = {
   productor: 'Carga la producción, la limpieza y las máquinas de sus sectores, y compra en las categorías de su sector.',
-  vendedor: 'Abre y cierra sus cajas, vende y factura. En una caja del comedor, también las mesas y el pesaje.',
+  vendedor: 'Abre y cierra su caja, vende y factura. En una caja del comedor, también las mesas y el pesaje.',
   supervisor: 'Ve todo; registra compras y pagos a proveedores, mermas y fallas. No vende ni carga producción.',
   admin: 'Todo menos vender y cargar producción.',
   dev: 'Todo lo del administrador, más crear cajas, mesas, máquinas, depósitos fríos y sucursales.',
@@ -47,9 +47,10 @@ function ElegirAlcance({ rol, sectores, puntos, cambiarSectores, cambiarPuntos }
     // Las cajas activas, y también una desactivada que el vendedor todavía tiene (para poder sacársela).
     : cajas.lista.filter((p) => p.activo || puntos.includes(p.id)).map((p) => ({
         id: p.id, texto: p.activo ? p.nombre : `${p.nombre} (desactivada)`, activo: puntos.includes(p.id),
-        tocar: () => cambiarPuntos(ordenarPuntos(puntos.includes(p.id) ? puntos.filter((x) => x !== p.id) : [...puntos, p.id])),
+        // Una sola caja por vendedor (Mati, 2026-12-18): tocar otra la cambia.
+        tocar: () => cambiarPuntos([p.id]),
       }))
-  const titulo = rol === 'productor' ? 'Sectores en los que trabaja' : 'Cajas en las que vende'
+  const titulo = rol === 'productor' ? 'Sectores en los que trabaja' : 'Caja en la que vende'
   return (
     <fieldset className="campo ancho alcance-usuario">
       <legend>{titulo}</legend>
@@ -60,14 +61,14 @@ function ElegirAlcance({ rol, sectores, puntos, cambiarSectores, cambiarPuntos }
           </button>
         ))}
       </div>
-      <span className="pista-campo">Uno o varios.{rol === 'productor' ? ' Con varios, elige en el menú en cuál trabaja.' : ' Con varias, elige la caja arriba.'}</span>
+      <span className="pista-campo">{rol === 'productor' ? 'Uno o varios. Con varios, elige en el menú en cuál trabaja.' : 'Una sola: al entrar abre y cierra solo esa caja.'}</span>
     </fieldset>
   )
 }
 
 /** Sin el sector o la caja marcados, el vendedor o el productor no puede trabajar. */
 const faltaAlcance = (rol: Rol | '', sectores: SectorId[], puntos: PuntoCaja[]) =>
-  (rol === 'productor' && !sectores.length) || (rol === 'vendedor' && !puntos.length)
+  (rol === 'productor' && !sectores.length) || (rol === 'vendedor' && puntos.length !== 1)
 
 export default function Usuarios() {
   const yo = useUsuario()

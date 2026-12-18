@@ -115,11 +115,36 @@ describe('puntos de venta', () => {
     expect((await p.pedir(admin, 'GET', '/caja?punto=comedor-2')).body).toBeNull()
   })
 
-  it('a un vendedor se le asignan cajas que existen', async () => {
+  it('a un vendedor se le asigna una sola caja, que exista', async () => {
     const { p, admin } = await escenario()
     const base = { nombre: 'X', clave: 'clave1234', rol: 'vendedor' }
     expect((await p.pedir(admin, 'POST', '/usuarios', { ...base, usuario: 'x1', puntos: ['amandau'] })).status).toBe(400)
-    const ok = await p.pedir<Usuario>(admin, 'POST', '/usuarios', { ...base, usuario: 'x2', puntos: ['comedor-2', 'frente', 'comedor-2'] })
-    expect(ok.body.puntos).toEqual(['frente', 'comedor-2'])
+    // Una sola caja por vendedor (Mati, 2026-12-18): abre la suya, sin elegir.
+    const dos = await p.pedir(admin, 'POST', '/usuarios', { ...base, usuario: 'x2', puntos: ['comedor-2', 'frente'] })
+    expect(dos.status).toBe(400)
+    expect(dos.body.error.mensaje).toBe('Elegí la caja de este vendedor: cada vendedor tiene una sola.')
+    expect((await p.pedir<Usuario>(admin, 'POST', '/usuarios', { ...base, usuario: 'x3', puntos: ['comedor-2', 'comedor-2'] })).body.puntos).toEqual(['comedor-2'])
+  })
+
+  it('el administrador ve todas las ventas y las filtra por vendedor, por caja y por días', async () => {
+    const { p, admin, gaseosa, uno, dos } = await escenario()
+    const cajero = await p.entrar('cajero')
+    await p.pedir(admin, 'PATCH', '/productos/prod-chiperia-01', { precioVenta: 3000 })
+    for (const t of [uno, dos, cajero]) expect((await p.pedir(t, 'POST', '/caja/abrir', { fondoInicial: 0 })).status).toBe(200)
+    const vender = async (t: string, productoId: string) =>
+      expect((await p.pedir(t, 'POST', '/ventas', { items: [{ productoId, cantidad: 1 }], medio: 'efectivo' })).status).toBe(200)
+    await vender(uno, gaseosa.id)
+    await vender(dos, gaseosa.id)
+    await vender(dos, gaseosa.id)
+    await vender(cajero, 'prod-chiperia-01')
+    const ver = async (q: string) => (await p.pedir<Venta[]>(admin, 'GET', `/ventas${q}`)).body
+    expect(await ver('')).toHaveLength(4)
+    const beto = (await p.sql<{ id: string }>("SELECT id FROM usuarios WHERE usuario = 'beto'"))[0].id
+    const deBeto = await ver(`?usuario=${beto}`)
+    expect(deBeto.map((v) => [v.usuarioNombre, v.puntoNombre])).toEqual([['Beto', 'Comedor 2'], ['Beto', 'Comedor 2']])
+    expect((await ver('?cajaDe=frente')).map((v) => v.puntoNombre)).toEqual(['Frente'])
+    expect(await ver('?desde=2020-01-01&hasta=2020-01-31')).toEqual([])
+    // El vendedor no usa esos filtros: ve las de su caja.
+    expect(await (await p.pedir<Venta[]>(dos, 'GET', `/ventas?cajaDe=frente`)).body).toHaveLength(2)
   })
 })
