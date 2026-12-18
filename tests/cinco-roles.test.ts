@@ -15,7 +15,9 @@ const PANADERIA = { 'X-Sector': 'panaderia' }
 describe('productor con varios sectores', () => {
   it('trabaja en el sector que eligió (cabecera X-Sector), siempre uno de los suyos', async () => {
     const p = await nuevaPrueba()
-    const t = await p.entrar('produccion')
+    // La demo ya no trae un productor de varios sectores (Mati, 2026-12-18): Chipitas recibe también Panadería.
+    await p.sql("INSERT INTO usuarios_alcance (usuario_id, alcance) VALUES ('usr-chipitas', 'panaderia')")
+    const t = await p.entrar('sticks')
     const yo = (await p.pedir<Usuario>(t, 'GET', '/auth/yo')).body
     expect(yo).toMatchObject({ rol: 'productor', sectores: ['chipitas', 'panaderia'], puntos: [] })
 
@@ -58,7 +60,11 @@ describe('productor con varios sectores', () => {
 describe('vendedor', () => {
   it('vende en sus cajas: el de las dos elige con ?punto=, los de una no pueden tocar la otra', async () => {
     const p = await nuevaPrueba()
-    const ambas = await p.entrar('vendedor')
+    // La demo ya no trae un vendedor de las dos cajas (Mati, 2026-12-18): se arma uno.
+    await p.sql(`INSERT INTO usuarios (id, nombre, usuario, clave_hash, rol, activo, creado_en)
+      SELECT 'usr-ambas', 'Dos cajas', 'ambas', clave_hash, 'vendedor', 1, creado_en FROM usuarios WHERE id = 'usr-cajero'`)
+    await p.sql("INSERT INTO usuarios_alcance (usuario_id, alcance) VALUES ('usr-ambas', 'frente'), ('usr-ambas', 'comedor')")
+    const ambas = await p.entrar('ambas')
     const frente = await p.pedir<Caja>(ambas, 'POST', '/caja/abrir', { fondoInicial: 1000 })
     expect(frente.body.punto).toBe('frente')
     const comedor = await p.pedir<Caja>(ambas, 'POST', '/caja/abrir?punto=comedor', { fondoInicial: 2000 })
