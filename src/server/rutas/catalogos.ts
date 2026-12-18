@@ -8,6 +8,7 @@ import type {
 import {
   CATEGORIA_MATERIA_PRIMA, IVAS, NOMBRE_TIPO_MAQUINA, SECTOR_IDS, TIPOS_MAQUINA_DEPOSITO_FRIO, TIPOS_PRODUCTO, type Iva, type TipoProducto,
 } from '../../shared/tipos'
+import { aDataUrl, fotoDelPedido, guardarArchivo, leerArchivo } from '../almacen'
 import { sentenciaAuditoria } from '../auditoria'
 import { leerDepositos } from '../consultas'
 import { nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
@@ -105,6 +106,7 @@ interface FilaProducto {
   categoria_id: string | null
   precio_venta: number | null
   precio_comedor: number | null
+  imagen_clave: string | null
   iva: Iva
   codigo: string
   tipo: TipoProducto
@@ -113,9 +115,9 @@ interface FilaProducto {
 }
 const aProducto = (f: FilaProducto): Producto => ({
   id: f.id, sector: f.sector, nombre: f.nombre, unidad: f.unidad, activo: !!f.activo, categoriaId: f.categoria_id,
-  subcategoria: f.subcategoria, sinStock: !!f.sin_stock, precioVenta: f.precio_venta, precioComedor: f.precio_comedor, iva: f.iva, codigo: f.codigo, tipo: f.tipo,
+  subcategoria: f.subcategoria, sinStock: !!f.sin_stock, precioVenta: f.precio_venta, precioComedor: f.precio_comedor, imagen: f.imagen_clave, iva: f.iva, codigo: f.codigo, tipo: f.tipo,
 })
-const COLUMNAS_PRODUCTO = 'p.id, p.sector, p.nombre, p.unidad, p.activo, p.categoria_id, p.precio_venta, p.precio_comedor, p.iva, p.codigo, p.tipo, p.subcategoria, p.sin_stock'
+const COLUMNAS_PRODUCTO = 'p.id, p.sector, p.nombre, p.unidad, p.activo, p.categoria_id, p.precio_venta, p.precio_comedor, p.imagen_clave, p.iva, p.codigo, p.tipo, p.subcategoria, p.sin_stock'
 
 /** Precio de venta (M11): entero ≥ 0 en guaraníes, o vacío / null = no se vende. Acepta "12.000". */
 function precioOpcional(v: unknown): number | null {
@@ -175,6 +177,8 @@ rutasCatalogos.get('/productos', async (c) => {
   const sector = sectorPara(c.get('usuario'), c.req.query('sector'))
   // Con sector: lo que elabora y lo comprado de las categorías que tiene habilitadas (ver productosDelSector.ts).
   const delSector = sector ? sqlDelSector('p', sector) : { sql: '', params: [] }
+  // ?materiaPrima=todas: además, toda la materia prima (la pantalla de Producción la ofrece en «Entra», ver produccion.ts).
+  if (sector && c.req.query('materiaPrima') === 'todas') delSector.sql = `(${delSector.sql} OR p.tipo = 'materia_prima')`
   const w = donde([[sector !== null, delSector.sql, ...delSector.params], [!verTodos(c), 'p.activo = 1']])
   const filas = await todas<FilaProducto>(
     c.env.DB,
@@ -203,7 +207,7 @@ rutasCatalogos.post('/productos', editaProductos, async (c) => {
   const subcategoria = textoOpcional(b.subcategoria, 'La subcategoría', 60) ?? ''
   const sinStock = b.sinStock === undefined ? false : booleano(b.sinStock, 'sin stock')
   const nuevo: Producto = {
-    id: nuevoId(), sector, nombre, unidad, activo: true, categoriaId, subcategoria, sinStock, precioVenta, precioComedor, iva, codigo, tipo,
+    id: nuevoId(), sector, nombre, unidad, activo: true, categoriaId, subcategoria, sinStock, precioVenta, precioComedor, imagen: null, iva, codigo, tipo,
   }
   await db.batch([
     sentencia(
@@ -255,6 +259,46 @@ rutasCatalogos.patch('/productos/:id', editaProductos, async (c) => {
     }),
   ])
   return c.json<Producto>(despues)
+})
+
+// ---------- Foto del producto (Mati, 2026-12-18) ----------
+
+// La pone quien edita productos (administrador, supervisor); la ven todos los que ven productos. Se achica en el
+// navegador (ver cliente/foto.ts). Cada foto nueva tiene su propia clave: la anterior queda sin usar.
+rutasCatalogos.put('/productos/:id/imagen', editaProductos, async (c) => {
+  const db = c.env.DB
+  const antes = await leerProducto(db, c.req.param('id'))
+  const foto = fotoDelPedido((await cuerpo(c)).foto)
+  if (!foto) throw invalido('Elegí una foto.')
+  const clave = `fotos/productos/${antes.id}-${nuevoId()}.${foto.extension}`
+  await guardarArchivo(c.env, clave, foto.datos, foto.tipo)
+  await db.batch([
+    sentencia(db, 'UPDATE productos SET imagen_clave = ? WHERE id = ?', clave, antes.id),
+    sentenciaAuditoria(db, { tabla: 'productos', registroId: antes.id, accion: 'editar', usuarioId: c.get('usuario').id,
+      antes: { imagen: antes.imagen_clave ? 'con foto' : 'sin foto' }, despues: { imagen: 'foto nueva' } }),
+  ])
+  return c.json<Producto>(aProducto({ ...antes, imagen_clave: clave }))
+})
+
+rutasCatalogos.delete('/productos/:id/imagen', editaProductos, async (c) => {
+  const db = c.env.DB
+  const antes = await leerProducto(db, c.req.param('id'))
+  if (antes.imagen_clave) {
+    await db.batch([
+      sentencia(db, 'UPDATE productos SET imagen_clave = NULL WHERE id = ?', antes.id),
+      sentenciaAuditoria(db, { tabla: 'productos', registroId: antes.id, accion: 'editar', usuarioId: c.get('usuario').id,
+        antes: { imagen: 'con foto' }, despues: { imagen: 'sin foto' } }),
+    ])
+  }
+  return c.json<Producto>(aProducto({ ...antes, imagen_clave: null }))
+})
+
+rutasCatalogos.get('/productos/:id/imagen', async (c) => {
+  const f = await leerProducto(c.env.DB, c.req.param('id'))
+  if (!f.imagen_clave) throw noEncontrado('Este producto no tiene foto.')
+  const archivo = await leerArchivo(c.env, f.imagen_clave)
+  if (!archivo) throw noEncontrado('No se encontró la foto.')
+  return c.json({ dataUrl: aDataUrl(archivo.datos, archivo.tipo) })
 })
 
 // ---------- Máquinas (B02) ----------

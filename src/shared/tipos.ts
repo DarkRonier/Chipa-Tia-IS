@@ -177,6 +177,8 @@ export interface Producto {
   sinStock: boolean
   /** Precio en la caja del frente (M11), en guaraníes; null = la caja del frente no lo vende. */
   precioVenta: number | null
+  /** Foto del producto: cambia con cada foto nueva (sirve de versión para pedirla); null = sin foto (se muestran las iniciales). */
+  imagen: string | null
   /** Precio en la caja del comedor (Mati, 2026-12-18), en guaraníes; null = la caja del comedor no lo vende. Por kilo: el precio del kilo. */
   precioComedor: number | null
   /** IVA de la factura: 10, 5 o 0 (exenta). */
@@ -309,6 +311,8 @@ export interface ProduccionItem {
   guardado: number
   /** Depósito al que fue lo guardado. */
   depositoId: string
+  /** Depósito de venta al que fue lo cocinado (cada producto el suyo; Mati, 2026-12-18). */
+  depositoVentaId: string
 }
 
 export interface Produccion {
@@ -604,12 +608,13 @@ export interface PedidoProduccion {
   /** Solo el administrador lo indica; un operador carga siempre en su sector. */
   sector?: SectorId
   turno: Turno
-  /** A qué depósito de venta va lo del horno (Venta frente por defecto). */
+  /** A qué depósito de venta va lo del horno de los productos que no dicen el suyo (Venta frente por defecto). */
   depositoVentaId?: string
-  items: { productoId: string; cocinado: number; guardado: number; depositoId?: string }[]
+  /** Por producto: lo cocinado va a `depositoVentaId` (o al de la carga) y lo guardado a `depositoId` (un depósito frío). */
+  items: { productoId: string; cocinado: number; guardado: number; depositoId?: string; depositoVentaId?: string }[]
   /** Chipería: lotes de materia prima usados y cuánto de cada uno, en la unidad del lote (E02, E03). */
   lotesMP?: { id: string; cantidad: number }[]
-  /** Los otros sectores: materia prima usada (de su sector), que sale del depósito Materia prima. Opcional. */
+  /** Los otros sectores: materia prima usada (de su sector), que sale del depósito Materia prima. Obligatoria (Mati, 2026-12-18). */
   materiaPrima?: { productoId: string; cantidad: number }[]
 }
 

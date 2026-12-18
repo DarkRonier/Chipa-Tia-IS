@@ -9,6 +9,9 @@ import type { Env } from '../src/server/entorno'
 export const JPEG_1PX =
   'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwBtFFFeWeyf/9k='
 
+/** Materia prima que `pedir` agrega como «lo usado» a las cargas de producción que no dicen nada (ver abajo). */
+export const MP_DE_PRUEBA = 'prod-mp-prueba'
+
 let SQL: Promise<SqlJsStatic> | null = null
 // Armar la base (migraciones + catálogo + usuarios) tarda ~50 ms; copiarla ya armada, ~1 ms.
 // Se arma una vez por archivo de pruebas y cada prueba recibe su propia copia, independiente de las demás.
@@ -42,6 +45,13 @@ export async function nuevaPrueba(env: Partial<Env> = {}): Promise<Prueba> {
   const app = crearApp()
   const entorno: Env = { DB: d1, ...env }
   const pedir = async (token: string | null, metodo: string, ruta: string, cuerpo?: unknown, cabeceras?: Record<string, string>) => {
+    // Lo usado es obligatorio al registrar producción (Mati, 2026-12-18). Las pruebas que no tratan de eso no lo mandan:
+    // se agrega una materia prima de prueba. Para probar el control, mandar `materiaPrima` (aunque sea vacío) o `lotesMP`.
+    if (metodo === 'POST' && ruta === '/producciones' && cuerpo && typeof cuerpo === 'object') {
+      d1.db.exec(`INSERT OR IGNORE INTO productos (id, sector, nombre, unidad, activo, orden, categoria_id, tipo, subcategoria)
+        VALUES ('${MP_DE_PRUEBA}', 'panaderia', 'Materia prima de prueba', 'kg', 1, 999, 'cat-materia-prima', 'materia_prima', '')`)
+      if (!('materiaPrima' in cuerpo) && !('lotesMP' in cuerpo)) cuerpo = { ...cuerpo, materiaPrima: [{ productoId: MP_DE_PRUEBA, cantidad: 1 }] }
+    }
     const headers: Record<string, string> = { ...cabeceras }
     if (token) headers.Authorization = `Bearer ${token}`
     if (cuerpo !== undefined) headers['Content-Type'] = 'application/json'

@@ -151,6 +151,14 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
     })
     deCompra.set(nombre, p.id)
   }
+  // Stock de materia prima al empezar: lo usado en cada producción (obligatorio, Mati 2026-12-18) sale de acá.
+  await el(inicio, 6.1, async () => {
+    for (const [sector, nombre, cantidad] of [['cocina', 'Carne fileteada', 300], ['panaderia', 'Harina 000', 600], ['chiperia', 'Almidón de mandioca', 500]] as const) {
+      await pedir(t.admin, 'POST', '/ajustes', {
+        sector, productoId: deCompra.get(nombre), depositoId: 'materia_prima', tipo: 'stock_inicial', cantidad, motivo: 'Stock existente al empezar a usar el sistema',
+      })
+    }
+  })
   // Caja del comedor: 8 mesas. Los tres productos por kilo (Buffet general 75.000, Buffet Asados 110.000 y
   // Ensaladas 40.000 el kilo) vienen de la migración 0028; no hay tara (la pone la balanza).
   for (let m = 1; m <= 8; m++) {
@@ -277,6 +285,8 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
         { productoId: 'prod-cocina-19', cocinado: entre(10, 16), guardado: 0 },
         { productoId: 'prod-cocina-25', cocinado: entre(30, 45), guardado: 0 },
       ],
+      // Lo usado es obligatorio (Mati, 2026-12-18).
+      materiaPrima: [{ productoId: deCompra.get('Carne fileteada'), cantidad: entre(6, 9) }, { productoId: deCompra.get('Harina 000'), cantidad: 4 }],
     }))
     await el(dia, 17, () => pedir(t.cocina, 'POST', '/producciones', {
       turno: 'noche',
@@ -284,6 +294,7 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
         { productoId: 'prod-cocina-04', cocinado: entre(20, 30), guardado: entre(6, 10) },
         { productoId: 'prod-cocina-07', cocinado: entre(15, 25), guardado: entre(4, 8) },
       ],
+      materiaPrima: [{ productoId: deCompra.get('Carne fileteada'), cantidad: entre(3, 5) }, { productoId: deCompra.get('Harina 000'), cantidad: 3 }],
     }))
     await el(dia, 11, () => pedir(t.cocina, 'POST', '/salidas', { productoId: 'prod-cocina-04', cantidad: entre(3, 6) }))
     await el(dia, 12, () => pedir(t.cocina, 'POST', '/envios', {
@@ -301,6 +312,7 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
         { productoId: 'prod-chipitas-01', cocinado: entre(150, 250), guardado: entre(250, 350) },
         { productoId: 'prod-chipitas-02', cocinado: entre(40, 80), guardado: entre(80, 120) },
       ],
+      materiaPrima: [{ productoId: deCompra.get('Almidón de mandioca'), cantidad: entre(15, 25) }, { productoId: deCompra.get('Harina 000'), cantidad: entre(3, 5) }],
     }))
     await el(dia, 13, () => pedir(t.chipitas, 'POST', '/envios', {
       sucursalId: n % 2 ? 'suc-encarnacion' : 'suc-centro',
@@ -313,8 +325,8 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
         { productoId: 'prod-panaderia-02', cocinado: entre(80, 120), guardado: entre(20, 40) },
         { productoId: 'prod-panaderia-03', cocinado: entre(50, 80), guardado: entre(30, 50) },
       ],
-      // Desde que llegó la harina comprada, Panadería anota cuánto usó: sale del depósito Materia prima.
-      ...(dia > sumarDias(inicio, 3) ? { materiaPrima: [{ productoId: deCompra.get('Harina 000'), cantidad: 12.5 }] } : {}),
+      // Panadería anota cuánto usó (obligatorio): sale del depósito Materia prima.
+      materiaPrima: [{ productoId: deCompra.get('Harina 000'), cantidad: 12.5 }],
     }))
     await el(dia, 8, () => pedir(t.panaderia, 'POST', '/envios', {
       sucursalId: 'suc-ruta1',
