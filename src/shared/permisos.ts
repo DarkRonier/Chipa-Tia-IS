@@ -181,10 +181,13 @@ export interface Quien {
   puntos?: readonly PuntoCaja[]
 }
 
+/** Sectores que hacen lotes de lo que producen (Mati, 2026-12-18): Chipería CH, Chipitas CS, Panadería PN. */
+export const SECTORES_CON_LOTES: readonly SectorId[] = ['chiperia', 'chipitas', 'panaderia']
+
 export function permisosDe(q: Quien): readonly Permiso[] {
   if (q.rol === 'vendedor') return q.puntos?.some((p) => tipoDePunto(p) === 'comedor') ? [...DE_CAJA, 'mesas.operar'] : DE_CAJA
   if (q.rol === 'productor') {
-    return q.sectores?.includes('chiperia') ? [...DE_SECTOR, 'lotes.ver', 'lotes.cargar', 'trazabilidad.ver'] : DE_SECTOR
+    return q.sectores?.some((s) => SECTORES_CON_LOTES.includes(s)) ? [...DE_SECTOR, 'lotes.ver', 'lotes.cargar', 'trazabilidad.ver'] : DE_SECTOR
   }
   return TABLA[q.rol] ?? []
 }

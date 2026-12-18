@@ -76,7 +76,7 @@ async function limpieza(p: Prueba, o: { area: string; sector: string; dia: strin
 async function loteChipa(p: Prueba, codigo: string, dia: string, horno: number, congelador: number) {
   const pid = await produccion(p, { sector: 'chiperia', dia, items: [] })
   await p.sql('INSERT INTO produccion_items (produccion_id, producto_id, cocinado, guardado) VALUES (?, ?, ?, ?)', pid, CHIPA, horno, congelador)
-  await p.sql('INSERT INTO lotes_chipa (id, codigo, produccion_id, amasada, dia) VALUES (?, ?, ?, 1, ?)', `lc-${codigo}`, codigo, pid, dia)
+  await p.sql("INSERT INTO lotes_chipa (id, codigo, produccion_id, amasada, dia, sector) VALUES (?, ?, ?, 1, ?, 'chiperia')", `lc-${codigo}`, codigo, pid, dia)
   await mov(p, { sector: 'chiperia', producto: CHIPA, tipo: 'produccion', cantidad: congelador, dia, lote: codigo, produccion: pid })
 }
 
@@ -239,9 +239,9 @@ describe('planilla de comprobación H01–H02 (encadenada desde C01)', () => {
     ok(await p.pedir(admin, 'POST', '/ajustes', { sector: 'cocina', productoId: CROQUETE, tipo: 'stock_inicial', cantidad: 10, motivo: 'Stock existente' }))
     // E01–E05: lote de harina, 200 chipas al horno y 300 al congelador, envío de 100 de ese lote.
     const hoy = diaPY()
-    const harina = ok(await p.pedir<{ id: string }>(chiperia, 'POST', '/lotes-mp', {
-      insumo: 'Harina', proveedor: 'Molino Central', numeroLote: 'H-1', fechaIngreso: hoy, cantidad: 50, vencimiento: sumarDias(hoy, 60),
-    }))
+    await p.sql(`INSERT INTO productos (id, sector, nombre, unidad, activo, orden, categoria_id, tipo, subcategoria)
+      VALUES ('mp-harina', 'chiperia', 'Harina', 'kg', 1, 900, 'cat-materia-prima', 'materia_prima', '')`)
+    const harina = ok(await p.pedir<{ id: string }>(chiperia, 'POST', '/lotes-mp', { productoId: 'mp-harina', proveedorId: null, cantidad: 50 }))
     const chipas = ok(await p.pedir<Produccion>(chiperia, 'POST', '/producciones', {
       turno: 'dia', lotesMP: [{ id: harina.id, cantidad: 1 }], items: [{ productoId: CHIPA, cocinado: 200, guardado: 300 }],
     }))

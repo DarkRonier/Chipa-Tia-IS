@@ -39,9 +39,10 @@ async function limpieza(p: Prueba, token: string, areaId: string, extra: Record<
 /** Datos de Chipería: lote de materia prima, amasada con stock, lectura con foto y limpieza. */
 async function datosChiperia(p: Prueba) {
   const t = await p.entrar('chiperia')
-  const mp = await p.pedir<LoteMP>(t, 'POST', '/lotes-mp', {
-    insumo: 'Queso', proveedor: 'Lácteos', fechaIngreso: hoy(), cantidad: 10, vencimiento: sumarDias(hoy(), 30),
-  })
+  await p.sql(`INSERT OR IGNORE INTO productos (id, sector, nombre, unidad, activo, orden, categoria_id, tipo, subcategoria)
+    VALUES ('mp-queso', 'chiperia', 'Queso', 'kg', 1, 900, 'cat-materia-prima', 'materia_prima', '')`)
+  const mp = await p.pedir<LoteMP>(t, 'POST', '/lotes-mp', { productoId: 'mp-queso', proveedorId: null, cantidad: 10 })
+  expect(mp.status, JSON.stringify(mp.body)).toBe(200)
   const prod = await p.pedir<Produccion>(t, 'POST', '/producciones', {
     turno: 'dia', lotesMP: [{ id: mp.body.id, cantidad: 1 }], items: [{ productoId: CHIPA, cocinado: 5, guardado: 40 }],
   })
@@ -140,14 +141,14 @@ describe('aislamiento por sector (A03)', () => {
     expect((await p.sql("SELECT COUNT(*) AS n FROM limpiezas WHERE usuario_id = 'usr-cocina'"))[0].n).toBe(0)
   })
 
-  it('lotes y trazabilidad: los otros sectores reciben 403 en todas las rutas', async () => {
+  it('lotes y trazabilidad: Cocina (sin lotes) recibe 403 en todas las rutas', async () => {
     const p = await nuevaPrueba()
     const ch = await datosChiperia(p)
-    for (const quien of ['cocina', 'chipitas', 'panaderia']) {
+    for (const quien of ['cocina']) {
       const t = await p.entrar(quien)
       const rutas: [string, string, unknown?][] = [
         ['GET', '/lotes-mp'],
-        ['POST', '/lotes-mp', { insumo: 'Harina', proveedor: 'X', fechaIngreso: hoy(), cantidad: 1, vencimiento: sumarDias(hoy(), 5) }],
+        ['POST', '/lotes-mp', { productoId: 'mp-queso', proveedorId: null, cantidad: 1 }],
         ['PATCH', `/lotes-mp/${ch.mp}`, { bloqueado: true }],
         ['GET', '/lotes-chipa'],
         ['GET', `/trazabilidad/mp/${ch.mp}`],
@@ -686,8 +687,8 @@ describe('límites de D1', () => {
       await p.sql('INSERT INTO produccion_items (produccion_id, producto_id, cocinado, guardado) VALUES (?, ?, 1, 2)', `p${i}`, producto)
       const lote = sector === 'chiperia' ? `CH-X-${i}` : null
       if (lote) {
-        await p.sql('INSERT INTO lotes_chipa (id, codigo, produccion_id, amasada, dia) VALUES (?, ?, ?, ?, ?)', `l${i}`, lote, `p${i}`, i, ayer)
-        await p.sql("INSERT INTO lote_chipa_mp (lote_chipa_id, lote_mp_id) VALUES (?, 'mp-1')", `l${i}`)
+        await p.sql("INSERT INTO lotes_chipa (id, codigo, produccion_id, amasada, dia, sector) VALUES (?, ?, ?, ?, ?, 'chiperia')", `l${i}`, lote, `p${i}`, i, ayer)
+        await p.sql("INSERT INTO lote_mp_usos (produccion_id, lote_mp_id, cantidad) VALUES (?, 'mp-1', 0.001)", `p${i}`)
       }
       await p.sql(`INSERT INTO movimientos (id, sector, producto_id, lote, tipo, cantidad, usuario_id, fecha, dia, produccion_id)
                    VALUES (?, ?, ?, ?, 'produccion', 2, 'usr-admin', ?, ?, ?)`, `m${i}`, sector, producto, lote, fecha, ayer, `p${i}`)

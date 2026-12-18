@@ -1,5 +1,6 @@
-// E01, E05, E07: ingreso de materia prima, estado de cada lote (con bloqueo del administrador)
-// y lotes de chipa con lo que fue al horno, al congelador y lo que queda. Solo Chipería y el administrador.
+// E01, E05, E07: ingreso de materia prima, estado de cada lote (con bloqueo del administrador) y lotes de lo producido
+// con lo que fue a la venta, a los depósitos fríos y lo que queda. Sectores con lotes (Chipería, Chipitas, Panadería) y el
+// administrador. Lote de materia prima = lote del proveedor PPP-AAMMDD-N (Mati, 2026-12-18), sin vencimiento.
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { patch, post } from '../../cliente/api'
@@ -9,15 +10,11 @@ import { inicioDe } from '../../shared/permisos'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { IconoLotes } from '../../components/Iconos'
 import Volver from '../../components/Volver'
-import type { Alerta } from '../../shared/alertas'
 import { diaLegible, diaPY, sumarDias } from '../../shared/hora'
-import { cantidadConUnidad, DIAS_AVISO_VENCIMIENTO, textoUsoMP, type LoteChipa, type LoteMP, type Producto } from '../../shared/tipos'
+import { cantidadConUnidad, textoUsoMP, type LoteChipa, type LoteMP, type Producto, type Proveedor } from '../../shared/tipos'
 import '../../styles/lotes.css'
 import BotonIcono from '../../components/BotonIcono'
 
-/** Insumos de la planilla de chipas, si todavía no hay productos de materia prima cargados; el campo es libre. */
-const INSUMOS = ['Queso', 'Almidón', 'Harina', 'Leche', 'Huevo', 'Grasa']
-const UNIDADES = ['kg', 'g', 'l', 'unidades', 'bolsas']
 const POR_PAGINA = 20
 
 const formatoNumero = new Intl.NumberFormat('es-PY', { maximumFractionDigits: 2 })
@@ -33,29 +30,13 @@ export function leerCantidad(escrito: string): number | null {
   return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t)
 }
 
-/** Días de `desde` a `hasta` (AAAA-MM-DD). */
-const diasEntre = (desde: string, hasta: string) => Math.round((Date.parse(`${hasta}T12:00:00Z`) - Date.parse(`${desde}T12:00:00Z`)) / 86_400_000)
-
-export const vencido = (l: LoteMP, hoy = diaPY()) => l.vencimiento < hoy
-
-/** Vence dentro del plazo de aviso (E10), todavía sin vencer y con saldo para usar. */
-export const porVencer = (l: LoteMP, hoy = diaPY()) =>
-  !l.bloqueado && !l.agotado && l.vencimiento >= hoy && diasEntre(hoy, l.vencimiento) <= DIAS_AVISO_VENCIMIENTO
-
-/** Chips de estado: Disponible (con «Por vencer» si vence pronto), o Vencido, Bloqueado y Agotado (puede tener varios). */
+/** Chips de estado: Disponible, o Bloqueado y Agotado (puede tener los dos). */
 export function EstadoLoteMP({ lote }: { lote: LoteMP }) {
-  const hoy = diaPY()
   if (lote.disponible) {
-    return (
-      <span className="lot-estados">
-        <span className="lot-estado disponible">Disponible</span>
-        {porVencer(lote, hoy) && <span className="lot-estado porvencer">Por vencer</span>}
-      </span>
-    )
+    return <span className="lot-estados"><span className="lot-estado disponible">Disponible</span></span>
   }
   return (
     <span className="lot-estados">
-      {vencido(lote, hoy) && <span className="lot-estado vencido">Vencido</span>}
       {lote.bloqueado && <span className="lot-estado bloqueado">Bloqueado</span>}
       {lote.agotado && <span className="lot-estado agotado">Agotado</span>}
     </span>
@@ -77,7 +58,7 @@ export default function Lotes() {
       <Volver titulo="Materia prima y lotes" a={inicioDe(usuario.rol)} icono={<IconoLotes />} />
       {puede('lotes.ver')
         ? <PantallaLotes cargar={puede('lotes.cargar')} bloquear={puede('lotes.bloquear')} />
-        : <Aviso>Los lotes y la trazabilidad son solo de Chipería.</Aviso>}
+        : <Aviso>Los lotes y la trazabilidad son de Chipería, Chipitas y Panadería.</Aviso>}
     </>
   )
 }
@@ -86,47 +67,30 @@ function PantallaLotes({ cargar, bloquear }: { cargar: boolean; bloquear: boolea
   const lotesMP = useConsulta<LoteMP[]>('/lotes-mp')
   return (
     <>
-      <AlertasLotes />
       {cargar && (
         <>
           <h2>Ingresar materia prima</h2>
-          <p className="suave chico">Lo que se carga en Compras ya entra acá solo. Este formulario es para lo que llegó sin compra.</p>
-          <FormLoteMP existentes={lotesMP.datos ?? []} />
+          <p className="suave chico">
+            Lo que se carga en Compras ya entra acá solo, con el lote del proveedor (por ejemplo LAC-261218-1: proveedor, día y
+            número de factura del día). Este formulario es para lo que llegó sin compra.
+          </p>
+          <FormLoteMP />
         </>
       )}
       <h2>Lotes de materia prima</h2>
       <ConDatos consulta={lotesMP}>{(lotes) => <ListaLotesMP lotes={lotes} esAdmin={bloquear} />}</ConDatos>
-      <h2>Lotes de chipa</h2>
+      <h2>Lotes de producción</h2>
+      <p className="suave chico">CH Chipería, CS Chipitas, PN Panadería. Cocina y buffet no hace lotes.</p>
       <ListaLotesChipa />
     </>
   )
 }
 
-// ---------- Alertas de vencimiento (E10) ----------
-
-function AlertasLotes() {
-  const alertas = useConsulta<Alerta[]>('/lotes/alertas')
-  // Si no se pueden traer, no estorban: el listado de abajo ya marca cada lote.
-  if (!alertas.datos?.length) return null
-  return (
-    <section className="lot-alertas" aria-label="Avisos de vencimiento">
-      <ul>
-        {alertas.datos.map((a) => (
-          <li key={a.texto} className={a.tipo === 'lote_vencido' ? 'vencido' : 'por-vencer'}>
-            <strong>{a.tipo === 'lote_vencido' ? 'Vencido' : 'Por vencer'}</strong> {a.texto}
-          </li>
-        ))}
-      </ul>
-    </section>
-  )
-}
-
 // ---------- Ingreso (E01) ----------
 
-function FormLoteMP({ existentes }: { existentes: LoteMP[] }) {
-  const hoy = diaPY()
-  const vacio = { insumo: '', proveedor: '', numeroLote: '', cantidad: '', vencimiento: '' }
-  const [f, setF] = useState({ ...vacio, fechaIngreso: hoy, unidad: 'kg' })
+function FormLoteMP() {
+  const vacio = { productoId: '', proveedorId: '', cantidad: '' }
+  const [f, setF] = useState(vacio)
   const [aviso, setAviso] = useState<string | null>(null)
   const [errorLocal, setErrorLocal] = useState<string | null>(null)
   const guardar = useAccion((cuerpo: Record<string, unknown>) => post<LoteMP>('/lotes-mp', cuerpo))
@@ -137,89 +101,55 @@ function FormLoteMP({ existentes }: { existentes: LoteMP[] }) {
     guardar.limpiarError()
   }
 
-  // Sugerencias: los productos de materia prima (su lote suma al stock de materia prima, el mismo número que Depósitos
-  // y Reportes); si no hay, los insumos de la planilla. Proveedores del insumo elegido primero.
-  const productos = useConsulta<Producto[]>('/productos', { sector: 'chiperia' })
+  // Toda la materia prima, de cualquier sector: la leche va al pan, a la chipa y a la salsa (Mati, 2026-12-18).
+  const productos = useConsulta<Producto[]>('/productos', { sector: 'chiperia', materiaPrima: 'todas' })
+  const proveedores = useConsulta<Proveedor[]>('/proveedores')
   const materiasPrimas = (productos.datos ?? []).filter((p) => p.activo && p.tipo === 'materia_prima')
-  const deProducto = (nombre: string) => materiasPrimas.find((p) => p.nombre.trim().toLowerCase() === nombre.trim().toLowerCase())
-  const elegido = deProducto(f.insumo)
-  const insumos = materiasPrimas.length
-    ? materiasPrimas.map((p) => p.nombre)
-    : [...new Set([...INSUMOS, ...existentes.map((l) => l.insumo)])].slice(0, 8)
-  const proveedores = [...new Set([
-    ...existentes.filter((l) => l.insumo.toLowerCase() === f.insumo.trim().toLowerCase()).map((l) => l.proveedor),
-    ...existentes.map((l) => l.proveedor),
-  ])]
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
+  const elegido = materiasPrimas.find((p) => p.id === f.productoId)
+  const conCodigo = (proveedores.datos ?? []).filter((p) => p.activo && p.codigo)
+  const proveedor = conCodigo.find((p) => p.id === f.proveedorId)
+  const hoy = diaPY().slice(2).replaceAll('-', '')
+  const ejemplo = proveedor ? `${proveedor.codigo}-${hoy}-…` : `VAR-${hoy}`
 
   const enviar = async (e: FormEvent) => {
     e.preventDefault()
+    if (!f.productoId) return setErrorLocal('Elegí la materia prima.')
     const cantidad = leerCantidad(f.cantidad)
-    if (cantidad !== null && !Number.isFinite(cantidad)) return setErrorLocal('La cantidad tiene que ser un número, por ejemplo 25 o 12,5.')
-    const lote = await guardar.ejecutar({
-      insumo: f.insumo,
-      proveedor: f.proveedor,
-      numeroLote: f.numeroLote,
-      fechaIngreso: f.fechaIngreso,
-      cantidad,
-      unidad: f.unidad,
-      vencimiento: f.vencimiento,
-    })
+    if (cantidad === null) return setErrorLocal('Cargá la cantidad que ingresó.')
+    if (!Number.isFinite(cantidad)) return setErrorLocal('La cantidad tiene que ser un número, por ejemplo 25 o 12,5.')
+    const lote = await guardar.ejecutar({ productoId: f.productoId, proveedorId: f.proveedorId || null, cantidad })
     if (lote) {
-      setF((x) => ({ ...x, ...vacio }))
-      setAviso(`Listo: ${lote.descripcion} (${cantidadMP(lote)}) agregado.`)
+      setF(vacio)
+      setAviso(`Listo: ${lote.insumo}, lote ${lote.codigo} (${cantidadMP(lote)}).`)
     }
   }
 
-  const minimoVence = f.fechaIngreso > hoy ? f.fechaIngreso : hoy
   return (
     <form className="tarjeta lot-form" onSubmit={(e) => void enviar(e)} noValidate>
-      <div className="campo lot-ancho">
-        <label htmlFor="lot-insumo" className="lot-etiqueta">Insumo</label>
-        <div className="chips" role="group" aria-label="Insumos frecuentes">
-          {insumos.map((i) => (
-            <button type="button" key={i} className={`chip${f.insumo.trim().toLowerCase() === i.toLowerCase() ? ' activo' : ''}`}
-              aria-pressed={f.insumo.trim().toLowerCase() === i.toLowerCase()}
-              onClick={() => { const p = deProducto(i); cambiar(p ? { insumo: i, unidad: p.unidad } : { insumo: i }) }}>
-              {i}
-            </button>
-          ))}
-        </div>
-        <input id="lot-insumo" value={f.insumo} onChange={(e) => cambiar({ insumo: e.target.value })} placeholder="Elegí arriba o escribí otro" maxLength={60} />
-        {materiasPrimas.length > 0 && f.insumo.trim() !== '' && (
-          <span className="suave chico">
-            {elegido
-              ? 'Suma al stock de materia prima (se ve en Depósitos y Reportes).'
-              : 'Este insumo no está en Productos: el lote sirve para la trazabilidad, pero no suma al stock de materia prima.'}
-          </span>
-        )}
-      </div>
+      <label className="campo">
+        <span>Materia prima</span>
+        <select value={f.productoId} onChange={(e) => cambiar({ productoId: e.target.value })}>
+          <option value="">Elegí…</option>
+          {materiasPrimas.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+        </select>
+      </label>
       <label className="campo">
         <span>Proveedor</span>
-        <input value={f.proveedor} onChange={(e) => cambiar({ proveedor: e.target.value })} placeholder="Ej.: Lácteos Tatiana" list="lot-proveedores" maxLength={100} autoComplete="off" />
-        <datalist id="lot-proveedores">{proveedores.map((p) => <option key={p} value={p} />)}</datalist>
-      </label>
-      <label className="campo">
-        <span>N° de lote <span className="lot-opcional">(si el envase lo trae)</span></span>
-        <input value={f.numeroLote} onChange={(e) => cambiar({ numeroLote: e.target.value })} placeholder="Opcional" maxLength={60} autoComplete="off" />
-      </label>
-      <label className="campo">
-        <span>Fecha de ingreso</span>
-        <input type="date" value={f.fechaIngreso} max={hoy} onChange={(e) => cambiar({ fechaIngreso: e.target.value })} />
+        <select value={f.proveedorId} onChange={(e) => cambiar({ proveedorId: e.target.value })}>
+          <option value="">Sin proveedor (VAR)</option>
+          {conCodigo.map((p) => <option key={p.id} value={p.id}>{p.nombre} ({p.codigo})</option>)}
+        </select>
       </label>
       <div className="campo">
-        <label htmlFor="lot-cantidad" className="lot-etiqueta">Cantidad</label>
-        <div className="lot-cantidad">
-          <input id="lot-cantidad" type="text" inputMode="decimal" value={f.cantidad} placeholder="0"
-            onChange={(e) => cambiar({ cantidad: e.target.value })} autoComplete="off" />
-          <select aria-label="Unidad" value={f.unidad} onChange={(e) => cambiar({ unidad: e.target.value })}>
-            {UNIDADES.map((u) => <option key={u}>{u}</option>)}
-          </select>
-        </div>
+        <label htmlFor="lot-cantidad" className="lot-etiqueta">Cantidad{elegido ? ` (${elegido.unidad})` : ''}</label>
+        <input id="lot-cantidad" type="text" inputMode="decimal" value={f.cantidad} placeholder="0"
+          onChange={(e) => cambiar({ cantidad: e.target.value })} autoComplete="off" />
       </div>
-      <label className="campo">
-        <span>Vencimiento</span>
-        <input type="date" value={f.vencimiento} min={minimoVence} onChange={(e) => cambiar({ vencimiento: e.target.value })} />
-      </label>
+      <p className="suave chico lot-ancho">
+        Queda con el lote <strong>{ejemplo}</strong>
+        {proveedor ? ' (el número sigue a las facturas de hoy de ese proveedor; hasta 9 por día).' : ': todo lo que entra hoy sin proveedor comparte ese lote.'}
+      </p>
       <div className="lot-ancho">
         <Aviso>{errorLocal ?? guardar.error}</Aviso>
         <Aviso tipo="ok">{aviso}</Aviso>
@@ -233,11 +163,11 @@ function FormLoteMP({ existentes }: { existentes: LoteMP[] }) {
 
 // ---------- Lotes de materia prima (E07) ----------
 
-type Filtro = 'todos' | 'disponibles' | 'porVencer' | 'vencidos' | 'bloqueados' | 'agotados'
+type Filtro = 'todos' | 'disponibles' | 'bloqueados' | 'agotados'
 
 function ListaLotesMP({ lotes, esAdmin }: { lotes: LoteMP[]; esAdmin: boolean }) {
-  const hoy = diaPY()
   const [filtro, setFiltro] = useState<Filtro>('todos')
+  const [busca, setBusca] = useState('')
   const [cuantos, setCuantos] = useState(POR_PAGINA)
   const [confirmando, setConfirmando] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
@@ -245,17 +175,15 @@ function ListaLotesMP({ lotes, esAdmin }: { lotes: LoteMP[]; esAdmin: boolean })
 
   if (!lotes.length) return <p className="lot-vacio">Todavía no hay lotes de materia prima.</p>
 
+  const q = busca.trim().toLowerCase()
+  const buscados = q ? lotes.filter((l) => `${l.codigo} ${l.insumo} ${l.proveedor}`.toLowerCase().includes(q)) : lotes
   const grupos: Record<Filtro, LoteMP[]> = {
-    todos: lotes,
-    disponibles: lotes.filter((l) => l.disponible),
-    porVencer: lotes.filter((l) => porVencer(l, hoy)),
-    vencidos: lotes.filter((l) => vencido(l, hoy)),
-    bloqueados: lotes.filter((l) => l.bloqueado),
-    agotados: lotes.filter((l) => l.agotado),
+    todos: buscados,
+    disponibles: buscados.filter((l) => l.disponible),
+    bloqueados: buscados.filter((l) => l.bloqueado),
+    agotados: buscados.filter((l) => l.agotado),
   }
-  const nombres: Record<Filtro, string> = {
-    todos: 'Todos', disponibles: 'Disponibles', porVencer: 'Por vencer', vencidos: 'Vencidos', bloqueados: 'Bloqueados', agotados: 'Agotados',
-  }
+  const nombres: Record<Filtro, string> = { todos: 'Todos', disponibles: 'Disponibles', bloqueados: 'Bloqueados', agotados: 'Agotados' }
   const visibles = grupos[filtro]
 
   const confirmar = async (l: LoteMP) => {
@@ -263,13 +191,17 @@ function ListaLotesMP({ lotes, esAdmin }: { lotes: LoteMP[]; esAdmin: boolean })
     if (r) {
       setConfirmando(null)
       setAviso(r.bloqueado
-        ? `${r.descripcion} quedó bloqueado: ya no aparece para elegir al registrar chipas.`
+        ? `${r.descripcion} quedó bloqueado: ya no aparece para elegir al registrar producción.`
         : `${r.descripcion} quedó desbloqueado: vuelve a aparecer para elegir.`)
     }
   }
 
   return (
     <>
+      <label className="campo">
+        <span>Buscar</span>
+        <input value={busca} placeholder="Código (LAC-261218-1), materia prima o proveedor" onChange={(e) => { setBusca(e.target.value); setCuantos(POR_PAGINA) }} />
+      </label>
       <div className="lot-filtros" role="group" aria-label="Filtrar lotes por estado">
         {(Object.keys(grupos) as Filtro[]).map((k) => (
           <button key={k} type="button" className={`chip${filtro === k ? ' activo' : ''}`} aria-pressed={filtro === k}
@@ -283,38 +215,26 @@ function ListaLotesMP({ lotes, esAdmin }: { lotes: LoteMP[]; esAdmin: boolean })
         <p className="lot-vacio">No hay lotes {nombres[filtro].toLowerCase()}.</p>
       ) : (
         <table className="tabla lot-tabla">
-          <thead><tr><th>Lote</th><th className="lot-col-vence">Vence</th><th className="lot-col-estado">Estado</th></tr></thead>
+          <thead><tr><th>Lote</th><th className="lot-col-estado">Estado</th></tr></thead>
           <tbody>
             {visibles.slice(0, cuantos).map((l) => {
-              const faltan = diasEntre(hoy, l.vencimiento)
               const abierto = confirmando === l.id
-              const pronto = l.disponible && faltan <= DIAS_AVISO_VENCIMIENTO
-                ? (faltan === 0 ? 'vence hoy' : faltan === 1 ? 'vence mañana' : `faltan ${faltan} días`)
-                : null
               return [
                 <tr key={l.id} className={abierto ? 'lot-con-confirmacion' : ''}>
                   <td className={l.disponible ? '' : 'apagado'}>
-                    <strong>{l.insumo}</strong> · {l.proveedor}
+                    <strong className="lot-codigo">{l.codigo}</strong> · <strong>{l.insumo}</strong> · {l.proveedor}
                     <div className="lot-sub">
-                      {l.numeroLote ? `lote ${l.numeroLote} · ` : ''}{cantidadMP(l)} · ingresó {diaLegible(l.fechaIngreso)}{l.compraId ? ' con una compra' : ''}
+                      {cantidadMP(l)} · ingresó {diaLegible(l.fechaIngreso)}{l.compraId ? ' con una compra' : ' (cargado a mano)'}
                     </div>
                     <div className="lot-sub lot-uso">{usoLoteMP(l)}</div>
-                    {/* En el celular no hay columna «Vence»: va acá, debajo de los datos del lote. */}
-                    <div className="lot-vence-cel">
-                      Vence {diaLegible(l.vencimiento)}{pronto && <span className="lot-pronto"> · {pronto}</span>}
-                    </div>
                     <Link className="btn-discreto chico" to={enlaceTrazaMP(l.id)}>Ver trazabilidad</Link>
-                  </td>
-                  <td className={`lot-col-vence${l.disponible ? '' : ' apagado'}`}>
-                    {diaLegible(l.vencimiento)}
-                    {pronto && <div className="lot-sub lot-pronto">{faltan > 1 ? `en ${faltan} días` : pronto}</div>}
                   </td>
                   <td>
                     <EstadoLoteMP lote={l} />
-                    {esAdmin && !vencido(l, hoy) && !abierto && (
+                    {esAdmin && !abierto && (
                       <div>
                         <BotonIcono
-                          icono={l.bloqueado ? 'candadoAbierto' : 'candado'} texto={l.bloqueado ? `Desbloquear ${l.insumo} ${l.numeroLote}` : `Bloquear ${l.insumo} ${l.numeroLote}`} palabra={l.bloqueado ? 'Desbloquear' : 'Bloquear'}
+                          icono={l.bloqueado ? 'candadoAbierto' : 'candado'} texto={l.bloqueado ? `Desbloquear ${l.insumo} ${l.codigo}` : `Bloquear ${l.insumo} ${l.codigo}`} palabra={l.bloqueado ? 'Desbloquear' : 'Bloquear'}
                           tono={l.bloqueado ? 'positivo' : 'peligro'}
                           onClick={() => { setConfirmando(l.id); setAviso(null); cambiar.limpiarError() }}
                         />
@@ -324,10 +244,10 @@ function ListaLotesMP({ lotes, esAdmin }: { lotes: LoteMP[]; esAdmin: boolean })
                 </tr>,
                 abierto && (
                   <tr key={`${l.id}-confirmar`} className="lot-confirmar">
-                    <td colSpan={3}>
+                    <td colSpan={2}>
                       <p>
                         {l.bloqueado
-                          ? <>¿Desbloquear <strong>{l.descripcion}</strong>? Vuelve a aparecer para elegir al registrar chipas.</>
+                          ? <>¿Desbloquear <strong>{l.descripcion}</strong>? Vuelve a aparecer para elegir al registrar producción.</>
                           : <>¿Bloquear <strong>{l.descripcion}</strong>? Ya no se va a poder elegir para producir.</>}
                       </p>
                       <Aviso>{cambiar.error}</Aviso>
@@ -354,7 +274,7 @@ function ListaLotesMP({ lotes, esAdmin }: { lotes: LoteMP[]; esAdmin: boolean })
   )
 }
 
-// ---------- Lotes de chipa (E03–E05) ----------
+// ---------- Lotes de producción (E03–E05) ----------
 
 function ListaLotesChipa() {
   const hoy = diaPY()
@@ -376,17 +296,17 @@ function ListaLotesChipa() {
       </div>
       <ConDatos consulta={lotes}>
         {(lista) => lista.length === 0 ? (
-          <p className="lot-vacio">No hay lotes de chipa en estas fechas.</p>
+          <p className="lot-vacio">No hay lotes de producción en estas fechas.</p>
         ) : (
           <>
             <table className="tabla lot-tabla">
-              <thead><tr><th>Lote</th><th className="num">Horno</th><th className="num">Congelador</th><th className="num">Queda</th></tr></thead>
+              <thead><tr><th>Lote</th><th className="num">A la venta</th><th className="num">Guardado</th><th className="num">Queda</th></tr></thead>
               <tbody>
                 {lista.slice(0, cuantos).flatMap((l) => [
                   <tr key={l.id} className={`lot-fila-lote${l.stock === 0 ? ' apagado' : ''}`}>
                     <td>
                       <Link className="lot-codigo btn-discreto chico" to={enlaceTrazaLote(l.codigo)}>{l.codigo}</Link>
-                      <div className="lot-sub">{diaLegible(l.dia)} · amasada {l.amasada}</div>
+                      <div className="lot-sub">{diaLegible(l.dia)} · lote {l.amasada} del día</div>
                     </td>
                     <td className="num">{l.horno}</td>
                     <td className="num">{l.congelador}</td>

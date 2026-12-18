@@ -166,11 +166,13 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     const productos = await pedir<Producto[]>(tk.chipitas, 'GET', '/productos')
     expect(productos.body.length).toBeGreaterThan(0)
     expect(productos.body.filter((x) => x.tipo === 'elaborado').every((x) => x.sector === 'chipitas')).toBe(true)
-    // Tampoco puede cargar en el otro sector ni ver los lotes de Chipería.
+    // Tampoco puede cargar en el otro sector. Los lotes de materia prima son de todos los sectores con lotes (Mati,
+    // 2026-12-18); Cocina no hace lotes y no los ve.
     const ajeno = { turno: 'dia', items: [{ productoId: PAN, cocinado: 1, guardado: 0 }] }
     expect((await pedir(tk.chipitas, 'POST', '/producciones', { ...ajeno, sector: 'panaderia' })).status).toBe(403)
     expect((await pedir(tk.chipitas, 'POST', '/producciones', ajeno)).status).toBe(400)
-    expect((await pedir(tk.chipitas, 'GET', '/lotes-mp')).status).toBe(403)
+    expect((await pedir(tk.chipitas, 'GET', '/lotes-mp')).status).toBe(200)
+    expect((await pedir(tk.cocina, 'GET', '/lotes-mp')).status).toBe(403)
     // El administrador sí lo ve.
     const admin = await pedir<Produccion[]>(tk.admin, 'GET', '/producciones?sector=panaderia')
     expect(admin.body.map((x) => x.id)).toEqual([pan.body.id])
@@ -404,21 +406,23 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
 
   // ---------- E. Chipería y lotes ----------
 
-  it('E01 · un lote de harina con cantidad y vencimiento queda disponible para elegir', async () => {
-    const r = await pedir<LoteMP>(tk.chiperia, 'POST', '/lotes-mp', {
-      insumo: 'Harina', proveedor: 'Molinos del Sur', numeroLote: 'H-1014', fechaIngreso: DIA,
-      cantidad: 50, unidad: 'kg', vencimiento: sumarDias(DIA, 90),
-    })
+  it('E01 · un lote de harina con cantidad queda disponible para elegir, con el lote del proveedor', async () => {
+    // El lote es del proveedor (Mati, 2026-12-18): Molinos del Sur tiene el código MOL; su primer lote del día, MOL-261014-1.
+    const molinos = await pedir<{ id: string }>(tk.admin, 'POST', '/proveedores', { nombre: 'Molinos del Sur', codigo: 'MOL' })
+    expect(molinos.status).toBe(200)
+    await p.sql(`INSERT INTO productos (id, sector, nombre, unidad, activo, orden, categoria_id, tipo, subcategoria)
+      VALUES ('mp-harina', 'chiperia', 'Harina', 'kg', 1, 900, 'cat-materia-prima', 'materia_prima', '')`)
+    const r = await pedir<LoteMP>(tk.chiperia, 'POST', '/lotes-mp', { productoId: 'mp-harina', proveedorId: molinos.body.id, cantidad: 50 })
     expect(r.status).toBe(200)
     harina = r.body
-    expect(harina).toMatchObject({ cantidad: 50, unidad: 'kg', bloqueado: false, disponible: true, descripcion: 'Harina · Molinos del Sur · lote H-1014' })
+    expect(harina).toMatchObject({ codigo: 'MOL-261014-1', cantidad: 50, unidad: 'kg', bloqueado: false, disponible: true, descripcion: 'Harina · MOL-261014-1' })
     const disponibles = await pedir<LoteMP[]>(tk.chiperia, 'GET', '/lotes-mp?disponibles=1')
     expect(disponibles.body.map((l) => l.id)).toContain(harina.id)
   })
 
   it('E02 · las chipas registradas eligiendo ese lote quedan ligadas a la harina', async () => {
     const items = [{ productoId: CHIPA, cocinado: 200, guardado: 300, depositoId: 'frio' }]
-    expect((await pedir(tk.chiperia, 'POST', '/producciones', { turno: 'dia', items })).status).toBe(400)
+    expect((await pedir(tk.chiperia, 'POST', '/producciones', { turno: 'dia', items, lotesMP: [] })).status).toBe(400)
     const r = await pedir<Produccion>(tk.chiperia, 'POST', '/producciones', { turno: 'dia', items, lotesMP: [{ id: harina.id, cantidad: 1 }] })
     expect(r.status).toBe(200)
     chipas = r.body
@@ -439,7 +443,7 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
   it('E04 · se guardan 200 chipas al horno y 300 al congelador', async () => {
     expect(chipas.items).toEqual([{ productoId: CHIPA, productoNombre: 'Chipa tradicional', cocinado: 200, guardado: 300, depositoId: 'frio', depositoVentaId: 'venta' }])
     const lotes = await pedir<LoteChipa[]>(tk.chiperia, 'GET', `/lotes-chipa?desde=${DIA}&hasta=${DIA}`)
-    expect(lotes.body.map((l) => [l.codigo, l.horno, l.congelador, l.stock])).toEqual([[lote, 200, 300, 300]])
+    expect(lotes.body.filter((l) => l.sector === 'chiperia').map((l) => [l.codigo, l.horno, l.congelador, l.stock])).toEqual([[lote, 200, 300, 300]])
   })
 
   it('E05 · enviar 100 chipas de ese lote indica el lote y el stock del lote baja a 200', async () => {
@@ -609,6 +613,8 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     // Stock por depósito: lo del horno quedó en Venta frente (todavía no hubo ventas de caja).
     expect(rep.stock.map((f) => [f.sector, f.productoNombre, f.total, f.porDeposito])).toEqual([
       ['chiperia', 'Chipa tradicional', 400, { frio: 200, venta: 200 }],
+      // La harina del lote MOL-261014-1 (50 kg) menos el kilo que usó la amasada.
+      ['chiperia', 'Harina', 49, { materia_prima: 49 }],
       ['panaderia', 'Pan felipe', 40, { venta: 40 }],
       // Lo usado en las dos cargas sin lotes (la materia prima que agrega tests/ayuda.ts).
       ['panaderia', 'Materia prima de prueba', -2, { materia_prima: -2 }],
@@ -624,13 +630,17 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     ])
     expect(rep.salidas.map((f) => [f.sector, f.tipo, f.cantidad])).toEqual([
       ['chiperia', 'envio', 100],
+      ['chiperia', 'produccion', 1], // el kilo de harina del lote MOL-261014-1
       ['panaderia', 'produccion', 2],
       ['cocina', 'salida_venta', 3],
       ['cocina', 'envio', 2],
       ['cocina', 'merma', 1],
     ])
-    expect(rep.lotesChipa.map((l) => [l.codigo, l.horno, l.congelador, l.stock, l.lotesMP.map((m) => m.descripcion)])).toEqual([
+    // Panadería también hace lotes (PN) desde el 2026-12-18.
+    expect(rep.lotesChipa.map((l) => [l.codigo, l.horno, l.congelador, l.stock, l.lotesMP.map((m) => m.descripcion)])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0])))).toEqual([
       [lote, 200, 300, 200, [harina.descripcion]],
+      ['PN-261014-1', 40, 0, 0, []],
     ])
     expect(rep.totales).toMatchObject({
       cargasProduccion: 3, unidadesCocinadas: 287, unidadesGuardadas: 308, unidadesEnviadas: 102,

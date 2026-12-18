@@ -394,16 +394,15 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
   })
   const nombreSector = sectores.find((s) => s.id === d.sector)?.nombre ?? d.sector
   // Lo comprado no es de un sector: lo usan los que tienen habilitada su categoría. Por dentro el producto guarda un
-  // sector igual (el libro de stock lo pide): para la materia prima, uno con lotes si lleva lote de materia prima
-  // (Chipería) y uno sin lotes si no; para la venta directa, uno sin lotes.
+  // sector igual (el libro de stock lo pide): para la materia prima, uno con lotes (toda la materia prima entra con el
+  // lote del proveedor, Mati 2026-12-18; así Depósitos la muestra por lote); para la venta directa, uno sin lotes.
   const conLotes = sectores.find((s) => s.conLotes)?.id
   const sinLotes = sectores.find((s) => !s.conLotes)?.id
   const sectorAlGuardar = (x: Datos): SectorId => {
     if (x.tipo === 'elaborado') return x.sector
-    if (x.tipo === 'materia_prima' && x.conLote) return conLotes ?? x.sector
+    if (x.tipo === 'materia_prima') return conLotes ?? x.sector
     return sinLotes ?? x.sector
   }
-  const llevaLote = original ? !!sectores.find((s) => s.id === original.sector)?.conLotes : d.conLote
 
   /** Foto: undefined = sin cambios; null = quitarla; texto = foto nueva ya achicada. */
   const [foto, setFoto] = useState<string | null | undefined>(undefined)
@@ -470,20 +469,12 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
               </select>
             </label>
           ))}
-          {d.tipo === 'materia_prima' && (original ? (
+          {d.tipo === 'materia_prima' && (
             <div className="campo">
               <span>Lote de materia prima</span>
-              <p className="prod-fijo" title="No se cambia después de crearla">{llevaLote ? 'Lleva lote' : 'Sin lote'}</p>
+              <p className="prod-fijo">Entra con el lote del proveedor (ej. LAC-261218-1)</p>
             </div>
-          ) : (
-            <label className="campo">
-              <span>Lote de materia prima</span>
-              <select value={d.conLote ? 'si' : 'no'} onChange={(e) => set({ conLote: e.target.value === 'si' })}>
-                <option value="si">Lleva lote (para la trazabilidad de Chipería)</option>
-                <option value="no">Sin lote</option>
-              </select>
-            </label>
-          ))}
+          )}
           <label className="campo">
             <span>Código <span className="opcional">opcional</span></span>
             <input value={d.codigo} onChange={(e) => set({ codigo: e.target.value })} maxLength={30} />

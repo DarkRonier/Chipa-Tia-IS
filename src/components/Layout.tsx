@@ -9,7 +9,7 @@ import { NOMBRE_ROL, veTodosLosSectores } from '../shared/permisos'
 import { SECTOR_IDS, type Sector, type SectorId } from '../shared/tipos'
 import '../styles/lateral.css'
 
-const SectorActivo = createContext<Sector>({ id: 'chiperia', nombre: 'Chipería', conLotes: true })
+const SectorActivo = createContext<Sector>({ id: 'chiperia', nombre: 'Chipería', conLotes: true, prefijoLote: 'CH' })
 const ElegirSector = createContext<(s: SectorId) => void>(() => undefined)
 
 /**
@@ -62,7 +62,7 @@ export default function Layout() {
   const propio = productor ? id : null
   // Cada pedido a la API dice en qué sector trabaja el productor (se fija antes de que las pantallas pidan nada).
   fijarSectorPedido(propio)
-  const sector: Sector = sectores.lista.find((s) => s.id === id) ?? { id, nombre: '', conLotes: id === 'chiperia' }
+  const sector: Sector = sectores.lista.find((s) => s.id === id) ?? { id, nombre: '', conLotes: id !== 'cocina', prefijoLote: null }
   const misSectores = productor ? sectores.lista.filter((s) => usuario.sectores.includes(s.id)) : sectores.lista
   const grupos = menuDe(usuario, sector.conLotes, misSectores)
   const enVistaDeSector = esVistaDeSector(pathname)

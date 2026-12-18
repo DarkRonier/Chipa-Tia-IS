@@ -173,7 +173,10 @@ export interface Incidencia {
 export interface Sector {
   id: SectorId
   nombre: string
+  /** El sector hace lotes de lo que produce (tiene prefijo). */
   conLotes: boolean
+  /** Prefijo del lote de lo producido: CH, CS, PN; null = sin lote (Cocina y buffet). */
+  prefijoLote: string | null
 }
 
 export interface Usuario {
@@ -273,23 +276,28 @@ export interface Sucursal {
   activo: boolean
 }
 
+/**
+ * Un producto dentro de un lote de proveedor (Mati, 2026-12-18): el código PPP-AAMMDD-N lo comparten todos los
+ * productos de la misma factura del proveedor en el día; sin proveedor, VAR-AAMMDD. Sin vencimiento.
+ */
 export interface LoteMP {
   id: string
+  /** LAC-261218-1, VAR-261218. */
+  codigo: string
   insumo: string
   proveedor: string
-  numeroLote: string
+  proveedorId: string | null
   fechaIngreso: string
   cantidad: number
   unidad: string
-  vencimiento: string
   bloqueado: boolean
-  /** Lo que las amasadas ya usaron de este lote (E03), en su misma unidad. Los usos sin cantidad (anteriores) no cuentan. */
+  /** Lo que las producciones ya usaron de este lote, en su misma unidad. */
   consumido: number
   /** Lo que queda: cantidad menos consumido, nunca negativo. */
   saldo: number
   /** Sin saldo: se usó todo. Sigue visible en el historial pero no se puede elegir. */
   agotado: boolean
-  /** Vencido, bloqueado o agotado: no se puede elegir para producir (E07). */
+  /** Bloqueado o agotado: no se puede elegir para producir (E07). */
   disponible: boolean
   descripcion: string
   creadoEn: string
@@ -307,9 +315,6 @@ export interface UsoLoteMP {
   unidad: string
 }
 
-/** Con cuántos días de anticipación se avisa que un lote de materia prima está por vencer (E10). */
-export const DIAS_AVISO_VENCIMIENTO = 7
-
 const formatoCantidadMP = new Intl.NumberFormat('es-PY', { maximumFractionDigits: 2 })
 
 /** "12,5 kg". */
@@ -324,6 +329,8 @@ export interface LoteChipa {
   produccionId: string | null
   amasada: number
   dia: string
+  /** Sector que lo produjo (CH Chipería, CS Chipitas, PN Panadería). */
+  sector: SectorId
   horno: number
   congelador: number
   /** Lo que queda guardado de este lote (en los almacenes; no cuenta lo que está en venta). */
@@ -794,6 +801,8 @@ export interface Categoria {
 export interface Proveedor {
   id: string
   nombre: string
+  /** 3 letras para sus lotes de materia prima (LAC-261218-1). Vacío = todavía sin código (no se le puede comprar materia prima). */
+  codigo: string
   ruc: string
   telefono: string
   notas: string
@@ -885,8 +894,9 @@ export interface PedidoCompraItem {
   detalle?: string | null
   cantidad: number
   precioUnitario: number
+  /** Se ignora: la materia prima entra con el lote del proveedor del día (PPP-AAMMDD-N). */
   lote?: string | null
-  /** Obligatorio en la materia prima de Chipería (`ProductoCompra.loteMP`): crea su lote de materia prima. */
+  /** Se ignora (el vencimiento quedó fuera de alcance). */
   vencimiento?: string | null
   /** Venta directa: depósito de venta en el que entra (uno de `ProductoCompra.depositosVenta`). Vacío = el de por defecto. */
   depositoId?: string | null
@@ -908,8 +918,9 @@ export interface ProductoCompra {
   nombre: string
   unidad: string
   codigo: string
+  /** Igual que loteMP (se mantiene por compatibilidad). */
   conLotes: boolean
-  /** Materia prima de un sector con lotes: al comprarla se crea su lote de materia prima, con vencimiento obligatorio. */
+  /** Materia prima: al comprarla entra con el lote del proveedor del día (PPP-AAMMDD-N). */
   loteMP: boolean
   tipo: TipoProducto
   categoriaId: string | null

@@ -100,8 +100,8 @@ describe('consultas por pedido con muchos registros', () => {
       const prod = `prod-lote-${i}`
       await p.sql(`INSERT INTO producciones (id, sector, usuario_id, fecha, dia, turno) VALUES (?, 'chiperia', 'usr-chiperia', ?, ?, 'dia')`, prod, `${hoy}T12:00:00.000Z`, hoy)
       await p.sql('INSERT INTO produccion_items (produccion_id, producto_id, cocinado, guardado) VALUES (?, ?, 5, 7)', prod, CHIPA)
-      await p.sql('INSERT INTO lotes_chipa (id, codigo, produccion_id, amasada, dia) VALUES (?, ?, ?, ?, ?)', `lc-${i}`, `LOTE-${i}`, prod, i + 1, hoy)
-      await p.sql('INSERT INTO lote_chipa_mp (lote_chipa_id, lote_mp_id) VALUES (?, ?)', `lc-${i}`, 'mp-masivo')
+      await p.sql("INSERT INTO lotes_chipa (id, codigo, produccion_id, amasada, dia, sector) VALUES (?, ?, ?, ?, ?, 'chiperia')", `lc-${i}`, `LOTE-${i}`, prod, i + 1, hoy)
+      await p.sql('INSERT INTO lote_mp_usos (produccion_id, lote_mp_id, cantidad) VALUES (?, ?, 0.01)', prod, 'mp-masivo')
     }))
     const cuenta = contarConsultas(p)
     const r = await p.pedir<LoteChipa[]>(chiperia, 'GET', '/lotes-chipa')
