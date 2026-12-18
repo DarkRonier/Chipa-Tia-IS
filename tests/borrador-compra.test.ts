@@ -74,12 +74,12 @@ describe('borrador de la compra en curso', () => {
   })
 
   it('al volver a entrar con una compra sin guardar, va a «Nueva compra»; si no, a su inicio', () => {
-    expect(destinoAlEntrar({ id: 'usr-cocina', rol: 'cocina' })).toBe('/')
+    expect(destinoAlEntrar({ id: 'usr-cocina', rol: 'productor', sectores: ['cocina'] })).toBe('/')
     guardarBorradorCompra(claveBorradorCompra('usr-cocina'), compra)
-    expect(destinoAlEntrar({ id: 'usr-cocina', rol: 'cocina' })).toBe('/compras/nueva')
+    expect(destinoAlEntrar({ id: 'usr-cocina', rol: 'productor', sectores: ['cocina'] })).toBe('/compras/nueva')
     // Es de cada usuario.
     expect(destinoAlEntrar({ id: 'usr-supervisor', rol: 'supervisor' })).toBe('/')
     // Quien ya no puede cargar compras (le cambiaron el rol) va a su inicio.
-    expect(destinoAlEntrar({ id: 'usr-cocina', rol: 'cajero' })).toBe('/')
+    expect(destinoAlEntrar({ id: 'usr-cocina', rol: 'vendedor', puntos: ['frente'] })).toBe('/')
   })
 })

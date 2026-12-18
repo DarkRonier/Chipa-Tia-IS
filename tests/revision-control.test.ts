@@ -2,13 +2,14 @@
 // super-administrador (I8), los cuatro «a definir» del mapa de funciones, avisos del sector (M3), registro de cambios en
 // palabras (M4), historial del sector (M9), textos (M10), temperatura una sola vez en el Resumen (M11) y la máquina de
 // un depósito frío (M13).
+import { PERFILES, q } from './quien'
 import { describe, expect, it } from 'vitest'
 import { describirCambio } from '../src/cliente/registroCambios'
 import { maquinasConAvisoDeTemperatura, type Alerta } from '../src/shared/alertas'
 import { diaPY, sumarDias } from '../src/shared/hora'
 import { MINUTOS_CORRECCION_PROPIA, puede, puedeCorregirPropia, veAdministracion } from '../src/shared/permisos'
 import {
-  ROLES, nombreSalida, type Auditoria, type Incidencia, type LoteMP, type Movimiento, type Produccion, type Producto, type Reporte,
+  nombreSalida, type Auditoria, type Incidencia, type LoteMP, type Movimiento, type Produccion, type Producto, type Reporte,
   type ResumenCorreo, type StockFila, type Venta,
 } from '../src/shared/tipos'
 import { nuevaPrueba, type Prueba } from './ayuda'
@@ -39,7 +40,7 @@ async function quesoUsado(p: Prueba, admin: string) {
 describe('reportes (I1, I2, I3, C2)', () => {
   it('I1: una venta anulada no cuenta como vendida', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     await p.pedir(admin, 'PATCH', `/productos/${EMPANADA}`, { precioVenta: 5000 })
     const ajuste = await p.pedir(admin, 'POST', '/ajustes', { sector: 'cocina', tipo: 'stock_inicial', productoId: EMPANADA, cantidad: 20, motivo: 'Inicial', depositoId: 'venta' })
     expect(ajuste.status).toBe(200)
@@ -57,7 +58,7 @@ describe('reportes (I1, I2, I3, C2)', () => {
 
   it('I2 y C2: la materia prima va aparte, con su unidad, y da el mismo número en Depósitos, Reportes y Lotes', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const { queso } = await quesoUsado(p, admin)
     const r = await reporteDeHoy(p, admin)
 
@@ -80,7 +81,7 @@ describe('reportes (I1, I2, I3, C2)', () => {
 
   it('I3: «Máquinas con fallas» trae las fallas e incidencias sin resolver, también en el correo', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const sup = await p.entrar('supervisor')
     const falla = await p.pedir<Incidencia>(sup, 'POST', '/incidencias', { maquinaId: 'maq-cocina-1', tipo: 'falla', descripcion: 'Hace ruido el motor' })
     expect(falla.status).toBe(200)
@@ -103,16 +104,16 @@ describe('reportes (I1, I2, I3, C2)', () => {
 
 describe('permisos por URL y en la API (I6)', () => {
   it('las pantallas de /admin son solo de administrador y supervisor; el historial nunca de las cajas', () => {
-    for (const rol of ROLES) expect(veAdministracion(rol), rol).toBe(rol === 'admin' || rol === 'supervisor')
-    for (const rol of ROLES) {
-      expect(puede(rol, 'historial.ver'), rol).toBe(rol !== 'cajero' && rol !== 'caja_comedor')
-      expect(puede(rol, 'limpieza.controlar'), rol).toBe(rol === 'admin' || rol === 'supervisor')
+    for (const rol of PERFILES) expect(veAdministracion(q(rol)), rol).toBe(rol === 'admin' || rol === 'dev' || rol === 'supervisor')
+    for (const rol of PERFILES) {
+      expect(puede(q(rol), 'historial.ver'), rol).toBe(rol !== 'cajero' && rol !== 'caja_comedor')
+      expect(puede(q(rol), 'limpieza.controlar'), rol).toBe(rol === 'admin' || rol === 'dev' || rol === 'supervisor')
     }
   })
 
   it('la API: las cajas no leen movimientos y un sector no ve los de otro aunque pida todos', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     await p.pedir(admin, 'POST', '/ajustes', { sector: 'cocina', tipo: 'stock_inicial', productoId: EMPANADA, cantidad: 5, motivo: 'Inicial' })
     expect((await p.pedir(await p.entrar('cajero'), 'GET', '/movimientos')).status).toBe(403)
     const chiperia = await p.entrar('chiperia')
@@ -128,11 +129,11 @@ describe('permisos por URL y en la API (I6)', () => {
 describe('modo super-administrador (I8)', () => {
   it('el error no explica cómo activarlo; sigue con la contraseña del administrador', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const r = await p.pedir(admin, 'POST', '/depositos', { nombre: 'Cámara 9' })
     expect(r.status).toBe(403)
-    expect(r.body.error.mensaje).toBe('Esto lo hace solo el super-administrador.')
-    expect((await p.pedir(admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
+    expect(r.body.error.mensaje).toBe('Esto lo hace solo el usuario Dev.')
+    admin = await p.entrar('dev')
     expect((await p.pedir(admin, 'POST', '/depositos', { nombre: 'Cámara 9' })).status).toBe(200)
   })
 })
@@ -153,8 +154,8 @@ describe('los «a definir» del mapa de funciones', () => {
   })
 
   it('b) la merma la registran el administrador y el supervisor (Mati, 10/12); los ajustes libres, solo el administrador', async () => {
-    for (const rol of ROLES) expect(puede(rol, 'stock.ajustar'), rol).toBe(rol === 'admin')
-    for (const rol of ROLES) expect(puede(rol, 'stock.merma'), rol).toBe(rol === 'admin' || rol === 'supervisor')
+    for (const rol of PERFILES) expect(puede(q(rol), 'stock.ajustar'), rol).toBe(rol === 'admin' || rol === 'dev')
+    for (const rol of PERFILES) expect(puede(q(rol), 'stock.merma'), rol).toBe(rol === 'admin' || rol === 'dev' || rol === 'supervisor')
     const p = await nuevaPrueba()
     const merma = { sector: 'cocina', productoId: EMPANADA, tipo: 'merma', cantidad: 1, motivo: 'Se cayó' }
     expect((await p.pedir(await p.entrar('cocina'), 'POST', '/ajustes', merma)).status).toBe(403)
@@ -186,9 +187,9 @@ describe('los «a definir» del mapa de funciones', () => {
     expect(puedeCorregirPropia(carga, 'u2', ahora)).toBe(false)
     expect(puedeCorregirPropia({ ...carga, fecha: '2026-12-10T12:30:00.000Z' }, 'u1', ahora)).toBe(false)
     expect(puedeCorregirPropia({ ...carga, dia: '2026-12-09' }, 'u1', ahora)).toBe(false)
-    expect(puede('admin', 'produccion.corregir')).toBe(true)
-    expect(puede('cocina', 'produccion.corregir')).toBe(false)
-    expect(puede('supervisor', 'produccion.corregir_propia')).toBe(false)
+    expect(puede(q('admin'), 'produccion.corregir')).toBe(true)
+    expect(puede(q('cocina'), 'produccion.corregir')).toBe(false)
+    expect(puede(q('supervisor'), 'produccion.corregir_propia')).toBe(false)
   })
 
   it('d) el supervisor ve el reporte de producción sin montos y no el detallado', async () => {
@@ -205,7 +206,7 @@ describe('los «a definir» del mapa de funciones', () => {
 describe('menores', () => {
   it('M3: en la vista de un sector, el administrador ve solo los avisos de ese sector', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     await p.pedir(admin, 'POST', '/gastos-fijos', { nombre: 'Alquiler del local', categoria: 'Alquiler', importe: 1_000_000, diaDelMes: 1 })
     await p.pedir(await p.entrar('supervisor'), 'POST', '/incidencias', { maquinaId: 'maq-cocina-1', tipo: 'falla', descripcion: 'x' })
     const general = (await p.pedir<Alerta[]>(admin, 'GET', '/alertas')).body.map((a) => a.tipo)
@@ -242,7 +243,7 @@ describe('menores', () => {
 
   it('M9: el historial de un sector no trae las ventas ni mermas de lo comprado que movió otro', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const [{ id: bebidas }] = await p.sql<{ id: string }>("SELECT id FROM categorias WHERE lower(nombre) = 'bebidas'")
     const agua = (await p.pedir<Producto>(admin, 'POST', '/productos', { sector: 'cocina', nombre: 'Agua 500 ml', tipo: 'reventa', categoriaId: bebidas, precioVenta: 5000 })).body
     // El administrador carga agua en Venta frente (no es de Chipería); Chipería compra agua (sí).
@@ -258,7 +259,7 @@ describe('menores', () => {
 
   it('M10: al cargar un egreso sin categoría se dice cuáles hay', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const r = await p.pedir(admin, 'POST', '/ie', { tipo: 'egreso', concepto: 'Factura de la ANDE', categoria: '', importe: 100000, medio: 'efectivo' })
     expect(r.status).toBe(400)
     expect(r.body.error.mensaje).toMatch(/^Elegí una categoría: Servicios \(luz, agua, internet\), Alquiler, .*Otros gastos\.$/)
@@ -275,7 +276,7 @@ describe('menores', () => {
 
   it('M13: a un depósito frío solo se le vincula una heladera, un freezer o una cámara', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const maquinas = (await p.pedir<{ id: string; tipo: string; nombre: string }[]>(admin, 'GET', '/maquinas')).body
     const horno = maquinas.find((m) => m.tipo === 'otra')!
     const freezer = maquinas.find((m) => m.tipo === 'congelador')!

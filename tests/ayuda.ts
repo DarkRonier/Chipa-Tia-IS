@@ -22,8 +22,8 @@ export interface Respuesta<T = any> {
 export interface Prueba {
   d1: D1SqlJs
   env: Env
-  /** Pedido a la API. `token` null = sin sesión. */
-  pedir<T = any>(token: string | null, metodo: string, ruta: string, cuerpo?: unknown): Promise<Respuesta<T>>
+  /** Pedido a la API. `token` null = sin sesión. `cabeceras`: por ejemplo { 'X-Sector': 'panaderia' } (productor). */
+  pedir<T = any>(token: string | null, metodo: string, ruta: string, cuerpo?: unknown, cabeceras?: Record<string, string>): Promise<Respuesta<T>>
   /** Entra con un usuario de la demo (contraseña 1234) y devuelve el token. */
   entrar(usuario: string, clave?: string): Promise<string>
   /** Consulta directa a la base. */
@@ -41,8 +41,8 @@ export async function nuevaPrueba(env: Partial<Env> = {}): Promise<Prueba> {
   const d1 = await crearBaseDemo(sql, await plantilla)
   const app = crearApp()
   const entorno: Env = { DB: d1, ...env }
-  const pedir = async (token: string | null, metodo: string, ruta: string, cuerpo?: unknown) => {
-    const headers: Record<string, string> = {}
+  const pedir = async (token: string | null, metodo: string, ruta: string, cuerpo?: unknown, cabeceras?: Record<string, string>) => {
+    const headers: Record<string, string> = { ...cabeceras }
     if (token) headers.Authorization = `Bearer ${token}`
     if (cuerpo !== undefined) headers['Content-Type'] = 'application/json'
     const r = await app.fetch(

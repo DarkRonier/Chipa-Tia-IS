@@ -255,7 +255,7 @@ describe('caja del comedor junto a la del frente', () => {
     const [BUFFET, ASADOS] = PRODUCTOS_KILO
     for (const id of [BUFFET, ASADOS]) ok(await p.pedir(admin, 'PATCH', `/productos/${id}`, { precioVenta: 60_000 }))
     ok(await p.pedir(admin, 'POST', '/ajustes', { sector: 'cocina', tipo: 'stock_inicial', productoId: gaseosa.id, cantidad: 10, motivo: 'Inicial', depositoId: 'comedor' }))
-    await p.sql("UPDATE sesiones SET super_hasta = ? WHERE usuario_id = 'usr-admin'", new Date(Date.now() + 600_000).toISOString())
+    await p.sql("UPDATE usuarios SET rol = 'dev' WHERE id = 'usr-admin'") // lo que antes era el modo super-administrador
     const mesa = ok(await p.pedir<Mesa>(admin, 'POST', '/mesas', { nombre: 'Mesa 1' }))
     const comedor = await p.entrar('comedor')
     ok(await p.pedir(comedor, 'POST', '/caja/abrir', { fondoInicial: 50_000 }))

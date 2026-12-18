@@ -6,8 +6,8 @@ import '../styles/iconos.css'
 
 /** Sin `a`, vuelve al inicio del sector (sectores y administrador) o al inicio propio del rol (supervisor). */
 export default function Volver({ titulo, a, icono, accion }: { titulo: string; a?: string; icono?: ReactNode; accion?: ReactNode }) {
-  const { rol } = useUsuario()
-  a ??= entraASector(rol) ? '/sector' : inicioDe(rol)
+  const u = useUsuario()
+  a ??= entraASector(u) ? '/sector' : inicioDe(u.rol)
   return (
     <div className="titulo">
       <Link to={a} className="volver" aria-label="Volver"><Flecha /></Link>

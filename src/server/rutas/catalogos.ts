@@ -13,7 +13,8 @@ import { leerDepositos } from '../consultas'
 import { nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1, ValorSQL } from '../entorno'
 import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
-import { esSector, requiere, sectorPara, soloSuper, tienePermiso } from '../sesion'
+import { esSector, requiere, sectorPara, soloDev, tienePermiso } from '../sesion'
+import { esDev } from '../../shared/permisos'
 import { sqlDelSector } from '../productosDelSector'
 
 const soloAdmin = requiere('catalogos.editar', 'Solo el administrador puede hacer esto.')
@@ -330,8 +331,8 @@ rutasCatalogos.get('/maquinas', async (c) => {
   return c.json<Maquina[]>(filas.map(aMaquina))
 })
 
-// Agregar una máquina es del super-administrador (Mati, 2026-11-21), igual que desactivarla o reactivarla.
-rutasCatalogos.post('/maquinas', soloAdmin, soloSuper, async (c) => {
+// Agregar una máquina es del usuario Dev (Mati, 2026-11-21), igual que desactivarla o reactivarla.
+rutasCatalogos.post('/maquinas', soloAdmin, soloDev, async (c) => {
   const b = await cuerpo(c)
   const db = c.env.DB
   const sector = sectorPara(c.get('usuario'), b.sector, true)
@@ -365,8 +366,8 @@ rutasCatalogos.patch('/maquinas/:id', soloAdmin, async (c) => {
   if (b.nombre !== undefined) despues.nombre = texto(b.nombre, 'el nombre de la máquina', { max: 80 })
   if (b.tipo !== undefined) despues.tipo = tipoMaquina(b.tipo)
   if (b.activo !== undefined) despues.activo = booleano(b.activo, 'activo')
-  if (despues.activo !== antes.activo && !c.get('usuario').superHasta) {
-    throw prohibido('Desactivar o reactivar una máquina lo hace solo el super-administrador.')
+  if (despues.activo !== antes.activo && !esDev(c.get('usuario'))) {
+    throw prohibido('Desactivar o reactivar una máquina lo hace solo el usuario Dev.')
   }
   // El rango se valida completo con lo que llega y lo que ya tenía.
   Object.assign(despues, rango(
@@ -568,8 +569,8 @@ rutasCatalogos.get('/sucursales', async (c) => {
   return c.json<Sucursal[]>(filas.map(aSucursal))
 })
 
-// Sucursales nuevas: solo el super-administrador (Mati, 2026-11-21).
-rutasCatalogos.post('/sucursales', soloAdmin, soloSuper, async (c) => {
+// Sucursales nuevas: solo el usuario Dev (Mati, 2026-11-21).
+rutasCatalogos.post('/sucursales', soloAdmin, soloDev, async (c) => {
   const b = await cuerpo(c)
   const db = c.env.DB
   const nombre = texto(b.nombre, 'el nombre de la sucursal', { max: 80 })
@@ -592,9 +593,9 @@ rutasCatalogos.patch('/sucursales/:id', soloAdmin, async (c) => {
   const despues: Sucursal = { ...antes }
   if (b.nombre !== undefined) despues.nombre = texto(b.nombre, 'el nombre de la sucursal', { max: 80 })
   if (b.activo !== undefined) despues.activo = booleano(b.activo, 'activo')
-  // Dar de baja o volver a activar una sucursal es como borrarla o crearla: solo el super-administrador.
-  if (despues.activo !== antes.activo && !c.get('usuario').superHasta) {
-    throw prohibido('Esto lo hace solo el super-administrador.')
+  // Dar de baja o volver a activar una sucursal es como borrarla o crearla: solo el usuario Dev.
+  if (despues.activo !== antes.activo && !esDev(c.get('usuario'))) {
+    throw prohibido('Esto lo hace solo el usuario Dev.')
   }
   if (despues.nombre !== antes.nombre) await sucursalSinRepetir(db, despues.nombre, antes.id)
   await db.batch([
@@ -606,9 +607,9 @@ rutasCatalogos.patch('/sucursales/:id', soloAdmin, async (c) => {
   return c.json<Sucursal>(despues)
 })
 
-// Borrar una sucursal: solo el super-administrador. Si ya se le envió algo queda guardada (dada de baja) para el
+// Borrar una sucursal: solo el usuario Dev. Si ya se le envió algo queda guardada (dada de baja) para el
 // historial; si no, se borra del todo.
-rutasCatalogos.delete('/sucursales/:id', soloAdmin, soloSuper, async (c) => {
+rutasCatalogos.delete('/sucursales/:id', soloAdmin, soloDev, async (c) => {
   const db = c.env.DB
   const fila = await una<FilaSucursal>(db, 'SELECT id, nombre, activo FROM sucursales WHERE id = ?', c.req.param('id'))
   if (!fila) throw noEncontrado('No se encontró esa sucursal.')
@@ -624,7 +625,7 @@ rutasCatalogos.delete('/sucursales/:id', soloAdmin, soloSuper, async (c) => {
 
 // ---------- Depósitos (Mati, 2026-11-21) ----------
 // Tipos: venta directa (Venta frente, Venta comedor: fijos), depósito frío (Materia prima fijo; los demás los crea y
-// los borra solo el super-administrador) y sucursal (más arriba: sin stock). El administrador les cambia el nombre,
+// los borra solo el usuario Dev) y sucursal (más arriba: sin stock). El administrador les cambia el nombre,
 // vincula una máquina a un frío y elige qué categorías admite cada depósito de venta. Todos los ven.
 
 interface FilaDeposito { id: string; nombre: string; descripcion: string; sistema: number; activo: number; tipo: TipoDeposito }
@@ -667,8 +668,8 @@ async function leerCategoriasDeposito(db: BaseD1, v: unknown): Promise<string[]>
 // Todos los ven (para elegir de dónde sale o adónde va algo).
 rutasCatalogos.get('/depositos', async (c) => c.json<Deposito[]>(await leerDepositos(c.env.DB)))
 
-// Depósitos fríos nuevos (ej.: «Cámara 2»): solo el super-administrador. Los de venta directa son dos y fijos.
-rutasCatalogos.post('/depositos', soloAdmin, soloSuper, async (c) => {
+// Depósitos fríos nuevos (ej.: «Cámara 2»): solo el usuario Dev. Los de venta directa son dos y fijos.
+rutasCatalogos.post('/depositos', soloAdmin, soloDev, async (c) => {
   const b = await cuerpo(c)
   const db = c.env.DB
   const nombre = texto(b.nombre, 'el nombre del depósito', { max: 60 })
@@ -727,9 +728,9 @@ rutasCatalogos.patch('/depositos/:id', soloAdmin, async (c) => {
   return c.json<Deposito>(await depositoVigente(db, antes.id))
 })
 
-// Borrar un depósito frío: solo el super-administrador, vacío y quedando al menos otro frío (además de Materia prima).
+// Borrar un depósito frío: solo el usuario Dev, vacío y quedando al menos otro frío (además de Materia prima).
 // Si tuvo movimientos queda guardado (oculto) para el historial; si no, se borra del todo.
-rutasCatalogos.delete('/depositos/:id', soloAdmin, soloSuper, async (c) => {
+rutasCatalogos.delete('/depositos/:id', soloAdmin, soloDev, async (c) => {
   const db = c.env.DB
   const f = await depositoVigente(db, c.req.param('id'))
   if (f.sistema || f.tipo !== 'almacen') {

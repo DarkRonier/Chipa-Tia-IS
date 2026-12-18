@@ -1,8 +1,8 @@
 // Qué opciones muestra la barra lateral para cada rol, agrupadas. Sale de la misma tabla de permisos que las rutas
 // (src/shared/permisos.ts), así el menú nunca ofrece una pantalla que el rol no puede abrir.
 import type { NombreIcono } from '../components/Iconos'
-import { entraASector, puede as puedeRol, sectorDeRol, veTodosLosSectores } from '../shared/permisos'
-import type { Rol, SectorId } from '../shared/tipos'
+import { entraASector, puede as puedeRol, veTodosLosSectores, type Quien } from '../shared/permisos'
+import type { SectorId } from '../shared/tipos'
 
 export type OpcionMenu = {
   a: string
@@ -12,7 +12,7 @@ export type OpcionMenu = {
   exacta?: boolean
   /** Pestaña de la pantalla (?ver=…) con la que se marca; '' es la pestaña que se abre sin ?ver. */
   ver?: string[]
-  /** Entrada de un sector (administrador): al tocarla se elige ese sector y se abre su vista. */
+  /** Entrada de un sector (administrador, o productor con varios): al tocarla se elige ese sector y se abre su vista. */
   sector?: SectorId
 }
 
@@ -27,18 +27,20 @@ export function esVistaDeSector(ruta: string) {
 export type GrupoMenu = { titulo: string; opciones: OpcionMenu[] }
 
 /**
- * Grupos del menú de un rol, sin los grupos vacíos. `conLotes`: el sector que se mira trabaja con lotes (Chipería).
- * `sectores`: los del sistema; el administrador tiene una entrada por cada uno que lleva a su vista.
+ * Grupos del menú de un usuario, sin los grupos vacíos. `conLotes`: el sector que se mira trabaja con lotes (Chipería).
+ * `sectores`: los que puede mirar (el administrador, todos; el productor, los suyos); hay una entrada por cada uno que
+ * lleva a su vista (al productor, solo si tiene más de uno).
  */
-export function menuDe(rol: Rol, conLotes: boolean, sectores: { id: SectorId; nombre: string }[] = []): GrupoMenu[] {
-  const p = (permiso: Parameters<typeof puedeRol>[1]) => puedeRol(rol, permiso)
+export function menuDe(quien: Quien, conLotes: boolean, sectores: { id: SectorId; nombre: string }[] = []): GrupoMenu[] {
+  const p = (permiso: Parameters<typeof puedeRol>[1]) => puedeRol(quien, permiso)
+  const aSector = (s: { id: SectorId; nombre: string }) => ({ a: '/sector', texto: s.nombre, icono: 'inicio' as const, sector: s.id })
   const grupos: GrupoMenu[] = []
   const agregar = (titulo: string, opciones: (OpcionMenu | false)[]) => {
     const visibles = opciones.filter((o): o is OpcionMenu => Boolean(o))
     if (visibles.length) grupos.push({ titulo, opciones: visibles })
   }
 
-  if (veTodosLosSectores(rol)) {
+  if (veTodosLosSectores(quien)) {
     // Administrador y supervisor: todo lo de todos los sectores, más la gestión.
     // Administración va primero (pedido de Mati, 2026-11-20), con el Resumen adentro.
     agregar('Administración', [
@@ -51,7 +53,7 @@ export function menuDe(rol: Rol, conLotes: boolean, sectores: { id: SectorId; no
       p('usuarios.gestionar') && { a: '/admin/usuarios', texto: 'Usuarios', icono: 'usuarios' },
       p('datos.gestionar') && { a: '/admin/datos', texto: 'Datos', icono: 'datos' },
     ])
-    agregar('Sectores', entraASector(rol) ? sectores.map((s) => ({ a: '/sector', texto: s.nombre, icono: 'inicio' as const, sector: s.id })) : [])
+    agregar('Sectores', entraASector(quien) ? sectores.map(aSector) : [])
     agregar('Producción', [
       p('produccion.ver') && { a: '/admin/registros', texto: 'Producción', icono: 'produccion' },
       p('stock.ver') && { a: '/depositos', texto: 'Depósitos', icono: 'stock' },
@@ -72,9 +74,11 @@ export function menuDe(rol: Rol, conLotes: boolean, sectores: { id: SectorId; no
     return grupos
   }
 
-  if (sectorDeRol(rol)) {
-    // Un sector: las mismas tareas que los botones de su inicio.
-    agregar('Mi sector', [
+  if (quien.rol === 'productor') {
+    // Con varios sectores, primero elige en cuál trabaja.
+    if (sectores.length > 1) agregar('Mis sectores', sectores.map(aSector))
+    // Las mismas tareas que los botones del inicio de su sector.
+    agregar(sectores.length > 1 ? 'En este sector' : 'Mi sector', [
       { a: '/sector', texto: 'Inicio', icono: 'inicio', exacta: true },
       p('produccion.cargar') && { a: '/sector/produccion', texto: 'Registrar producción', icono: 'produccion' },
       p('produccion.corregir_propia') && { a: '/sector/registros', texto: 'Mis cargas de producción', icono: 'registros' },
@@ -93,7 +97,7 @@ export function menuDe(rol: Rol, conLotes: boolean, sectores: { id: SectorId; no
     return grupos
   }
 
-  // Cajero y caja del comedor: la caja y, en solo lectura, el stock del depósito de su caja (Mati, 10/12).
+  // Vendedor: la caja y, en solo lectura, el stock del depósito de su caja (Mati, 10/12).
   agregar('Ventas', [
     p('caja.operar') && { a: '/caja', texto: 'Caja', icono: 'caja' },
     p('stock.ver')

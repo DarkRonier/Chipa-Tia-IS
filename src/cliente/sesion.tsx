@@ -15,9 +15,6 @@ interface Sesion {
   entrar(usuario: string, clave: string): Promise<Usuario>
   salir(): Promise<void>
   cambiarClave(actual: string, nueva: string): Promise<void>
-  /** Modo super-administrador (Ajustes avanzados): se activa con la contraseña, por un rato, en esta sesión. */
-  activarSuper(clave: string): Promise<void>
-  salirSuper(): Promise<void>
 }
 
 export const MENSAJE_SESION_VENCIDA = 'Tu sesión venció. Volvé a entrar.'
@@ -67,18 +64,8 @@ export function ProveedorSesion({ children }: { children: ReactNode }) {
     invalidar()
   }, [])
 
-  const activarSuper = useCallback(async (clave: string) => {
-    const r = await post<{ superHasta: string }>('/auth/super', { clave })
-    setUsuario((u) => (u ? { ...u, superHasta: r.superHasta } : u))
-  }, [])
-
-  const salirSuper = useCallback(async () => {
-    await post('/auth/super/salir')
-    setUsuario((u) => (u ? { ...u, superHasta: null } : u))
-  }, [])
-
   return (
-    <Contexto.Provider value={{ usuario, cargando, motivoSalida, entrar, salir, cambiarClave, activarSuper, salirSuper }}>{children}</Contexto.Provider>
+    <Contexto.Provider value={{ usuario, cargando, motivoSalida, entrar, salir, cambiarClave }}>{children}</Contexto.Provider>
   )
 }
 
@@ -95,14 +82,13 @@ export function useUsuario(): Usuario {
   return u
 }
 
-/** Si el modo super-administrador está activo ahora (vence solo a los 30 minutos). */
-export function useEsSuper(): boolean {
-  const u = useUsuario()
-  return u.rol === 'admin' && !!u.superHasta && u.superHasta > new Date().toISOString()
+/** Si el usuario es Dev (lo que antes era el modo super-administrador: crear mesas, máquinas, depósitos fríos…). */
+export function useEsDev(): boolean {
+  return useUsuario().rol === 'dev'
 }
 
 /** `puede('stock.ver')`: si el usuario con sesión tiene ese permiso (src/shared/permisos.ts). */
 export function usePuede(): (p: Permiso) => boolean {
   const u = useUsuario()
-  return (p) => puede(u.rol, p)
+  return (p) => puede(u, p)
 }

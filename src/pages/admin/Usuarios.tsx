@@ -1,24 +1,74 @@
 // A01–A04: el administrador crea usuarios, cambia nombre, rol y contraseña, y borra usuarios.
+// Cinco roles (Mati, 2026-12-18): Dev, Administrador y Supervisor ven todo; Vendedor y Productor, lo que tienen permitido:
+// las cajas (Frente, Comedor) o los sectores, uno o varios, que se marcan al crear o editar el usuario. El rol Dev solo lo
+// ve y lo da otro Dev.
 import { useState, type FormEvent } from 'react'
 import { patch, post } from '../../cliente/api'
-import { nombreRol, useSectores } from '../../cliente/catalogo'
+import { NOMBRE_CAJA_CORTO, nombreRol, useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { useUsuario } from '../../cliente/sesion'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { diaLegible, diaPY } from '../../shared/hora'
-import { ROLES, type Rol, type Usuario } from '../../shared/tipos'
+import { NOMBRE_ROL } from '../../shared/permisos'
+import { PUNTOS_CAJA, ROLES, SECTOR_IDS, type PuntoCaja, type Rol, type SectorId, type Usuario } from '../../shared/tipos'
 import '../../styles/catalogos.css'
 import BotonIcono from '../../components/BotonIcono'
 
 const CLAVE_MINIMA = 6
 
-type NombreDeRol = (r: Rol) => string
+type NombreDeRol = (u: Pick<Usuario, 'rol' | 'sectores' | 'puntos'>) => string
+
+/** Qué hace cada rol, en una línea, debajo de la lista para elegir. */
+const AYUDA_ROL: Record<Rol, string> = {
+  productor: 'Carga la producción, la limpieza y las máquinas de sus sectores, y compra en las categorías de su sector.',
+  vendedor: 'Abre y cierra su caja, vende y factura. Con el comedor, también las mesas y el pesaje.',
+  supervisor: 'Ve todo; registra compras y pagos a proveedores, mermas y fallas. No vende ni carga producción.',
+  admin: 'Todo menos vender y cargar producción.',
+  dev: 'Todo lo del administrador, más crear mesas, máquinas, depósitos fríos y sucursales.',
+}
+
+/** Roles que puede dar quien edita: Dev solo lo da otro Dev. */
+const rolesPara = (yo: Rol) => ROLES.filter((r) => r !== 'dev' || yo === 'dev')
+
+/** Sectores (productor) o cajas (vendedor) que tiene permitidos: uno o varios, con botones que se prenden y apagan. */
+function ElegirAlcance({ rol, sectores, puntos, cambiarSectores, cambiarPuntos }: {
+  rol: Rol | ''
+  sectores: SectorId[]
+  puntos: PuntoCaja[]
+  cambiarSectores: (s: SectorId[]) => void
+  cambiarPuntos: (p: PuntoCaja[]) => void
+}) {
+  const nombres = useSectores()
+  if (rol !== 'productor' && rol !== 'vendedor') return null
+  const alternar = <T extends string>(lista: T[], x: T, orden: T[]) => orden.filter((o) => (o === x ? !lista.includes(x) : lista.includes(o)))
+  const opciones = rol === 'productor'
+    ? SECTOR_IDS.map((s) => ({ id: s, texto: nombres.nombre(s), activo: sectores.includes(s), tocar: () => cambiarSectores(alternar(sectores, s, SECTOR_IDS)) }))
+    : PUNTOS_CAJA.map((p) => ({ id: p, texto: NOMBRE_CAJA_CORTO[p], activo: puntos.includes(p), tocar: () => cambiarPuntos(alternar(puntos, p, PUNTOS_CAJA)) }))
+  const titulo = rol === 'productor' ? 'Sectores en los que trabaja' : 'Cajas en las que vende'
+  return (
+    <fieldset className="campo ancho alcance-usuario">
+      <legend>{titulo}</legend>
+      <div className="chips" role="group" aria-label={titulo}>
+        {opciones.map((o) => (
+          <button key={o.id} type="button" className={`chip${o.activo ? ' activo' : ''}`} aria-pressed={o.activo} onClick={o.tocar}>
+            {o.texto}
+          </button>
+        ))}
+      </div>
+      <span className="pista-campo">Uno o varios.{rol === 'productor' ? ' Con varios, elige en el menú en cuál trabaja.' : ' Con las dos, elige la caja arriba.'}</span>
+    </fieldset>
+  )
+}
+
+/** Sin el sector o la caja marcados, el vendedor o el productor no puede trabajar. */
+const faltaAlcance = (rol: Rol | '', sectores: SectorId[], puntos: PuntoCaja[]) =>
+  (rol === 'productor' && !sectores.length) || (rol === 'vendedor' && !puntos.length)
 
 export default function Usuarios() {
   const yo = useUsuario()
   const consulta = useConsulta<Usuario[]>('/usuarios')
   const sectores = useSectores()
-  const rolTexto: NombreDeRol = (r) => nombreRol(r, sectores.nombre)
+  const rolTexto: NombreDeRol = (u) => nombreRol(u, sectores.nombre)
   // «Borrar usuarios»: la lista pasa a elegir usuarios para borrar (los administradores no se pueden elegir).
   const [administrando, setAdministrando] = useState(false)
   const [elegidos, setElegidos] = useState<string[]>([])
@@ -44,7 +94,7 @@ export default function Usuarios() {
         ? <BorrarUsuarios ids={elegidos} nombres={(consulta.datos ?? []).filter((u) => elegidos.includes(u.id)).map((u) => u.nombre)} terminar={terminar} />
         : (
           <>
-            <NuevoUsuario rolTexto={rolTexto} />
+            <NuevoUsuario rolTexto={rolTexto} yo={yo.rol} />
             <button type="button" className="btn-secundario btn-administrar" onClick={() => setAdministrando(true)}>
               Borrar usuarios
             </button>
@@ -59,7 +109,7 @@ function Cabecera({ u, esYo, rolTexto }: { u: Usuario; esYo: boolean; rolTexto: 
     <div>
       <div className="cabeza">
         <span className="nombre">{u.nombre}{esYo && ' (vos)'}</span>
-        <span className="etiqueta">{rolTexto(u.rol)}</span>
+        <span className="etiqueta">{rolTexto(u)}</span>
         {!u.activo && <span className="etiqueta apagada">Desactivado</span>}
         {u.activo && u.debeCambiarClave && <span className="etiqueta aviso-clave">Debe cambiar la contraseña</span>}
       </div>
@@ -71,7 +121,7 @@ function Cabecera({ u, esYo, rolTexto }: { u: Usuario; esYo: boolean; rolTexto: 
 function FilaElegible({ u, esYo, rolTexto, elegido, alternar }: {
   u: Usuario; esYo: boolean; rolTexto: NombreDeRol; elegido: boolean; alternar: (id: string) => void
 }) {
-  const bloqueada = u.rol === 'admin'
+  const bloqueada = u.rol === 'admin' || u.rol === 'dev'
   return (
     <label className={`fila-cat elegible${bloqueada ? ' bloqueada' : ''}${elegido ? ' elegida' : ''}`}>
       <input type="checkbox" checked={elegido} disabled={bloqueada} onChange={() => alternar(u.id)} aria-label={`Elegir a ${u.nombre}`} />
@@ -146,12 +196,15 @@ function BorrarUsuarios({ ids, nombres, terminar }: { ids: string[]; nombres: st
 type Modo = null | 'editar' | 'clave'
 
 function FilaUsuario({ u, esYo, rolTexto }: { u: Usuario; esYo: boolean; rolTexto: NombreDeRol }) {
+  const yo = useUsuario()
   const [modo, setModo] = useState<Modo>(null)
   const [nombre, setNombre] = useState(u.nombre)
   const [rol, setRol] = useState<Rol>(u.rol)
+  const [sectores, setSectores] = useState<SectorId[]>(u.sectores)
+  const [puntos, setPuntos] = useState<PuntoCaja[]>(u.puntos)
   const [clave, setClave] = useState('')
   const [hecho, setHecho] = useState<string | null>(null)
-  const cambiar = useAccion((cuerpo: Partial<Pick<Usuario, 'nombre' | 'rol' | 'activo'>>) => patch<Usuario>(`/usuarios/${u.id}`, cuerpo))
+  const cambiar = useAccion((cuerpo: Partial<Pick<Usuario, 'nombre' | 'rol' | 'activo' | 'sectores' | 'puntos'>>) => patch<Usuario>(`/usuarios/${u.id}`, cuerpo))
   const restablecer = useAccion((nueva: string) => post<{ ok: boolean }>(`/usuarios/${u.id}/clave`, { clave: nueva }))
   const enviando = cambiar.enviando || restablecer.enviando
 
@@ -160,6 +213,8 @@ function FilaUsuario({ u, esYo, rolTexto }: { u: Usuario; esYo: boolean; rolText
     setHecho(null)
     setNombre(u.nombre)
     setRol(u.rol)
+    setSectores(u.sectores)
+    setPuntos(u.puntos)
     setClave('')
     cambiar.limpiarError()
     restablecer.limpiarError()
@@ -167,13 +222,19 @@ function FilaUsuario({ u, esYo, rolTexto }: { u: Usuario; esYo: boolean; rolText
 
   const guardar = async (e: FormEvent) => {
     e.preventDefault()
-    const cuerpo: { nombre?: string; rol?: Rol } = {}
+    const cuerpo: { nombre?: string; rol?: Rol; sectores?: SectorId[]; puntos?: PuntoCaja[] } = {}
     if (nombre.trim() !== u.nombre) cuerpo.nombre = nombre
     if (rol !== u.rol) cuerpo.rol = rol
-    if (!cuerpo.nombre && !cuerpo.rol) return setModo(null)
-    if (await cambiar.ejecutar(cuerpo)) {
+    const cambiaAlcance = sectores.join() !== u.sectores.join() || puntos.join() !== u.puntos.join()
+    if (rol === 'productor' && (cuerpo.rol || cambiaAlcance)) cuerpo.sectores = sectores
+    if (rol === 'vendedor' && (cuerpo.rol || cambiaAlcance)) cuerpo.puntos = puntos
+    if (!cuerpo.nombre && !cuerpo.rol && !cuerpo.sectores && !cuerpo.puntos) return setModo(null)
+    const r = await cambiar.ejecutar(cuerpo)
+    if (r) {
       setModo(null)
-      setHecho(cuerpo.rol ? `Listo. ${u.usuario} ahora es ${rolTexto(cuerpo.rol)}; la próxima vez que entre ve su nuevo sector.` : 'Nombre guardado.')
+      setHecho(cuerpo.rol
+        ? `Listo. ${u.usuario} ahora es ${rolTexto(r)}; vuelve a entrar con su rol nuevo.`
+        : cuerpo.sectores || cuerpo.puntos ? `Listo. ${u.usuario} ahora es ${rolTexto(r)}; vuelve a entrar con lo nuevo.` : 'Nombre guardado.')
     }
   }
 
@@ -181,7 +242,7 @@ function FilaUsuario({ u, esYo, rolTexto }: { u: Usuario; esYo: boolean; rolText
     e.preventDefault()
     if (await restablecer.ejecutar(clave)) {
       setModo(null)
-      setHecho(u.rol === 'admin'
+      setHecho(u.rol === 'admin' || u.rol === 'dev'
         ? `Contraseña cambiada. ${u.usuario} entra con «${clave}» y al entrar la tiene que cambiar.`
         : `Contraseña cambiada. ${u.usuario} entra con «${clave}».`)
       setClave('')
@@ -220,13 +281,18 @@ function FilaUsuario({ u, esYo, rolTexto }: { u: Usuario; esYo: boolean; rolText
           <label className="campo">
             <span>Rol</span>
             <select value={rol} onChange={(e) => setRol(e.target.value as Rol)} disabled={esYo}>
-              {ROLES.map((r) => <option key={r} value={r}>{rolTexto(r)}</option>)}
+              {rolesPara(yo.rol).map((r) => <option key={r} value={r}>{NOMBRE_ROL[r]}</option>)}
             </select>
+            {!esYo && <span className="pista-campo">{AYUDA_ROL[rol]}</span>}
           </label>
-          {esYo && <p className="pista-campo ancho">No podés quitarte el rol de administrador.</p>}
+          <ElegirAlcance rol={rol} sectores={sectores} puntos={puntos} cambiarSectores={setSectores} cambiarPuntos={setPuntos} />
+          {esYo && <p className="pista-campo ancho">No podés quitarte tu rol.</p>}
           {!esYo && rol !== u.rol && <p className="pista-campo ancho">Al cambiarle el rol se cierra su sesión.</p>}
+          {!esYo && rol === u.rol && (sectores.join() !== u.sectores.join() || puntos.join() !== u.puntos.join()) && (
+            <p className="pista-campo ancho">Al cambiarle {rol === 'productor' ? 'los sectores' : 'las cajas'} se cierra su sesión.</p>
+          )}
           <div className="botones-cat">
-            <button className="btn-primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar'}</button>
+            <button className="btn-primario" disabled={enviando || faltaAlcance(rol, sectores, puntos)}>{enviando ? 'Guardando…' : 'Guardar'}</button>
             <button type="button" className="btn-secundario" onClick={() => abrir(null)}>Cancelar</button>
           </div>
         </form>
@@ -263,23 +329,31 @@ function FilaUsuario({ u, esYo, rolTexto }: { u: Usuario; esYo: boolean; rolText
   )
 }
 
-function NuevoUsuario({ rolTexto }: { rolTexto: NombreDeRol }) {
+function NuevoUsuario({ rolTexto, yo }: { rolTexto: NombreDeRol; yo: Rol }) {
   const [nombre, setNombre] = useState('')
   const [usuario, setUsuario] = useState('')
   const [rol, setRol] = useState<Rol | ''>('')
+  const [sectores, setSectores] = useState<SectorId[]>([])
+  const [puntos, setPuntos] = useState<PuntoCaja[]>([])
   const [clave, setClave] = useState('')
   const [creado, setCreado] = useState<string | null>(null)
-  const crear = useAccion(() => post<Usuario>('/usuarios', { nombre, usuario, rol, clave }))
+  const crear = useAccion(() => post<Usuario>('/usuarios', {
+    nombre, usuario, rol, clave,
+    ...(rol === 'productor' ? { sectores } : {}),
+    ...(rol === 'vendedor' ? { puntos } : {}),
+  }))
 
   const enviar = async (e: FormEvent) => {
     e.preventDefault()
     setCreado(null)
     const u = await crear.ejecutar()
     if (u) {
-      setCreado(`Usuario ${u.usuario} creado (${rolTexto(u.rol)}).`)
+      setCreado(`Usuario ${u.usuario} creado (${rolTexto(u)}).`)
       setNombre('')
       setUsuario('')
       setRol('')
+      setSectores([])
+      setPuntos([])
       setClave('')
     }
   }
@@ -308,9 +382,11 @@ function NuevoUsuario({ rolTexto }: { rolTexto: NombreDeRol }) {
           <span>Rol</span>
           <select value={rol} onChange={(e) => setRol(e.target.value as Rol | '')}>
             <option value="">Elegí…</option>
-            {ROLES.map((r) => <option key={r} value={r}>{rolTexto(r)}</option>)}
+            {rolesPara(yo).map((r) => <option key={r} value={r}>{NOMBRE_ROL[r]}</option>)}
           </select>
+          {rol && <span className="pista-campo">{AYUDA_ROL[rol]}</span>}
         </label>
+        <ElegirAlcance rol={rol} sectores={sectores} puntos={puntos} cambiarSectores={setSectores} cambiarPuntos={setPuntos} />
         <label className="campo">
           <span>Contraseña inicial (mín. {CLAVE_MINIMA})</span>
           <input
@@ -322,7 +398,7 @@ function NuevoUsuario({ rolTexto }: { rolTexto: NombreDeRol }) {
             spellCheck={false}
           />
         </label>
-        <button className="btn-primario" disabled={crear.enviando}>{crear.enviando ? 'Creando…' : 'Crear usuario'}</button>
+        <button className="btn-primario" disabled={crear.enviando || faltaAlcance(rol, sectores, puntos)}>{crear.enviando ? 'Creando…' : 'Crear usuario'}</button>
       </div>
       <Aviso>{crear.error}</Aviso>
       {creado && <Aviso tipo="ok">{creado}</Aviso>}

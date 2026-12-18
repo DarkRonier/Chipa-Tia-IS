@@ -46,13 +46,13 @@ export default function App() {
     )
   }
   if (usuario.debeCambiarClave) return <CambiarClave />
-  const p = (permiso: Permiso) => puede(usuario.rol, permiso)
+  const p = (permiso: Permiso) => puede(usuario, permiso)
   // Cada pantalla se monta solo si el rol tiene el permiso (src/shared/permisos.ts); si no, vuelve a su inicio.
   const ruta = (path: string, permiso: Permiso | Permiso[], element: ReactElement) =>
     ([] as Permiso[]).concat(permiso).every(p) ? <Route key={path} path={path} element={element} /> : null
   // Pantallas de administración: además del permiso, solo administrador y supervisor (revisión 2026-11-30, I6). Los
   // sectores ven lo suyo por /sector/…; las cajas, solo la caja.
-  const admin = (path: string, permiso: Permiso, element: ReactElement) => (veAdministracion(usuario.rol) ? ruta(path, permiso, element) : null)
+  const admin = (path: string, permiso: Permiso, element: ReactElement) => (veAdministracion(usuario) ? ruta(path, permiso, element) : null)
   return (
     <Routes>
       <Route element={<Layout />}>

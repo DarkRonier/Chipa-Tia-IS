@@ -121,7 +121,9 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     for (const usuario of ['chiperia', 'chipitas', 'panaderia', 'cocina', 'admin'] as const) {
       const r = await pedir<RespuestaLogin>(null, 'POST', '/auth/login', { usuario, clave: CLAVE_DEMO })
       expect(r.status, usuario).toBe(200)
-      expect(r.body.usuario).toMatchObject({ usuario, rol: usuario, activo: true })
+      expect(r.body.usuario).toMatchObject(usuario === 'admin'
+        ? { usuario, rol: 'admin', activo: true }
+        : { usuario, rol: 'productor', sectores: [usuario], activo: true })
       tk[usuario] = r.body.token
       const yo = await pedir<Usuario>(r.body.token, 'GET', '/auth/yo')
       expect(yo.body.usuario).toBe(usuario)
@@ -136,11 +138,12 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     expect((await pedir(null, 'GET', '/producciones')).status).toBe(401)
   })
 
-  it('A02 · hay 8 roles: los 4 sectores, supervisor, cajero, caja comedor y el administrador', async () => {
+  it('A02 · hay 5 roles (Mati, 2026-12-18): Dev, administrador, supervisor, vendedor y productor (con sus sectores)', async () => {
     const r = await pedir<Usuario[]>(tk.admin, 'GET', '/usuarios')
     expect(r.status).toBe(200)
-    expect([...new Set(r.body.map((u) => u.rol))].sort()).toEqual([...ROLES].sort())
-    expect(ROLES).toEqual([...SECTOR_IDS, 'supervisor', 'cajero', 'caja_comedor', 'admin'])
+    // El Dev no le aparece al administrador.
+    expect([...new Set(r.body.map((u) => u.rol))].sort()).toEqual(ROLES.filter((x) => x !== 'dev').sort())
+    expect(ROLES).toEqual(['productor', 'vendedor', 'supervisor', 'admin', 'dev'])
     const sectores = await pedir<Sector[]>(tk.admin, 'GET', '/sectores')
     expect(sectores.body.map((s) => s.id)).toEqual(SECTOR_IDS)
     expect((await pedir(tk.cocina, 'GET', '/usuarios')).status).toBe(403)
@@ -174,12 +177,12 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
   })
 
   it('A04 · el administrador crea un usuario, le restablece la contraseña y lo desactiva', async () => {
-    expect((await pedir(tk.cocina, 'POST', '/usuarios', { nombre: 'X', usuario: 'xx', rol: 'cocina', clave: 'inicio123' })).status).toBe(403)
+    expect((await pedir(tk.cocina, 'POST', '/usuarios', { nombre: 'X', usuario: 'xx', rol: 'productor', sectores: ['cocina'], clave: 'inicio123' })).status).toBe(403)
     const nuevo = await pedir<Usuario>(tk.admin, 'POST', '/usuarios', {
-      nombre: 'Ayudante de cocina', usuario: 'ayudante', rol: 'cocina', clave: 'inicio123',
+      nombre: 'Ayudante de cocina', usuario: 'ayudante', rol: 'productor', sectores: ['cocina'], clave: 'inicio123',
     })
     expect(nuevo.status).toBe(200)
-    expect(nuevo.body).toMatchObject({ usuario: 'ayudante', rol: 'cocina', activo: true, debeCambiarClave: false })
+    expect(nuevo.body).toMatchObject({ usuario: 'ayudante', rol: 'productor', sectores: ['cocina'], activo: true, debeCambiarClave: false })
     const primera = await pedir<RespuestaLogin>(null, 'POST', '/auth/login', { usuario: 'ayudante', clave: 'inicio123' })
     expect(primera.status).toBe(200)
 
@@ -223,9 +226,9 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
   })
 
   it('B02 · una heladera de 0 °C a 5 °C aparece en su sector con ese rango', async () => {
-    // Agregar máquinas es del super-administrador (Configuración → Ajustes avanzados).
-    expect((await pedir(tk.admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
-    const r = await pedir<Maquina>(tk.admin, 'POST', '/maquinas', {
+    // Agregar máquinas es del usuario Dev (antes, el modo super-administrador).
+    tk.dev ??= await p.entrar('dev')
+    const r = await pedir<Maquina>(tk.dev, 'POST', '/maquinas', {
       sector: 'cocina', nombre: 'Heladera de prueba', tipo: 'heladera', tempMin: 0, tempMax: 5,
     })
     expect(r.status).toBe(200)
@@ -247,9 +250,9 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
   })
 
   it('B04 · una sucursal nueva aparece como destino al registrar un envío', async () => {
-    // Crear sucursales es del super-administrador (Configuración → Ajustes avanzados).
-    expect((await pedir(tk.admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
-    const r = await pedir<Sucursal>(tk.admin, 'POST', '/sucursales', { nombre: 'Sucursal San Lorenzo' })
+    // Crear sucursales es del usuario Dev (antes, el modo super-administrador).
+    tk.dev ??= await p.entrar('dev')
+    const r = await pedir<Sucursal>(tk.dev, 'POST', '/sucursales', { nombre: 'Sucursal San Lorenzo' })
     expect(r.status).toBe(200)
     sanLorenzo = r.body
     for (const quien of ['cocina', 'chiperia']) {

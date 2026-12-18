@@ -5,13 +5,13 @@
 //   - Depósito frío: varios (Materia prima, cámaras, freezers…), cada uno con su stock. Si tiene una máquina vinculada
 //     muestra su última temperatura y avisa si está fuera de rango.
 //   - Sucursal: no tiene stock; se muestra solo lo que se le envió desde la matriz.
-// El super-administrador crea y borra depósitos fríos y sucursales.
+// El usuario Dev crea y borra depósitos fríos y sucursales.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, patch, post } from '../cliente/api'
 import { NOMBRE_STOCK_MP, useCategorias, useDepositos, useSectores } from '../cliente/catalogo'
 import { useAccion, useConsulta } from '../cliente/consultas'
-import { useEsSuper, usePuede, useUsuario } from '../cliente/sesion'
+import { useEsDev, usePuede, useUsuario } from '../cliente/sesion'
 import { normalizar } from '../components/Buscador'
 import { filasGenerales, listadoPDF } from '../cliente/stockGeneral'
 import { imprimir, nombreSeguro } from '../cliente/imprimir'
@@ -26,7 +26,8 @@ import Numero from '../components/Numero'
 import { Flecha } from '../components/Volver'
 import { cifra } from '../shared/dinero'
 import { diaLegible, diaPY, fechaHoraPY, sumarDias } from '../shared/hora'
-import { sectorDeRol, veTodosLosSectores } from '../shared/permisos'
+import { veTodosLosSectores } from '../shared/permisos'
+import { useMiSector } from '../components/Layout'
 import {
   DEPOSITO, NOMBRE_ESTADO, NOMBRE_TIPO_DEPOSITO, NOMBRE_TIPO_MOVIMIENTO, TIPOS_MAQUINA_DEPOSITO_FRIO, type Categoria, type Deposito, type EnvioResumen, type Maquina,
   type Movimiento, type PedidoAjuste, type PedidoTransferencia, type StockFila, type Sucursal, type TipoAjuste, type TipoDeposito,
@@ -99,7 +100,7 @@ export default function Depositos() {
   const depositos = useDepositos()
   const sucursales = useConsulta<Sucursal[]>('/sucursales')
   const stock = useConsulta<StockFila[]>('/stock', { todos: 1 })
-  const esSuper = useEsSuper()
+  const esDev = useEsDev()
   const [creando, setCreando] = useState(false)
   const tipo = (PESTANAS as string[]).includes(params.get('tipo') ?? '') ? params.get('tipo') as Pestana : 'todo'
   const ver = tipo === 'todo' ? null : params.get('ver')
@@ -155,11 +156,11 @@ export default function Depositos() {
             <>
               <p className="suave chico stk-explica">{EXPLICACION[tipo]}</p>
               {tipo === 'sucursal' ? (
-                <ListaSucursales sucursales={sucursales.datos ?? []} alElegir={(id) => ir('sucursal', id)} alCrear={esSuper ? () => setCreando(true) : null} />
+                <ListaSucursales sucursales={sucursales.datos ?? []} alElegir={(id) => ir('sucursal', id)} alCrear={esDev ? () => setCreando(true) : null} />
               ) : (
                 <ListaDepositos
                   depositos={lista.filter((d) => d.tipo === tipo)} stock={stock.datos ?? []}
-                  alElegir={(id) => ir(tipo, id)} alCrear={esSuper && tipo === 'almacen' ? () => setCreando(true) : null}
+                  alElegir={(id) => ir(tipo, id)} alCrear={esDev && tipo === 'almacen' ? () => setCreando(true) : null}
                 />
               )}
               {creando && tipo === 'almacen' && <NuevoFrio alCerrar={() => setCreando(false)} alCrear={(d) => { setCreando(false); ir('almacen', d.id) }} />}
@@ -396,7 +397,7 @@ function DepositoElegido({ deposito, stock, alBorrar }: {
 }) {
   const u = useUsuario()
   const puede = usePuede()
-  const esSuper = useEsSuper()
+  const esDev = useEsDev()
   const categorias = useCategorias()
   const depositos = useDepositos()
   const esVenta = deposito.tipo === 'venta'
@@ -406,12 +407,12 @@ function DepositoElegido({ deposito, stock, alBorrar }: {
   // Ajuste y transferencia se hacen en una ventana (Mati, 2026-11-30): lo primero que se ve es la tabla.
   const [ventana, setVentana] = useState<'ajuste' | 'transferir' | null>(null)
   const [ok, setOk] = useState<string | null>(null)
-  const miSector = sectorDeRol(u.rol)
+  const miSector = useMiSector()
   // Un sector transfiere lo que elabora y lo comprado de sus categorías habilitadas (la API dice cuáles son).
   const delSector = useConsulta<StockFila[]>(miSector && puede('stock.mover') ? '/stock' : null, { sector: miSector ?? undefined })
   const idsDelSector = new Set((delSector.datos ?? []).map((f) => f.productoId))
   // PDF del listado (Mati, 2026-11-24): solo supervisor y administrador. La hora de la descarga va arriba a la izquierda.
-  const puedePDF = veTodosLosSectores(u.rol)
+  const puedePDF = veTodosLosSectores(u)
   const [descargado, setDescargado] = useState<string | null>(null)
   const descargarPDF = () => {
     const ahora = new Date().toISOString()
@@ -440,7 +441,7 @@ function DepositoElegido({ deposito, stock, alBorrar }: {
         </div>
         <div className="stk-cabeza-acciones">
           {puede('catalogos.editar') && <button type="button" className="btn-discreto" onClick={() => setEditando(true)}>Editar</button>}
-          {esSuper && deposito.tipo === 'almacen' && !deposito.sistema && (
+          {esDev && deposito.tipo === 'almacen' && !deposito.sistema && (
             <button type="button" className="btn-discreto rojo" onClick={() => setBorrando(true)}>Borrar depósito</button>
           )}
         </div>
@@ -962,7 +963,7 @@ function SucursalElegida({ sucursal, alBorrar }: { sucursal: Sucursal; alBorrar:
   const [desde, setDesde] = useState(sumarDias(hoy, -6))
   const [hasta, setHasta] = useState(hoy)
   const puede = usePuede()
-  const esSuper = useEsSuper()
+  const esDev = useEsDev()
   const [editando, setEditando] = useState(false)
   const [borrando, setBorrando] = useState(false)
   const envios = useConsulta<EnvioResumen[]>('/envios', { desde, hasta })
@@ -976,7 +977,7 @@ function SucursalElegida({ sucursal, alBorrar }: { sucursal: Sucursal; alBorrar:
         <div className="stk-cabeza-acciones">
           {puede('stock.mover') && <Link className="btn-secundario" to="/sector/envio">Nuevo envío</Link>}
           {puede('catalogos.editar') && <button type="button" className="btn-discreto" onClick={() => setEditando(true)}>Cambiar nombre</button>}
-          {esSuper && <button type="button" className="btn-discreto rojo" onClick={() => setBorrando(true)}>Borrar sucursal</button>}
+          {esDev && <button type="button" className="btn-discreto rojo" onClick={() => setBorrando(true)}>Borrar sucursal</button>}
         </div>
       </div>
       <div className="filtros stk-filtros">

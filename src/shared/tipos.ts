@@ -2,10 +2,14 @@
 // Todo lo que viaja por /api tiene la forma que se declara acá.
 
 export type SectorId = 'chiperia' | 'chipitas' | 'panaderia' | 'cocina'
-export type Rol = SectorId | 'supervisor' | 'cajero' | 'caja_comedor' | 'admin'
+/**
+ * Cinco roles (Mati, 2026-12-18). Dev, admin y supervisor tienen alcance global. Vendedor y productor, un alcance
+ * limitado: las cajas (`puntos`) o los sectores (`sectores`) que tienen permitidos, uno o varios.
+ */
+export type Rol = 'dev' | 'admin' | 'supervisor' | 'vendedor' | 'productor'
 export const SECTOR_IDS: SectorId[] = ['chiperia', 'chipitas', 'panaderia', 'cocina']
-/** En este orden se listan en Usuarios: los sectores, supervisor, cajero, caja comedor y al final el administrador. */
-export const ROLES: Rol[] = [...SECTOR_IDS, 'supervisor', 'cajero', 'caja_comedor', 'admin']
+/** En este orden se listan en Usuarios. */
+export const ROLES: Rol[] = ['productor', 'vendedor', 'supervisor', 'admin', 'dev']
 
 /** Cada caja del local: la del frente (cajero) y la del comedor (Caja Comedor). Como mucho una abierta de cada una. */
 export type PuntoCaja = 'frente' | 'comedor'
@@ -150,11 +154,13 @@ export interface Usuario {
   nombre: string
   usuario: string
   rol: Rol
+  /** Productor: los sectores en los que trabaja (uno o varios). Vacío para los demás roles. */
+  sectores: SectorId[]
+  /** Vendedor: las cajas en las que vende (frente, comedor; una o las dos). Vacío para los demás roles. */
+  puntos: PuntoCaja[]
   activo: boolean
   debeCambiarClave: boolean
   creadoEn: string
-  /** Solo en /auth/yo: hasta cuándo está activo el modo super-administrador en esta sesión (null si no lo está). */
-  superHasta?: string | null
 }
 
 export interface Producto {

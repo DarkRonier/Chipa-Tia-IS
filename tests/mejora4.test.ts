@@ -23,7 +23,7 @@ async function escenario() {
   await p.pedir(admin, 'PATCH', '/productos/prod-chiperia-01', { precioVenta: 3000 })
   await p.pedir(admin, 'PATCH', '/productos/prod-kilo-buffet', { precioVenta: 60_000 })
   // Dos mesas (las crea el administrador en modo super).
-  await p.sql("UPDATE sesiones SET super_hasta = ? WHERE usuario_id = 'usr-admin'", new Date(Date.now() + 600_000).toISOString())
+  await p.sql("UPDATE usuarios SET rol = 'dev' WHERE id = 'usr-admin'") // lo que antes era el modo super-administrador
   for (const nombre of ['Mesa 1', 'Mesa 2']) expect((await p.pedir<Mesa>(admin, 'POST', '/mesas', { nombre })).status).toBe(200)
   return { p, admin, cajero: await p.entrar('cajero'), comedor: await p.entrar('comedor') }
 }

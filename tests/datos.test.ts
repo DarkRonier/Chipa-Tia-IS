@@ -103,7 +103,7 @@ describe('descargar todos los datos (I03)', () => {
       'limpiezas', 'limpieza_marcas', 'proveedores', 'compras', 'compra_items', 'pagos_proveedor',
       'cajas', 'caja_movimientos', 'arqueos', 'ventas', 'venta_items', 'venta_pagos', 'facturas', 'gastos_fijos', 'ie_movimientos', 'auditoria', 'copias', 'configuracion', 'archivos',
       // Las de las mesas del comedor (migración 0028) salen al final, en orden alfabético.
-      'mesa_cuentas', 'mesa_items', 'mesa_pagos', 'mesas',
+      'mesa_cuentas', 'mesa_items', 'mesa_pagos', 'mesas', 'usuarios_alcance',
     ])
     expect(tablas.sesiones).toBeUndefined()
     // Los registros de la prueba.
@@ -112,8 +112,8 @@ describe('descargar todos los datos (I03)', () => {
     expect(tablas.movimientos).toHaveLength(1)
     expect(tablas.productos.length).toBeGreaterThan(40)
     // Usuarios sin el hash de la contraseña.
-    expect(tablas.usuarios).toHaveLength(8)
-    expect(tablas.usuarios[0]).toEqual(expect.objectContaining({ usuario: 'chiperia', rol: 'chiperia' }))
+    expect(tablas.usuarios).toHaveLength(11)
+    expect(tablas.usuarios[0]).toEqual(expect.objectContaining({ usuario: 'chiperia', rol: 'productor' }))
     for (const u of tablas.usuarios) expect(Object.keys(u)).not.toContain('clave_hash')
     expect(JSON.stringify(r.body)).not.toMatch(/pbkdf2/)
     // Archivos: solo los datos de referencia, no el contenido.

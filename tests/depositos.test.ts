@@ -1,6 +1,6 @@
 // Stock por depósitos (2026-11-21): el catálogo de depósitos, las transferencias, «Sacar para la venta» desde cualquier
 // depósito, adónde entra cada cosa (producción, compras) y cómo pasan los datos de antes (migraciones 0014 y 0015).
-// Desde la 0015: dos depósitos de venta (frente y comedor), almacenes que crea y borra el super-administrador,
+// Desde la 0015: dos depósitos de venta (frente y comedor), almacenes que crea y borra el usuario Dev,
 // sucursales que solo registran lo enviado y productos agrupados por categoría.
 import initSqlJs from 'sql.js'
 import { describe, expect, it } from 'vitest'
@@ -21,12 +21,6 @@ async function cargar(p: Prueba, admin: string, producto: string, cantidad: numb
   expect(r.status, JSON.stringify(r.body)).toBe(200)
 }
 
-/** Activa el modo super-administrador en la sesión del administrador (Configuración → Ajustes avanzados). */
-async function superAdmin(p: Prueba, admin: string) {
-  const r = await p.pedir<{ superHasta: string }>(admin, 'POST', '/auth/super', { clave: '1234' })
-  expect(r.status, JSON.stringify(r.body)).toBe(200)
-  return r.body.superHasta
-}
 
 describe('catálogo de depósitos', () => {
   it('dos de venta (frente y comedor) y Cámara 1; la materia prima no es un depósito; todos los ven, solo el administrador los renombra', async () => {
@@ -50,24 +44,19 @@ describe('catálogo de depósitos', () => {
     expect((await p.pedir(await p.entrar('cajero'), 'GET', '/stock?todos=1')).status).toBe(403)
     expect((await p.pedir(cocina, 'POST', '/depositos', { nombre: 'Cámara 2' })).status).toBe(403)
     expect((await p.pedir(cocina, 'PATCH', '/depositos/frio', { nombre: 'Heladera' })).status).toBe(403)
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     expect((await p.pedir<Deposito>(admin, 'PATCH', '/depositos/venta', { nombre: 'Mostrador' })).body.nombre).toBe('Mostrador')
     expect((await p.pedir(admin, 'PATCH', '/depositos/materia_prima', { nombre: 'Materia prima' })).status).toBe(404)
   })
 
-  it('solo el super-administrador crea y borra almacenes; vacíos y quedando al menos otro', async () => {
+  it('solo el usuario Dev crea y borra almacenes; vacíos y quedando al menos otro', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
-    // Sin el modo super-administrador, el administrador no puede.
-    const sinSuper = await p.pedir(admin, 'POST', '/depositos', { nombre: 'Cámara 2' })
-    expect(sinSuper.status).toBe(403)
-    expect(sinSuper.body.error.mensaje).toContain('super-administrador')
-    expect((await p.pedir(admin, 'POST', '/auth/super', { clave: 'mal' })).status).toBe(400)
-    const hasta = await superAdmin(p, admin)
-    expect(Date.parse(hasta) - Date.now()).toBeGreaterThan(29 * 60_000)
-    expect((await p.pedir<{ superHasta: string | null }>(admin, 'GET', '/auth/yo')).body.superHasta).toBe(hasta)
-    // Solo el administrador puede activarlo.
-    expect((await p.pedir(await p.entrar('supervisor'), 'POST', '/auth/super', { clave: '1234' })).status).toBe(403)
+    // El administrador no puede (Mati, 2026-12-18: el modo super-administrador ya no existe; lo hace el Dev).
+    const sinDev = await p.pedir(await p.entrar('admin'), 'POST', '/depositos', { nombre: 'Cámara 2' })
+    expect(sinDev.status).toBe(403)
+    expect(sinDev.body.error.mensaje).toBe('Esto lo hace solo el usuario Dev.')
+    expect((await p.pedir(await p.entrar('admin'), 'POST', '/auth/super', { clave: '1234' })).status).toBe(404)
+    const admin = await p.entrar('dev')
 
     const nuevo = await p.pedir<Deposito>(admin, 'POST', '/depositos', { nombre: 'Cámara 2', descripcion: 'La del fondo' })
     expect(nuevo.status).toBe(200)
@@ -106,9 +95,6 @@ describe('catálogo de depósitos', () => {
     expect((await p.pedir(admin, 'DELETE', `/depositos/${vacio.id}`)).status).toBe(200)
     expect(await p.sql(`SELECT id FROM depositos WHERE id = '${vacio.id}'`)).toEqual([])
 
-    // Al salir del modo, vuelve a no poder.
-    expect((await p.pedir(admin, 'POST', '/auth/super/salir')).status).toBe(200)
-    expect((await p.pedir(admin, 'POST', '/depositos', { nombre: 'Cámara 4' })).status).toBe(403)
     const acciones = (await p.sql("SELECT accion FROM auditoria WHERE tabla = 'depositos' ORDER BY rowid")).map((a) => a.accion)
     expect(acciones).toEqual(['crear', 'borrar', 'crear', 'borrar'])
   })
@@ -117,9 +103,9 @@ describe('catálogo de depósitos', () => {
 describe('transferencias', () => {
   it('pasan unidades de un frío a otro sin cambiar el total, y el historial muestra solo la salida con «De … a …»', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const cocina = await p.entrar('cocina')
-    await superAdmin(p, admin)
+    admin = await p.entrar('dev')
     const camara2 = (await p.pedir<Deposito>(admin, 'POST', '/depositos', { nombre: 'Cámara 2' })).body
     await cargar(p, admin, EMPANADA, 10, 'frio')
     const r = await p.pedir<Movimiento[]>(cocina, 'POST', '/transferencias', { productoId: EMPANADA, cantidad: 4, desde: 'frio', hacia: camara2.id })
@@ -136,9 +122,9 @@ describe('transferencias', () => {
 
   it('valida origen, destino y lo que hay; avisa si en otro depósito sí hay; cada sector mueve lo suyo', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const cocina = await p.entrar('cocina')
-    await superAdmin(p, admin)
+    admin = await p.entrar('dev')
     const c2 = (await p.pedir<Deposito>(admin, 'POST', '/depositos', { nombre: 'Cámara 2' })).body.id
     await cargar(p, admin, EMPANADA, 3, 'frio')
     const pedir = (b: object, token = cocina) => p.pedir(token, 'POST', '/transferencias', { productoId: EMPANADA, cantidad: 1, ...b })
@@ -169,9 +155,9 @@ describe('transferencias', () => {
 
   it('en Chipería se transfiere por lote', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const chiperia = await p.entrar('chiperia')
-    await superAdmin(p, admin)
+    admin = await p.entrar('dev')
     const c2 = (await p.pedir<Deposito>(admin, 'POST', '/depositos', { nombre: 'Cámara 2' })).body.id
     await cargar(p, admin, CHIPA, 50, 'frio', 'chiperia', 'CH-261101-1')
     expect((await p.pedir(chiperia, 'POST', '/transferencias', { productoId: CHIPA, cantidad: 10, desde: 'frio', hacia: c2 })).status).toBe(400)
@@ -184,7 +170,7 @@ describe('transferencias', () => {
 describe('stock por depósito, sin separar por sector', () => {
   it('sin sector trae todos los productos con su categoría, subcategoría y unidad; los «sin stock» no aparecen', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     await cargar(p, admin, EMPANADA, 4, 'frio')
     await cargar(p, admin, CHIPA, 6, 'frio', 'chiperia', 'CH-261101-1')
     const buffet = (await p.pedir<Producto>(admin, 'POST', '/productos', {
@@ -213,7 +199,7 @@ describe('stock por depósito, sin separar por sector', () => {
 describe('sacar para la venta y envíos', () => {
   it('«Sacar para la venta» pasa de un almacén a Venta frente o a Venta comedor', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const cocina = await p.entrar('cocina')
     await cargar(p, admin, EMPANADA, 10, 'frio')
     await cargar(p, admin, EMPANADA, 5, 'materia_prima')
@@ -239,7 +225,7 @@ describe('sacar para la venta y envíos', () => {
 
   it('los envíos salen de un almacén (Frío si no se elige) y en Sucursales queda solo lo enviado', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const cocina = await p.entrar('cocina')
     await cargar(p, admin, EMPANADA, 10, 'frio')
     await cargar(p, admin, EMPANADA, 4, 'venta')
@@ -264,7 +250,7 @@ describe('sacar para la venta y envíos', () => {
 describe('lo vendido', () => {
   it('lo vendido hoy por producto, también los «sin stock» (el buffet)', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const buffet = (await p.pedir<Producto>(admin, 'POST', '/productos', {
       sector: 'cocina', nombre: 'Buffet de prueba', unidad: 'kg', sinStock: true, precioVenta: 1000,
     })).body
@@ -290,7 +276,7 @@ describe('lo vendido', () => {
 describe('compras', () => {
   it('lo de venta directa entra en Venta frente y la materia prima en Materia prima; anular saca de ahí', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const gaseosa = (await p.pedir<Producto>(admin, 'POST', '/productos', { sector: 'cocina', nombre: 'Gaseosa 500 ml', tipo: 'reventa' })).body
     await p.pedir(admin, 'PATCH', `/productos/${COCIDO}`, { tipo: 'materia_prima' })
     const sup = await p.entrar('supervisor')
@@ -372,7 +358,7 @@ describe('migración a depósitos de venta y almacenes (0015)', () => {
 describe('tipos de depósito (0019)', () => {
   it('un depósito frío puede tener una máquina: muestra su última medición y si está fuera de rango', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     // A un depósito de venta no se le vincula máquina; a uno frío no se le eligen categorías.
     expect((await p.pedir(admin, 'PATCH', '/depositos/venta', { maquinaId: 'maq-cocina-2' })).status).toBe(400)
     expect((await p.pedir(admin, 'PATCH', '/depositos/frio', { categorias: ['cat-bebidas'] })).status).toBe(400)
@@ -392,25 +378,25 @@ describe('tipos de depósito (0019)', () => {
     expect(mal.maquina!.ultima).toMatchObject({ temperatura: -5, fueraDeRango: true })
     // Se desvincula con null; un depósito frío nuevo puede nacer con máquina.
     expect((await p.pedir<Deposito>(admin, 'PATCH', '/depositos/frio', { maquinaId: null })).body.maquina).toBeNull()
-    await superAdmin(p, admin)
+    admin = await p.entrar('dev')
     const nuevo = await p.pedir<Deposito>(admin, 'POST', '/depositos', { nombre: 'Cámara 2', maquinaId: 'maq-cocina-3' })
     expect(nuevo.body).toMatchObject({ tipo: 'almacen', maquina: { id: 'maq-cocina-3', nombre: 'Freezer 2' }, categorias: [] })
   })
 
   it('una categoría nueva entra en Venta frente', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const cat = (await p.pedir(admin, 'POST', '/categorias', { nombre: 'Regalería', sectores: [] })).body
     const deps = (await p.pedir<Deposito[]>(admin, 'GET', '/depositos')).body
     expect(deps.find((d) => d.id === 'venta')!.categorias).toContain(cat.id)
     expect(deps.find((d) => d.id === 'comedor')!.categorias).not.toContain(cat.id)
   })
 
-  it('solo el super-administrador crea y borra sucursales; con envíos quedan dadas de baja', async () => {
+  it('solo el usuario Dev crea y borra sucursales; con envíos quedan dadas de baja', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     expect((await p.pedir(admin, 'DELETE', '/sucursales/suc-centro')).status).toBe(403)
-    await superAdmin(p, admin)
+    admin = await p.entrar('dev')
     const nueva = (await p.pedir(admin, 'POST', '/sucursales', { nombre: 'Sucursal Luque' })).body
     expect((await p.pedir(admin, 'DELETE', `/sucursales/${nueva.id}`)).status).toBe(200)
     expect(await p.sql(`SELECT id FROM sucursales WHERE id = '${nueva.id}'`)).toEqual([])

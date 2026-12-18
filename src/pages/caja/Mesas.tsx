@@ -8,7 +8,7 @@
 //   gramos (452) o en kilos (0,452). La balanza ya descuenta el plato (el cajero pone en tara el tipo de plato antes de
 //   pesar), así que el sistema no resta nada: el peso escrito es el final.
 // - El administrador mira el tablero (no vende) y ve los precios del kilo (se cambian en Productos); las mesas se crean
-//   en Ajustes avanzados (super-administrador): `GestionMesas`.
+//   en Configuración, solo para el usuario Dev: `GestionMesas`.
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { patch, post } from '../../cliente/api'
@@ -208,7 +208,7 @@ function CuentaDeMesa({ mesa, config, opera, soloCobrar, alVolver, alCobrar }: {
   mesa: Mesa; config: ConfigComedor; opera: boolean; soloCobrar: boolean; alVolver: () => void; alCobrar: (v: Venta) => void
 }) {
   const consulta = useConsulta<CuentaMesa | null>(`/mesas/${mesa.id}/cuenta`)
-  const productos = useConsulta<ProductoVenta[]>(opera ? '/ventas/productos' : null)
+  const productos = useConsulta<ProductoVenta[]>(opera ? '/ventas/productos' : null, { punto: 'comedor' })
   const [para, setPara] = useState(LA_MESA)
   const [extras, setExtras] = useState<string[]>([])
   const [nombreNuevo, setNombreNuevo] = useState<string | null>(null)
@@ -498,7 +498,7 @@ function AjustesComedor({ config }: { config: ConfigComedor }) {
 
 // ---------- Super-administrador: alta, nombre y baja de mesas ----------
 
-/** En Configuración → Ajustes avanzados, con el modo super-administrador activo. */
+/** En Configuración → Herramientas de Dev (solo el usuario Dev). */
 export function GestionMesas() {
   const mesas = useConsulta<Mesa[]>('/mesas', { todas: true })
   const [nombre, setNombre] = useState('')

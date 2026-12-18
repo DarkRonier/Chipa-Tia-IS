@@ -1,5 +1,6 @@
 // Etapa 3 (M11–M15): precios, caja, ventas con el circuito de stock acordado, factura preimpresa, ingresos y egresos,
 // gastos fijos y sueldos, y el reporte detallado. Prueba los circuitos compra–pago y venta–cobro–factura–cierre.
+import { q } from './quien'
 import { describe, expect, it } from 'vitest'
 import type { Alerta } from '../src/shared/alertas'
 import { diaPY, sumarDias } from '../src/shared/hora'
@@ -26,7 +27,7 @@ interface Escenario {
  */
 async function escenario(): Promise<Escenario> {
   const p = await nuevaPrueba()
-  const admin = await p.entrar('admin')
+  let admin = await p.entrar('admin')
   await p.pedir(admin, 'PATCH', `/productos/${CHIPA}`, { precioVenta: 3000 })
   await p.pedir(admin, 'PATCH', `/productos/${COCIDO}`, { precioVenta: '5.000', iva: 5 })
   const gaseosa = (await p.pedir<Producto>(admin, 'POST', '/productos', {
@@ -48,20 +49,20 @@ async function cargarGaseosas(e: Escenario, n: number) {
 describe('permisos de caja, ventas y finanzas', () => {
   it('cajero: caja, ventas y facturas; admin todo menos vender; supervisor solo egresos a proveedores; sectores nada', () => {
     // Anular cualquier venta es solo del administrador; el cajero, solo su última durante 15 minutos (Mati, 10/12).
-    expect(puede('cajero', 'ventas.anular')).toBe(false)
-    expect(puede('cajero', 'ventas.anular_propia')).toBe(true)
-    expect(puede('admin', 'ventas.anular')).toBe(true)
+    expect(puede(q('cajero'), 'ventas.anular')).toBe(false)
+    expect(puede(q('cajero'), 'ventas.anular_propia')).toBe(true)
+    expect(puede(q('admin'), 'ventas.anular')).toBe(true)
     for (const x of ['caja.operar', 'ventas.registrar', 'facturas.generar'] as const) {
-      expect(puede('cajero', x)).toBe(true)
-      expect(puede('admin', x)).toBe(x !== 'ventas.registrar')
-      expect(puede('supervisor', x)).toBe(false)
-      expect(puede('cocina', x)).toBe(false)
+      expect(puede(q('cajero'), x)).toBe(true)
+      expect(puede(q('admin'), x)).toBe(x !== 'ventas.registrar')
+      expect(puede(q('supervisor'), x)).toBe(false)
+      expect(puede(q('cocina'), x)).toBe(false)
     }
     for (const x of ['ie.completo', 'reportes.detallados', 'facturas.configurar'] as const) {
-      for (const r of ['cajero', 'supervisor', 'chiperia'] as const) expect(puede(r, x)).toBe(false)
-      expect(puede('admin', x)).toBe(true)
+      for (const r of ['cajero', 'supervisor', 'chiperia'] as const) expect(puede(q(r), x)).toBe(false)
+      expect(puede(q('admin'), x)).toBe(true)
     }
-    expect(puede('supervisor', 'ie.egresos_proveedores')).toBe(true)
+    expect(puede(q('supervisor'), 'ie.egresos_proveedores')).toBe(true)
   })
 })
 
@@ -376,8 +377,7 @@ describe('tres talonarios y factura de los envíos a sucursal', () => {
     const CHIPITAS = 'prod-chipitas-01'
     await p.pedir(admin, 'PATCH', `/productos/${EMPANADA}`, { precioVenta: 4000, iva: 10 })
     await p.pedir(admin, 'PATCH', `/productos/${CHIPITAS}`, { precioVenta: 6000, iva: 10 })
-    expect((await p.pedir(admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
-    const sucursal = (await p.pedir<{ id: string }>(admin, 'POST', '/sucursales', { nombre: 'Sucursal Coronel Bogado' })).body
+    const sucursal = (await p.pedir<{ id: string }>(await p.entrar('dev'), 'POST', '/sucursales', { nombre: 'Sucursal Coronel Bogado' })).body
     for (const [sector, productoId] of [['cocina', EMPANADA], ['chipitas', CHIPITAS]]) {
       expect((await p.pedir(admin, 'POST', '/ajustes', { sector, tipo: 'stock_inicial', productoId, cantidad: 10, motivo: 'Inicial', depositoId: 'frio' })).status).toBe(200)
     }

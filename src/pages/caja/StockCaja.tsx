@@ -1,8 +1,11 @@
-// «Stock de mi caja» (Mati, 10/12): el cajero ve lo que hay en Venta frente y la caja del comedor, en Venta comedor.
+// «Stock de mi caja» (Mati, 10/12): el vendedor ve lo que hay en el depósito de su caja (Venta frente o Venta comedor); si
+// vende en las dos, elige cuál mira.
 // Solo lectura: una tabla de productos y cantidades, sin transferir, ajustar ni registrar mermas, y sin otros depósitos,
 // lotes ni movimientos. Sale de GET /stock/caja (permiso `stock.ver_caja`). Lo demás de Depósitos es del administrador.
 import { useMemo, useState } from 'react'
 import { useConsulta } from '../../cliente/consultas'
+import { useUsuario } from '../../cliente/sesion'
+import { NOMBRE_PUNTO_CAJA, type PuntoCaja } from '../../shared/tipos'
 import { normalizar } from '../../components/Buscador'
 import { ConDatos } from '../../components/Estado'
 import { Icono } from '../../components/Iconos'
@@ -11,7 +14,9 @@ import { conUnidad } from '../Depositos'
 import '../../styles/stock.css'
 
 export default function StockCaja() {
-  const stock = useConsulta<TipoStockCaja>('/stock/caja')
+  const u = useUsuario()
+  const [punto, setPunto] = useState<PuntoCaja>(u.puntos[0] ?? 'frente')
+  const stock = useConsulta<TipoStockCaja>('/stock/caja', { punto })
   const [buscar, setBuscar] = useState('')
   const filas = useMemo(() => {
     const b = normalizar(buscar.trim())
@@ -23,6 +28,15 @@ export default function StockCaja() {
         <span className="icono-titulo"><Icono nombre="stock" /></span>
         <h1>Stock de mi caja</h1>
       </div>
+      {u.puntos.length > 1 && (
+        <div className="segmentado" role="tablist" aria-label="Qué caja">
+          {u.puntos.map((p) => (
+            <button key={p} type="button" role="tab" aria-selected={punto === p} className={punto === p ? 'activo' : ''} onClick={() => setPunto(p)}>
+              {NOMBRE_PUNTO_CAJA[p]}
+            </button>
+          ))}
+        </div>
+      )}
       <ConDatos consulta={stock}>
         {(s) => (
           <>

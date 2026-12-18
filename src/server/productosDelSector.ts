@@ -27,7 +27,9 @@ export function sqlDelSector(alias: string, sector: SectorId): { sql: string; pa
 export function sqlMovimientoDelSector(producto: string, usuario: string, sector: SectorId): { sql: string; params: ValorSQL[] } {
   const usa = sqlDelSector(producto, sector)
   return {
-    sql: `((${producto}.tipo = 'elaborado' AND ${producto}.sector = ?) OR (${producto}.tipo <> 'elaborado' AND ${usuario}.rol = ? AND ${usa.sql}))`,
+    // «Lo hizo el sector» = lo hizo un productor que trabaja en ese sector (usuarios_alcance; Mati, 2026-12-18).
+    sql: `((${producto}.tipo = 'elaborado' AND ${producto}.sector = ?) OR (${producto}.tipo <> 'elaborado'
+            AND EXISTS (SELECT 1 FROM usuarios_alcance ua WHERE ua.usuario_id = ${usuario}.id AND ua.alcance = ?) AND ${usa.sql}))`,
     params: [sector, sector, ...usa.params],
   }
 }

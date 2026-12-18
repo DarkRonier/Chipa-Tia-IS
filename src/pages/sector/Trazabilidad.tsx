@@ -46,7 +46,7 @@ export default function Trazabilidad() {
   return (
     <>
       <Volver titulo="Trazabilidad" a={inicioDe(usuario.rol)} icono={<IconoTrazabilidad />} />
-      {puede(usuario.rol, 'trazabilidad.ver') ? <PantallaTrazabilidad /> : <Aviso>Los lotes y la trazabilidad son solo de Chipería.</Aviso>}
+      {puede(usuario, 'trazabilidad.ver') ? <PantallaTrazabilidad /> : <Aviso>Los lotes y la trazabilidad son solo de Chipería.</Aviso>}
     </>
   )
 }
