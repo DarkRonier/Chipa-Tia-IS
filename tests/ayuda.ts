@@ -34,7 +34,7 @@ export interface Prueba {
 }
 
 /**
- * Base nueva con catálogo de las planillas, usuarios de la demo (chiperia, chipitas, panaderia,
+ * Base nueva con catálogo de las planillas, usuarios de la demo (chiperia, sticks —se puede pedir como «chipitas»—, panaderia,
  * cocina, supervisor, cajero, admin; contraseña 1234) y sucursales suc-centro, suc-ruta1, suc-encarnacion. Sin historial.
  */
 export async function nuevaPrueba(env: Partial<Env> = {}): Promise<Prueba> {
@@ -77,6 +77,8 @@ export async function nuevaPrueba(env: Partial<Env> = {}): Promise<Prueba> {
     env: entorno,
     pedir,
     async entrar(usuario, clave = CLAVE_DEMO) {
+      // El usuario de Chipitas se llama «sticks» (Mati, 2026-12-18); las pruebas lo siguen nombrando por su sector.
+      if (usuario === 'chipitas') usuario = 'sticks'
       const r = await pedir(null, 'POST', '/auth/login', { usuario, clave })
       if (r.status !== 200) throw new Error(`No se pudo entrar como ${usuario}: ${JSON.stringify(r.body)}`)
       return r.body.token as string

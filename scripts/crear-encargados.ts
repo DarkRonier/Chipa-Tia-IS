@@ -12,7 +12,7 @@ import { hashClave } from '../src/server/clave.ts'
 // [id, nombre, usuario, rol, alcance (sectores del productor o cajas del vendedor)]
 const ENCARGADOS = [
   ['usr-chiperia', 'Encargado Chipería', 'chiperia', 'productor', ['chiperia']],
-  ['usr-chipitas', 'Encargado Chipitas', 'chipitas', 'productor', ['chipitas']],
+  ['usr-chipitas', 'Encargado Chipitas', 'sticks', 'productor', ['chipitas']],
   ['usr-panaderia', 'Encargado Panadería', 'panaderia', 'productor', ['panaderia']],
   ['usr-cocina', 'Encargado Cocina', 'cocina', 'productor', ['cocina']],
   ['usr-supervisor', 'Supervisión', 'supervisor', 'supervisor', []],

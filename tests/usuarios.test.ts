@@ -106,10 +106,10 @@ describe('usuarios', () => {
     const op = await p.entrar('chipitas')
     const r = await p.pedir(admin, 'PATCH', '/usuarios/usr-chipitas', { activo: false })
     expect(r.status).toBe(200)
-    expect(r.body).toMatchObject({ usuario: 'chipitas', activo: false })
+    expect(r.body).toMatchObject({ usuario: 'sticks', activo: false })
     expect((await p.pedir(op, 'GET', '/auth/yo')).status).toBe(401)
     expect(await p.sql('SELECT * FROM sesiones WHERE usuario_id = ?', 'usr-chipitas')).toHaveLength(0)
-    const login = await p.pedir(null, 'POST', '/auth/login', { usuario: 'chipitas', clave: '1234' })
+    const login = await p.pedir(null, 'POST', '/auth/login', { usuario: 'sticks', clave: '1234' })
     expect(login.status).toBe(403)
     expect(login.body.error.codigo).toBe('usuario_inactivo')
     // Sigue en la lista (nada se borra).

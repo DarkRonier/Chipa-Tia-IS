@@ -118,13 +118,16 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
   // ---------- A. Usuarios y accesos ----------
 
   it('A01 · cada persona entra con su usuario y contraseña; con la contraseña incorrecta no entra', async () => {
-    for (const usuario of ['chiperia', 'chipitas', 'panaderia', 'cocina', 'admin'] as const) {
+    // El usuario de Chipitas se llama «sticks» (Mati, 2026-12-18).
+    const nombreDe = { chiperia: 'chiperia', chipitas: 'sticks', panaderia: 'panaderia', cocina: 'cocina', admin: 'admin' } as const
+    for (const quien of ['chiperia', 'chipitas', 'panaderia', 'cocina', 'admin'] as const) {
+      const usuario = nombreDe[quien]
       const r = await pedir<RespuestaLogin>(null, 'POST', '/auth/login', { usuario, clave: CLAVE_DEMO })
       expect(r.status, usuario).toBe(200)
-      expect(r.body.usuario).toMatchObject(usuario === 'admin'
+      expect(r.body.usuario).toMatchObject(quien === 'admin'
         ? { usuario, rol: 'admin', activo: true }
-        : { usuario, rol: 'productor', sectores: [usuario], activo: true })
-      tk[usuario] = r.body.token
+        : { usuario, rol: 'productor', sectores: [quien], activo: true })
+      tk[quien] = r.body.token
       const yo = await pedir<Usuario>(r.body.token, 'GET', '/auth/yo')
       expect(yo.body.usuario).toBe(usuario)
     }
