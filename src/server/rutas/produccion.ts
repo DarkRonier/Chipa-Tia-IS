@@ -401,7 +401,7 @@ rutasProduccion.patch('/producciones/:id', async (c) => {
       throw prohibido('Solo podés corregir lo que cargaste vos. Para corregir otra carga, avisale al administrador.')
     }
     if (!puedeCorregirPropia(original, u.id)) {
-      throw prohibido(`Pasó el plazo para corregir esta carga (el mismo día, hasta ${MINUTOS_CORRECCION_PROPIA / 60} horas después de cargarla). Avisale al administrador.`)
+      throw prohibido(`Pasó el plazo para corregir esta carga (el mismo día, hasta ${MINUTOS_CORRECCION_PROPIA} minutos después de cargarla). Avisale al administrador.`)
     }
   }
   const pedidos = leerItems(b.items)

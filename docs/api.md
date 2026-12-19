@@ -42,7 +42,7 @@ La planilla de comprobación del anexo está escrita como prueba en [`tests/anex
   - **Caja Comedor** (`caja_comedor`, migración 0022): lo mismo que el cajero, en la caja del comedor; lo que vende sale
     de «Venta comedor» (y es el depósito que ve en `GET /stock/caja`). Además maneja las mesas y el pesaje de los productos por kilo (`mesas.operar`, migración 0028).
   - **Sectores**: lo de su sector; lotes y trazabilidad solo Chipería. Reportan fallas de sus máquinas y corrigen su
-    propia producción el mismo día (dentro de las 2 horas); la merma es del administrador y del supervisor.
+    propia producción el mismo día (dentro de los 30 minutos); la merma es del administrador y del supervisor.
   - Revisión 2026-11-30 (I6): el historial (`/movimientos`, permiso `historial.ver`) no es de las cajas.
 - **Errores.** `{ "error": { "codigo": "...", "mensaje": "..." } }`. El `mensaje` se muestra tal cual al usuario,
   en castellano rioplatense/paraguayo y sin jerga ("No hay stock suficiente para esa salida.").
@@ -180,7 +180,7 @@ acepta igual al editar.
 |---|---|---|---|
 | GET | `/producciones` | `?sector&desde&hasta` | `Produccion[]` |
 | POST | `/producciones` | `PedidoProduccion` · solo sectores (el admin no) | `Produccion` |
-| PATCH | `/producciones/:id` | `{ items: [{ productoId, cocinado, guardado }] }` · admin; cada sector solo lo que cargó él, el mismo día y dentro de las 2 horas (`403` si no) | `Produccion` |
+| PATCH | `/producciones/:id` | `{ items: [{ productoId, cocinado, guardado }] }` · admin; cada sector solo lo que cargó él, el mismo día y dentro de los 30 minutos (`403` si no) | `Produccion` |
 
 - `POST`: `turno` (`dia` o `noche`) obligatorio. Cada producto una sola vez (hasta 300), enteros ≥ 0; las líneas
   en 0 y 0 no se guardan y tiene que quedar al menos una. Productos activos del sector.
