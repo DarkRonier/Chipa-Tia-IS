@@ -6,7 +6,7 @@
 import { Hono } from 'hono'
 import { DEPOSITO, textoNoRecibeEnCorreccion, type Produccion, type ProduccionItem, type SectorId, type Turno } from '../../shared/tipos'
 import { sentenciaAuditoria } from '../auditoria'
-import { leerLotesMP, leerProducciones } from '../consultas'
+import { leerLotesMP, leerProducciones, paginaProducciones } from '../consultas'
 import { ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1 } from '../entorno'
 import { conflicto, esSaldoLoteInsuficiente, esStockInsuficiente, invalido, noEncontrado, prohibido } from '../errores'
@@ -268,6 +268,10 @@ rutasProduccion.get('/producciones', requiere('produccion.ver'), async (c) => {
   const desde = diaOpcional(q.desde, 'La fecha desde')
   const hasta = diaOpcional(q.hasta, 'La fecha hasta')
   if (desde && hasta && desde > hasta) throw invalido('La fecha desde no puede ser posterior a la fecha hasta.')
+  if (q.pagina !== undefined) {
+    const pagina = entero(Number(q.pagina), 'La página', { min: 1 })
+    return c.json(await paginaProducciones(c.env.DB, { sector, desde, hasta }, pagina))
+  }
   return c.json<Produccion[]>(await leerProducciones(c.env.DB, { sector, desde, hasta }))
 })
 

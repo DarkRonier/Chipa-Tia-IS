@@ -178,7 +178,8 @@ acepta igual al editar.
 
 | Método | Ruta | Cuerpo / consulta | Respuesta |
 |---|---|---|---|
-| GET | `/producciones` | `?sector&desde&hasta` | `Produccion[]` |
+| GET | `/producciones` | `?sector&desde&hasta` · sin sector, administración y supervisión ven todos los sectores | `Produccion[]` (hasta 1000) |
+| GET | `/producciones?pagina=1` | Mismos filtros; páginas de 50 registros, desde 1 | `{ registros: Produccion[], total, paginas }` |
 | POST | `/producciones` | `PedidoProduccion` · solo sectores (el admin no) | `Produccion` |
 | PATCH | `/producciones/:id` | `{ items: [{ productoId, cocinado, guardado }] }` · admin; cada sector solo lo que cargó él, el mismo día y dentro de los 30 minutos (`403` si no) | `Produccion` |
 

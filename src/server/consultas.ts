@@ -1,7 +1,7 @@
 // Lecturas que comparten varios módulos (producción, stock, lotes, trazabilidad, reportes).
 // Cada una arma el objeto de src/shared/tipos.ts listo para devolver por la API.
-import type { Deposito, EstadoMaquina, LoteChipa, LoteMP, Movimiento, Produccion, SectorId, TipoDeposito, TipoMovimiento, Turno } from '../shared/tipos'
-import { todas, todasPorTrozos } from './db'
+import type { Deposito, EstadoMaquina, LoteChipa, LoteMP, Movimiento, PaginaProducciones, Produccion, SectorId, TipoDeposito, TipoMovimiento, Turno } from '../shared/tipos'
+import { todas, todasPorTrozos, una } from './db'
 import { sqlMovimientoDelSector } from './productosDelSector'
 import type { BaseD1, ValorSQL } from './entorno'
 
@@ -186,13 +186,34 @@ interface FilaProduccion {
   deposito_venta_id: string
 }
 
-/** Registros de producción con sus productos y, en Chipería, su lote. El más nuevo primero. */
-export async function leerProducciones(db: BaseD1, filtro: {
-  ids?: string[]
+interface FiltroProducciones {
   sector?: SectorId | null
   desde?: string | null
   hasta?: string | null
+}
+
+function condicionesProduccion(filtro: FiltroProducciones) {
+  return new Filtro()
+    .si(lleno(filtro.sector), 'p.sector = ?', filtro.sector ?? null)
+    .si(lleno(filtro.desde), 'p.dia >= ?', filtro.desde ?? null)
+    .si(lleno(filtro.hasta), 'p.dia <= ?', filtro.hasta ?? null)
+}
+
+/** El historial puede superar el límite de una sola consulta al reunir todos los sectores. */
+export async function paginaProducciones(db: BaseD1, filtro: FiltroProducciones, pagina: number): Promise<PaginaProducciones> {
+  const limite = 50
+  const w = condicionesProduccion(filtro)
+  const cuenta = await una<{ total: number }>(db, `SELECT COUNT(*) AS total FROM producciones p ${w.where}`, ...w.params)
+  const total = cuenta?.total ?? 0
+  const registros = await leerProducciones(db, { ...filtro, limite, offset: (pagina - 1) * limite })
+  return { registros, total, paginas: Math.ceil(total / limite) }
+}
+
+/** Registros con sus productos y lotes, del más nuevo al más antiguo. */
+export async function leerProducciones(db: BaseD1, filtro: FiltroProducciones & {
+  ids?: string[]
   limite?: number
+  offset?: number
 } = {}): Promise<Produccion[]> {
   const columnas = `SELECT p.id, p.sector, p.usuario_id, u.nombre AS usuario_nombre, p.fecha, p.dia, p.turno,
       p.corregido_por, c.nombre AS corregido_por_nombre, p.corregido_en, p.deposito_venta_id
@@ -203,11 +224,9 @@ export async function leerProducciones(db: BaseD1, filtro: {
     filas = await todasPorTrozos<FilaProduccion>(db, filtro.ids, (m) => `${columnas} WHERE p.id IN (${m})`)
     filas.sort((a, b) => b.fecha.localeCompare(a.fecha))
   } else {
-    const w = new Filtro()
-      .si(lleno(filtro.sector), 'p.sector = ?', filtro.sector ?? null)
-      .si(lleno(filtro.desde), 'p.dia >= ?', filtro.desde ?? null)
-      .si(lleno(filtro.hasta), 'p.dia <= ?', filtro.hasta ?? null)
-    filas = await todas<FilaProduccion>(db, `${columnas} ${w.where} ORDER BY p.fecha DESC LIMIT ?`, ...w.params, filtro.limite ?? 1000)
+    const w = condicionesProduccion(filtro)
+    filas = await todas<FilaProduccion>(db, `${columnas} ${w.where} ORDER BY p.fecha DESC, p.id DESC LIMIT ? OFFSET ?`,
+      ...w.params, filtro.limite ?? 1000, filtro.offset ?? 0)
   }
   if (!filas.length) return []
   const ids = filas.map((f) => f.id)

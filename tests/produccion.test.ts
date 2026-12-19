@@ -1,7 +1,7 @@
 // C01–C04 y E02–E04: registros de producción, lotes de chipa y correcciones del administrador.
 import { describe, expect, it } from 'vitest'
 import { diaPY } from '../src/shared/hora'
-import type { LoteMP, Produccion } from '../src/shared/tipos'
+import type { LoteMP, PaginaProducciones, Produccion } from '../src/shared/tipos'
 import { MP_DE_PRUEBA, nuevaPrueba, type Prueba } from './ayuda'
 
 const EMPANADA = 'prod-cocina-10' // Empanada frita (carne)
@@ -226,6 +226,38 @@ describe('sector de cada usuario (A03)', () => {
     expect((await p.pedir(chipitas, 'GET', '/producciones?sector=chipitas')).status).toBe(200)
   })
 
+  it('admin y supervisión ven los autores y turnos de todos los sectores, sin truncar el historial', async () => {
+    const p = await nuevaPrueba()
+    const cocina = await p.entrar('cocina')
+    const dia = await registrarAnexo(p, cocina)
+    const noche = await p.pedir<Produccion>(await p.entrar('panaderia'), 'POST', '/producciones', {
+      turno: 'noche', items: [{ productoId: 'prod-panaderia-01', cocinado: 40, guardado: 0 }],
+    })
+    for (const rol of ['admin', 'supervisor']) {
+      const token = await p.entrar(rol)
+      const { body } = await p.pedir<PaginaProducciones>(token, 'GET', '/producciones?pagina=1')
+      expect(body.total).toBe(2)
+      expect(body.registros).toEqual(expect.arrayContaining([
+        expect.objectContaining({ usuarioNombre: dia.body.usuarioNombre, turno: 'dia', sector: 'cocina' }),
+        expect.objectContaining({ usuarioNombre: noche.body.usuarioNombre, turno: 'noche', sector: 'panaderia' }),
+      ]))
+      expect((await p.pedir<PaginaProducciones>(token, 'GET', '/producciones?pagina=1&sector=panaderia')).body.total).toBe(1)
+    }
+    expect((await p.pedir<PaginaProducciones>(cocina, 'GET', '/producciones?pagina=1')).body.total).toBe(1)
+    expect((await p.pedir(cocina, 'GET', '/producciones?pagina=1&sector=panaderia')).status).toBe(403)
+    expect((await p.pedir(cocina, 'GET', '/producciones?pagina=0')).status).toBe(400)
+    await p.sql(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+      INSERT INTO producciones (id, sector, usuario_id, fecha, dia, turno)
+      SELECT 'extra-' || i, sector, usuario_id, fecha, dia, turno FROM n, producciones WHERE id = ?`, dia.body.id)
+    const sup = await p.entrar('supervisor')
+    const inicio = (await p.pedir<PaginaProducciones>(sup, 'GET', '/producciones?pagina=1')).body
+    expect(inicio.total).toBe(1002)
+    expect(inicio.paginas).toBe(21)
+    const fin = (await p.pedir<PaginaProducciones>(sup, 'GET', `/producciones?pagina=${inicio.paginas}`)).body
+    expect(fin.registros).toHaveLength(2)
+    expect(fin.registros.every((r) => !inicio.registros.some((otro) => otro.id === r.id))).toBe(true)
+  })
+
   it('el administrador ve todos los sectores o uno, pero no registra producción (la carga cada sector)', async () => {
     const p = await nuevaPrueba()
     const admin = await p.entrar('admin')
@@ -413,8 +445,9 @@ describe('corrección del administrador (C04)', () => {
     await p.pedir(admin, 'PATCH', `/producciones/${original.body.id}`, { items: [{ productoId: MARINERA, cocinado: 14, guardado: 0 }] })
     expect(await stock(p, 'cocina', EMPANADA)).toBe(9)
     expect(await stock(p, 'cocina', MARINERA, undefined, 'venta')).toBe(14)
-    expect(await p.sql("SELECT deposito_id, cantidad FROM movimientos WHERE tipo = 'ajuste' ORDER BY fecha, cantidad")).toEqual([
-      { deposito_id: 'frio', cantidad: -2 }, { deposito_id: 'venta', cantidad: 2 }, { deposito_id: 'frio', cantidad: 3 }, { deposito_id: 'venta', cantidad: -1 },
+    // Dos correcciones pueden compartir el mismo milisegundo. Comprobar los cuatro ajustes por cantidad.
+    expect(await p.sql("SELECT deposito_id, cantidad FROM movimientos WHERE tipo = 'ajuste' ORDER BY cantidad")).toEqual([
+      { deposito_id: 'frio', cantidad: -2 }, { deposito_id: 'venta', cantidad: -1 }, { deposito_id: 'venta', cantidad: 2 }, { deposito_id: 'frio', cantidad: 3 },
     ])
     expect(await p.sql("SELECT COUNT(*) AS n FROM auditoria WHERE tabla = 'producciones'")).toEqual([{ n: 3 }])
   })

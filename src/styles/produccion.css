@@ -56,24 +56,31 @@
 /* La fila completa abre el detalle. La flecha queda siempre en el extremo derecho. */
 .tarjeta.carga { padding: 0; gap: 0; margin-bottom: 0.45rem; grid-template-columns: minmax(0, 1fr); }
 .carga-resumen {
-  display: grid; grid-template-columns: 1fr 1fr auto auto; align-items: center; gap: 0.8rem;
+  display: grid; grid-template-columns: 1fr 1fr minmax(0, 1.35fr) 6.1rem auto; align-items: center; gap: 0.8rem;
   border: none; border-radius: inherit; background: transparent; padding: 0.55rem 0.9rem;
   min-height: 52px; cursor: pointer; text-align: left; font-variant-numeric: tabular-nums;
 }
 .carga-resumen:hover { background: var(--marca-claro); }
-.carga-resumen strong { overflow-wrap: anywhere; }
+.carga-resumen strong, .carga-autor { overflow-wrap: anywhere; }
+.carga-resumen small { display: block; font-size: 0.82rem; font-weight: 400; color: var(--suave); }
+.carga-resumen .carga-estado { justify-self: end; }
 .carga-resumen .flecha { color: var(--marca-texto); }
 .carga-resumen[aria-expanded="true"] .flecha { transform: rotate(90deg); }
 @media (prefers-reduced-motion: no-preference) { .carga-resumen .flecha { transition: transform 160ms ease; } }
 .carga-estado { color: var(--suave); background: var(--neutro); padding: 0.25rem 0.55rem; border-radius: 7px; font-size: 0.8rem; white-space: nowrap; }
 .carga-estado.editable { background: var(--ok-fondo); color: var(--ok); font-weight: 700; }
 .carga-detalle { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; padding: 0.9rem; border-top: 1px solid var(--borde); overflow-wrap: anywhere; }
-@media (max-width: 560px) {
+@media (max-width: 720px) {
   .carga-resumen { grid-template-columns: minmax(0, 1fr) auto auto; gap: 0.15rem 0.45rem; padding: 0.5rem 0.65rem; }
   .carga-resumen time { font-size: 0.83rem; }
-  .carga-resumen strong { grid-column: 1; font-size: 0.95rem; }
-  .carga-estado { grid-column: 2; grid-row: 1 / 3; }
-  .carga-resumen .flecha { grid-column: 3; grid-row: 1 / 3; }
+  .carga-resumen strong { grid-column: 1 / 3; grid-row: 2; font-size: 0.95rem; }
+  .carga-autor { grid-column: 1 / 3; grid-row: 3; font-size: 0.87rem; }
+  .carga-resumen small { display: inline; }
+  .carga-resumen small::before { content: ' · '; }
+  .carga-estado { grid-column: 2; grid-row: 1; }
+  .carga-resumen .flecha { grid-column: 3; grid-row: 1 / 4; }
+}
+@media (max-width: 560px) {
   .carga-detalle { padding: 0.65rem; }
   .carga-detalle .tabla :is(th,td) { padding-inline: 0.2rem; }
   .carga-detalle .tabla input { width: 100%; min-width: 0; }

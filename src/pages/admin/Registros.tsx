@@ -1,18 +1,18 @@
-// C03–C04: el administrador revisa los registros de producción del sector elegido en la pantalla y corrige
-// cantidades. La diferencia de lo guardado ajusta el stock y queda anotado quién corrigió y cuándo.
+// C03–C04: administración y supervisión ven todos los sectores o uno. Solo administración corrige cargas ajenas.
 // La misma pantalla, en /sector/registros, es «Mis cargas» de cada sector: ve lo suyo y corrige solo lo que cargó él
 // mismo, el mismo día y dentro del plazo de `puedeCorregirPropia` en src/shared/permisos.ts.
 import { cifra } from '../../shared/dinero'
 import { useState } from 'react'
 import { patch } from '../../cliente/api'
-import { useCategorias, useDepositos } from '../../cliente/catalogo'
+import { useCategorias, useDepositos, useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import { usePuede, useUsuario } from '../../cliente/sesion'
-import { MINUTOS_CORRECCION_PROPIA, puedeCorregirPropia } from '../../shared/permisos'
+import { MINUTOS_CORRECCION_PROPIA, puedeCorregirPropia, veTodosLosSectores } from '../../shared/permisos'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { SelectorSector, useSectorActivo } from '../../components/Layout'
 import { diaPY, fechaHoraPY, inicioDeMes, sumarDias } from '../../shared/hora'
-import { cantidadConUnidad, textoNoRecibeEnCorreccion, textoUsoMP, type Produccion, type Producto, type Turno } from '../../shared/tipos'
+import { cantidadConUnidad, textoNoRecibeEnCorreccion, textoUsoMP, type PaginaProducciones, type Produccion, type Producto, type Turno } from '../../shared/tipos'
+import Paginacion from '../../components/Paginacion'
 import '../../styles/produccion.css'
 import BotonIcono from '../../components/BotonIcono'
 import { Flecha } from '../../components/Volver'
@@ -32,24 +32,28 @@ function rango(r: Rango, hoy: string): [string, string] {
 
 export default function Registros() {
   const sector = useSectorActivo()
+  const global = veTodosLosSectores(useUsuario())
+  const [verTodos, setVerTodos] = useState(true)
+  const todos = global && verTodos
+  const filtro = todos ? undefined : sector.id
   const [hoy, setHoy] = useState(() => diaPY())
   useRefresco(() => setHoy(diaPY()), 1000)
   const [desde, setDesde] = useState(() => rango('semana', hoy)[0])
   const [hasta, setHasta] = useState(hoy)
   const rangoMal = !!desde && !!hasta && desde > hasta
-  const consulta = useConsulta<Produccion[]>(rangoMal ? null : '/producciones', { sector: sector.id, desde, hasta })
-  const productos = useConsulta<Producto[]>('/productos', { sector: sector.id })
+  const sectores = useSectores()
+  const productos = useConsulta<Producto[]>('/productos', { sector: filtro })
   const depositos = useDepositos()
   const categorias = useCategorias()
   // Ronda 3: lo que se agrega al horno en una corrección tiene que entrar en el depósito de venta de la carga, que no se
   // cambia. Si no entra, la fila lo dice antes de guardar, con lo que sí se puede hacer (el servidor dice lo mismo).
   const otros = categorias.lista.find((c) => c.sistema)?.id ?? ''
-  const noRecibe: NoRecibe = (ventaId, producto) => {
+  const noRecibe: NoRecibe = (ventaId, producto, conLotes) => {
     const venta = depositos.venta.find((d) => d.id === ventaId)
     if (!venta || !categorias.datos || producto.sinStock || venta.categorias.includes(producto.categoriaId ?? otros)) return null
     const cat = producto.categoriaId ?? otros
     const otra = depositos.venta.find((d) => d.id !== venta.id && d.categorias.includes(cat))
-    return textoNoRecibeEnCorreccion(venta.nombre, categorias.nombre(cat) || 'Otros', 1, otra?.nombre ?? null, sector.conLotes)
+    return textoNoRecibeEnCorreccion(venta.nombre, categorias.nombre(cat) || 'Otros', 1, otra?.nombre ?? null, conLotes)
   }
 
   const elegido = (['hoy', 'semana', 'mes'] as Rango[]).find((r) => {
@@ -59,8 +63,8 @@ export default function Registros() {
 
   return (
     <>
-      <h1>Registros de producción{sector.nombre && <span className="suave"> · {sector.nombre}</span>}</h1>
-      <SelectorSector />
+      <h1>Registros de producción{!todos && sector.nombre && <span className="suave"> · {sector.nombre}</span>}</h1>
+      <SelectorSector todos={{ activo: todos, cambiar: setVerTodos }} />
       <div className="tarjeta">
         <div className="segmentado chico" role="group" aria-label="Período">
           {([['hoy', 'Hoy'], ['semana', 'Últimos 7 días'], ['mes', 'Este mes']] as [Rango, string][]).map(([r, t]) => (
@@ -87,27 +91,40 @@ export default function Registros() {
       {rangoMal ? (
         <Aviso>La fecha desde no puede ser posterior a la fecha hasta.</Aviso>
       ) : (
-        <ConDatos consulta={consulta}>
-          {(lista) =>
-            lista.length === 0 ? (
-              <p className="suave">No hay registros de {sector.nombre || 'este sector'} en esas fechas.</p>
-            ) : (
-              <>
-                <p className="suave chico">{cifra(lista.length)} {lista.length === 1 ? 'registro' : 'registros'}</p>
-                {lista.map((p) => (
-                  <Tarjeta key={p.id} p={p} productos={productos.datos ?? []} conLotes={sector.conLotes} noRecibe={noRecibe} nombreDeposito={depositos.nombre} />
-                ))}
-              </>
-            )
-          }
-        </ConDatos>
+        <Lista key={`${filtro}:${desde}:${hasta}`} sector={filtro} desde={desde} hasta={hasta}>
+          {(p) => {
+            const origen = sectores.lista.find((s) => s.id === p.sector)
+            return <Tarjeta key={p.id} p={p} nombreSector={todos ? sectores.nombre(p.sector) : ''}
+              productos={productos.datos ?? []} conLotes={origen?.conLotes ?? !!p.lote}
+              noRecibe={noRecibe} nombreDeposito={depositos.nombre} />
+          }}
+        </Lista>
       )}
     </>
   )
 }
 
 /** Texto de por qué el depósito de venta no recibe ese producto en una corrección, o null si lo recibe. */
-type NoRecibe = (ventaId: string, producto: Producto) => string | null
+type NoRecibe = (ventaId: string, producto: Producto, conLotes: boolean) => string | null
+
+function Lista({ sector, desde, hasta, children }: {
+  sector?: string; desde: string; hasta: string; children: (p: Produccion) => React.ReactNode
+}) {
+  const [pagina, setPagina] = useState(1)
+  const consulta = useConsulta<PaginaProducciones>('/producciones', { sector, desde, hasta, pagina })
+  return (
+    <ConDatos consulta={consulta}>
+      {({ registros, total, paginas }) => total === 0 ? <p className="suave">No hay registros en esas fechas.</p> : (
+        <>
+          <p className="suave chico">{cifra(total)} {total === 1 ? 'registro' : 'registros'}</p>
+          <Paginacion actual={pagina} paginas={paginas} ir={setPagina} />
+          {registros.map(children)}
+          <Paginacion actual={pagina} paginas={paginas} ir={setPagina} />
+        </>
+      )}
+    </ConDatos>
+  )
+}
 
 interface Fila {
   productoId: string
@@ -126,7 +143,8 @@ function leer(v: string): number | null {
 
 const conSigno = (n: number) => (n > 0 ? `+${n}` : `−${-n}`)
 
-function Tarjeta({ p, productos, conLotes, noRecibe, nombreDeposito }: {
+function Tarjeta({ p, nombreSector, productos, conLotes, noRecibe, nombreDeposito }: {
+  nombreSector: string
   p: Produccion; productos: Producto[]; conLotes: boolean; noRecibe: NoRecibe; nombreDeposito: (id: string) => string
 }) {
   const [abierta, setAbierta] = useState(false)
@@ -148,7 +166,8 @@ function Tarjeta({ p, productos, conLotes, noRecibe, nombreDeposito }: {
   const resumen = (
     <button type="button" className="carga-resumen" aria-expanded={abierta} onClick={() => setAbierta(!abierta)}>
       <time dateTime={p.fecha}>{fechaHoraPY(p.fecha)}</time>
-      <strong>{p.lote?.codigo ?? 'Sin lote'}</strong>
+      <strong>{p.lote?.codigo ?? 'Sin lote'}{nombreSector && <small>{nombreSector}</small>}</strong>
+      <span className="carga-autor">{p.usuarioNombre}<small>{NOMBRE_TURNO[p.turno]}</small></span>
       <span className={puedeCorregir ? 'carga-estado editable' : 'carga-estado'}>{puedeCorregir ? 'Editable' : 'No editable'}</span>
       <Flecha derecha />
     </button>
@@ -181,7 +200,7 @@ function Tarjeta({ p, productos, conLotes, noRecibe, nombreDeposito }: {
     const cocinado = leer(f.cocinado)
     if (!cocinado || p.items.find((i) => i.productoId === f.productoId)?.cocinado) return null
     const x = productos.find((pr) => pr.id === f.productoId)
-    return x ? noRecibe(p.depositoVentaId, x) : null
+    return x ? noRecibe(p.depositoVentaId, x, conLotes) : null
   }
   const conProblema = (filas ?? []).map((f) => [f, problemaFila(f)] as const).filter((x): x is readonly [Fila, string] => x[1] !== null)
   const efecto = cambios.filter((c) => (c.diferencia !== 0 || c.difCocinado !== 0) && !conProblema.some(([f]) => f.productoId === c.productoId))
@@ -205,10 +224,11 @@ function Tarjeta({ p, productos, conLotes, noRecibe, nombreDeposito }: {
 
   const detalle = (
     <div className="carga-detalle">
-      <div className="fila-acciones prod-cabeza">
-        <strong>{p.usuarioNombre} · {NOMBRE_TURNO[p.turno]}</strong>
-        {!editando && puedeCorregir && <BotonIcono icono="editar" texto="Corregir esta carga" palabra="Corregir" onClick={empezar} />}
-      </div>
+      {!editando && puedeCorregir && (
+        <div className="fila-acciones prod-cabeza">
+          <BotonIcono icono="editar" texto="Corregir esta carga" palabra="Corregir" onClick={empezar} />
+        </div>
+      )}
       {!editando && propia && !puedeCorregir && p.usuarioId === usuario.id && (
         <span className="suave chico">Ya pasó el plazo para corregirla ({MINUTOS_CORRECCION_PROPIA} minutos, el mismo día). Si hay un error, avisale al administrador.</span>
       )}
