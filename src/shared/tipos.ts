@@ -349,6 +349,12 @@ export interface ProduccionItem {
   depositoVentaId: string
 }
 
+export interface PaginaProducciones {
+  registros: Produccion[]
+  total: number
+  paginas: number
+}
+
 export interface Produccion {
   id: string
   sector: SectorId
