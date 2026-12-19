@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { get, patch, post } from '../../cliente/api'
 import { mensajeDe, useAccion, useConsulta } from '../../cliente/consultas'
 import { celdaDeValor, descargarExcel, descargarTexto, negrita, type Hoja } from '../../cliente/excel'
+import { RangoFechas } from '../../components/Fecha'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { diaPY, fechaHoraPY, sumarDias } from '../../shared/hora'
 import type { Auditoria, Configuracion, Copia, Exportacion } from '../../shared/tipos'
@@ -279,8 +280,7 @@ function RegistroDeCambios() {
     <section className="rep-seccion">
       <h2>Registro de cambios</h2>
       <div className="tarjeta rep-fechas">
-        <label className="campo"><span>Desde</span><input type="date" value={desde} max={hoy} onChange={(e) => setDesde(e.target.value)} /></label>
-        <label className="campo"><span>Hasta</span><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} /></label>
+        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} />
         <label className="campo rep-sector"><span>Qué</span>
           <select value={tabla} onChange={(e) => setTabla(e.target.value)}>
             <option value="">Todo</option>

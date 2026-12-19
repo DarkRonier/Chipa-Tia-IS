@@ -7,6 +7,7 @@ import { patch, post } from '../../cliente/api'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { usePuede, useUsuario } from '../../cliente/sesion'
 import { inicioDe } from '../../shared/permisos'
+import { RangoFechas } from '../../components/Fecha'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { IconoLotes } from '../../components/Iconos'
 import Volver from '../../components/Volver'
@@ -285,14 +286,9 @@ function ListaLotesChipa() {
   return (
     <>
       <div className="lot-fechas">
-        <label className="campo">
-          <span>Desde</span>
-          <input type="date" value={desde} max={hasta || undefined} onChange={(e) => { setDesde(e.target.value); setCuantos(POR_PAGINA) }} />
-        </label>
-        <label className="campo">
-          <span>Hasta</span>
-          <input type="date" value={hasta} min={desde || undefined} onChange={(e) => { setHasta(e.target.value); setCuantos(POR_PAGINA) }} />
-        </label>
+        <RangoFechas desde={desde} hasta={hasta}
+          setDesde={(dia) => { setDesde(dia); setCuantos(POR_PAGINA) }}
+          setHasta={(dia) => { setHasta(dia); setCuantos(POR_PAGINA) }} />
       </div>
       <ConDatos consulta={lotes}>
         {(lista) => lista.length === 0 ? (

@@ -8,6 +8,7 @@ import { useConsulta } from '../../cliente/consultas'
 import { nombreArchivoTrazabilidad } from '../../cliente/imprimir'
 import { useUsuario } from '../../cliente/sesion'
 import { inicioDe, puede } from '../../shared/permisos'
+import { RangoFechas } from '../../components/Fecha'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { BotonPDF, EncabezadoImpresion } from '../../components/Impresion'
 import { IconoTrazabilidad } from '../../components/Iconos'
@@ -361,14 +362,9 @@ function DesdeSucursal({ id, desde, hasta, elegir }: {
       </label>
       <Aviso>{sucursales.error}</Aviso>
       <div className="lot-fechas">
-        <label className="campo">
-          <span>Desde <span className="lot-opcional">(opcional)</span></span>
-          <input type="date" value={desde} max={hasta || undefined} onChange={(e) => elegir({ sucursal: id, desde: e.target.value, hasta })} disabled={!id} />
-        </label>
-        <label className="campo">
-          <span>Hasta <span className="lot-opcional">(opcional)</span></span>
-          <input type="date" value={hasta} min={desde || undefined} onChange={(e) => elegir({ sucursal: id, desde, hasta: e.target.value })} disabled={!id} />
-        </label>
+        <RangoFechas desde={desde} hasta={hasta} deshabilitado={!id}
+          setDesde={(desde) => elegir({ sucursal: id, desde, hasta })}
+          setHasta={(hasta) => elegir({ sucursal: id, desde, hasta })} />
       </div>
       {id && (
         <ConDatos consulta={traza}>{(t) => <CadenaSucursal t={t} desde={desde} hasta={hasta} />}</ConDatos>

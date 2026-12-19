@@ -10,6 +10,7 @@ import { mensajeDe, useAccion, useConsulta } from '../../cliente/consultas'
 import { usePuede } from '../../cliente/sesion'
 import { nombreArchivoReporte } from '../../cliente/imprimir'
 import { celdaDia, celdaFechaHora, descargarExcel, negrita, type Celda, type Hoja } from '../../cliente/excel'
+import { RangoFechas } from '../../components/Fecha'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { BotonPDF, EncabezadoImpresion } from '../../components/Impresion'
 import {
@@ -89,12 +90,8 @@ export default function Reportes() {
           ))}
         </div>
         <div className="rep-fechas">
-          <label className="campo"><span>Desde</span>
-            <input type="date" value={desde} max={hoy} onChange={(e) => e.target.value && fijar({ desde: e.target.value })} />
-          </label>
-          <label className="campo"><span>Hasta</span>
-            <input type="date" value={hasta} onChange={(e) => e.target.value && fijar({ hasta: e.target.value })} />
-          </label>
+          <RangoFechas desde={desde} hasta={hasta} obligatorio
+            setDesde={(desde) => fijar({ desde })} setHasta={(hasta) => fijar({ hasta })} />
           <label className="campo rep-sector"><span>Sector</span>
             <select value={sector} onChange={(e) => fijar({ sector: e.target.value })}>
               <option value="">Todos los sectores</option>

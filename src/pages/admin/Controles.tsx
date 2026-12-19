@@ -7,6 +7,7 @@ import { ErrorDeApi, post } from '../../cliente/api'
 import { useSectores } from '../../cliente/catalogo'
 import { invalidar, useAccion, useConsulta } from '../../cliente/consultas'
 import { usePuede } from '../../cliente/sesion'
+import { RangoFechas } from '../../components/Fecha'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { SelectorSector, useSectorActivo } from '../../components/Layout'
 import { diaPY, fechaHoraPY, inicioDeMes, sumarDias } from '../../shared/hora'
@@ -92,8 +93,7 @@ export default function Controles() {
             ))}
           </div>
         </div>
-        <label className="campo"><span>Desde</span><input type="date" value={desde} max={hoy} onChange={(e) => setDesde(e.target.value)} /></label>
-        <label className="campo"><span>Hasta</span><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} /></label>
+        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} />
       </div>
 
       {rangoMal ? (

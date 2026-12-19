@@ -16,7 +16,7 @@ import Paginacion from '../../components/Paginacion'
 import '../../styles/produccion.css'
 import BotonIcono from '../../components/BotonIcono'
 import { Flecha } from '../../components/Volver'
-import FechaRegistro from './FechaRegistro'
+import { RangoFechas } from '../../components/Fecha'
 
 const NOMBRE_TURNO: Record<Turno, string> = { dia: 'turno día', noche: 'turno noche' }
 
@@ -84,8 +84,7 @@ export default function Registros() {
           ))}
         </div>
         <div className="prod-fechas">
-          <FechaRegistro titulo="Desde" valor={desde} hoy={hoy} elegir={setDesde} />
-          <FechaRegistro titulo="Hasta" valor={hasta} hoy={hoy} elegir={setHasta} />
+          <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} hoy={hoy} />
         </div>
       </div>
       {rangoMal ? (

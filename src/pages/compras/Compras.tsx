@@ -12,6 +12,7 @@ import { useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { celdaDia, descargarExcel, negrita } from '../../cliente/excel'
 import { usePuede, useUsuario } from '../../cliente/sesion'
+import { RangoFechas, SelectorFecha } from '../../components/Fecha'
 import Buscador, { normalizar } from '../../components/Buscador'
 import BotonIcono, { Acciones, LinkIcono } from '../../components/BotonIcono'
 import { Aviso, ConDatos } from '../../components/Estado'
@@ -339,14 +340,8 @@ export function NuevaCompra() {
           <span>N° de factura o recibo <span className="opcional">opcional</span></span>
           <input value={comprobante} maxLength={60} onChange={(e) => setComprobante(e.target.value)} placeholder="001-001-0001234" />
         </label>
-        <label className="campo">
-          <span>Fecha de la compra</span>
-          <input type="date" value={diaCompra} max={hoy} onChange={(e) => setDiaCompra(e.target.value)} />
-        </label>
-        <label className="campo">
-          <span>Vence el pago <span className="opcional">opcional</span></span>
-          <input type="date" value={vencimiento} min={diaCompra} onChange={(e) => setVencimiento(e.target.value)} />
-        </label>
+        <SelectorFecha titulo="Fecha de la compra" valor={diaCompra} hoy={hoy} maximo={vencimiento} elegir={setDiaCompra} obligatorio />
+        <SelectorFecha titulo="Vence el pago" valor={vencimiento} hoy={hoy} minimo={diaCompra} elegir={setVencimiento} futuro opcional />
       </section>
       {puede('proveedores.gestionar') && !proveedores.cargando && !opcionesProveedor.length && (
         <p className="suave chico">Todavía no hay proveedores: la compra queda «Sin nombre», o crealos en <Link className="btn-discreto chico" to="/proveedores">Proveedores</Link>.</p>
@@ -504,8 +499,7 @@ function ListaCompras({ soloPendientes = false, abrir = null, proveedorInicial =
   return (
     <>
       <div className="tarjeta filtros">
-        <label className="campo"><span>Desde</span><input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} /></label>
-        <label className="campo"><span>Hasta</span><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} /></label>
+        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} />
         <label className="campo">
           <span>Proveedor</span>
           <select value={proveedor} onChange={(e) => setProveedor(e.target.value)}>
@@ -713,7 +707,7 @@ function Pagos({ compra }: { compra: Compra }) {
         <div className="tarjeta">
           <PartesPago partes={partes} onChange={setPartes} objetivo={compra.saldo} modo="compra" />
           <div className="filtros pago-datos">
-            <label className="campo"><span>Fecha del pago</span><input type="date" value={diaPago} max={hoy} onChange={(e) => setDiaPago(e.target.value)} /></label>
+            <SelectorFecha titulo="Fecha del pago" valor={diaPago} hoy={hoy} elegir={setDiaPago} obligatorio />
             <label className="campo"><span>Nota (opcional)</span><input value={nota} maxLength={300} onChange={(e) => setNota(e.target.value)} /></label>
             {hayEfectivo && (
               <label className="check">
@@ -1014,8 +1008,7 @@ function Resumen() {
   return (
     <>
       <div className="tarjeta filtros">
-        <label className="campo"><span>Desde</span><input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} /></label>
-        <label className="campo"><span>Hasta</span><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} /></label>
+        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} obligatorio />
         <button type="button" className="btn-secundario" disabled={exportar.enviando} onClick={() => void exportar.ejecutar()}>Descargar Excel</button>
       </div>
       <Aviso>{exportar.error}</Aviso>

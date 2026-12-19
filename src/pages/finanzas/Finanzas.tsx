@@ -7,6 +7,7 @@ import { get, patch, post } from '../../cliente/api'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { celdaDia, descargarExcel, negrita, type Hoja } from '../../cliente/excel'
 import { usePuede } from '../../cliente/sesion'
+import { RangoFechas, SelectorFecha, SelectorMes } from '../../components/Fecha'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { Icono } from '../../components/Iconos'
 import Volver from '../../components/Volver'
@@ -47,8 +48,7 @@ export default function Finanzas() {
       )}
       {pestana !== 'fijos' && (
         <div className="tarjeta filtros">
-          <label className="campo"><span>Desde</span><input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} /></label>
-          <label className="campo"><span>Hasta</span><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} /></label>
+          <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} obligatorio />
         </div>
       )}
       {pestana === 'ie' && <IngresosEgresos desde={desde} hasta={hasta} completo={completo} />}
@@ -185,7 +185,7 @@ function NuevoMovimiento() {
             <option value="ingreso">Ingreso</option>
           </select>
         </label>
-        <label className="campo"><span>Fecha</span><input type="date" value={d.dia} max={diaPY()} onChange={(e) => setD({ ...d, dia: e.target.value })} /></label>
+        <SelectorFecha titulo="Fecha" valor={d.dia} hoy={diaPY()} elegir={(dia) => setD({ ...d, dia })} obligatorio />
         <label className="campo"><span>Concepto</span><input value={d.concepto} maxLength={200} placeholder="Factura de la ANDE" onChange={(e) => setD({ ...d, concepto: e.target.value })} /></label>
         <label className="campo">
           <span>Categoría</span>
@@ -234,7 +234,7 @@ function GastosFijos() {
         Los gastos que se repiten cada mes (alquiler, luz, internet) y los sueldos. Solo el administrador define y cambia
         sus importes. Cada mes, al pagarlo, tocá el botón de pagar (el billete): queda como egreso en Ingresos y egresos.
       </p>
-      <label className="campo"><span>Mes</span><input type="month" value={periodo} onChange={(e) => setPeriodo(e.target.value)} /></label>
+      <SelectorMes valor={periodo} elegir={setPeriodo} />
       <ConDatos consulta={c}>
         {(lista) => lista.length ? (
           <>

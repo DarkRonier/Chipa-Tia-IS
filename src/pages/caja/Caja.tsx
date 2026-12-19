@@ -15,6 +15,7 @@ import { nombreArchivoReporte } from '../../cliente/imprimir'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import { imprimir, nombreSeguro } from '../../cliente/imprimir'
 import { usePuede, useUsuario } from '../../cliente/sesion'
+import { RangoFechas } from '../../components/Fecha'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { BotonPDF, EncabezadoImpresion } from '../../components/Impresion'
 import { Icono } from '../../components/Iconos'
@@ -592,8 +593,7 @@ function TodasLasVentas() {
     <>
       <EncabezadoImpresion titulo="Ventas" detalle={detalle} />
       <div className="tarjeta filtros no-imprimir">
-        <label className="campo"><span>Desde</span><input type="date" value={desde} max={hasta} onChange={(e) => e.target.value && setDesde(e.target.value)} /></label>
-        <label className="campo"><span>Hasta</span><input type="date" value={hasta} min={desde} onChange={(e) => e.target.value && setHasta(e.target.value)} /></label>
+        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} obligatorio />
         <label className="campo">
           <span>Vendedor</span>
           <select value={usuario} onChange={(e) => setUsuario(e.target.value)}>
