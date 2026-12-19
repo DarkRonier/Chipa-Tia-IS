@@ -148,12 +148,14 @@ button.stk-item-nuevo { border-style: dashed; color: var(--marca-texto); font-we
   .stk-temp-valor { text-align: left; }
 }
 
-/* Todo el stock: dos columnas también en celular. */
+/* Cantidad y unidad juntas en el extremo derecho. */
 .stk-general-pie { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
 .stk-general-pie .check.stk-filtro { margin: 0; }
 .tabla.stk-general { width: 100%; margin-bottom: 1rem; }
 .tabla.stk-general .stk-general-prod { overflow-wrap: anywhere; }
-.tabla.stk-general .num { width: 32%; white-space: normal; overflow-wrap: anywhere; }
+.tabla.stk-general .num { width: 24%; padding-right: 0.2rem; white-space: normal; overflow-wrap: anywhere; }
+.tabla.stk-general .stk-unidad { width: 1%; padding-left: 0.2rem; text-align: left; white-space: nowrap; vertical-align: middle; }
+.tabla.stk-general .fila-roja .suave { color: inherit; }
 .tabla.stk-general td.num { font-size: 1.05rem; font-weight: 600; font-variant-numeric: tabular-nums; vertical-align: middle; }
 
 .stk-general-dep {
