@@ -43,9 +43,10 @@ describe('productor con varios sectores', () => {
     expect((await p.pedir(await p.entrar('cocina'), 'GET', '/lotes-mp')).status).toBe(403)
   })
 
-  it('lotes y trazabilidad si uno de sus sectores lleva lote (Chipería, Chipitas, Panadería); el menú le ofrece elegir entre los suyos', () => {
+  it('lotes sin trazabilidad si uno de sus sectores lleva lote (Chipería, Chipitas, Panadería); el menú le ofrece elegir entre los suyos', () => {
     const conChiperia = { rol: 'productor' as const, sectores: ['chiperia', 'cocina'] as const }
     expect(puede(conChiperia, 'lotes.ver')).toBe(true)
+    expect(puede(conChiperia, 'trazabilidad.ver')).toBe(false)
     expect(puede({ rol: 'productor', sectores: ['chipitas', 'panaderia'] }, 'lotes.ver')).toBe(true)
     expect(puede({ rol: 'productor', sectores: ['cocina'] }, 'lotes.ver')).toBe(false)
     const sectores = [{ id: 'chipitas' as const, nombre: 'Chipitas' }, { id: 'panaderia' as const, nombre: 'Panadería' }]

@@ -25,7 +25,7 @@ La planilla de comprobación del anexo está escrita como prueba en [`tests/anex
     `/usuarios` y lo puede asignar.
   - **Productor con varios sectores**: cada pedido dice en cuál trabaja con la cabecera `X-Sector` (la manda la app con
     el sector elegido en el menú); si falta o no es suyo, se usa el primero de los suyos. `?sector=` acepta cualquiera de
-    los suyos. Lotes y trazabilidad, solo si tiene Chipería.
+    los suyos. Lotes si tiene Chipería, Chipitas o Panadería; sin trazabilidad.
   - **Vendedor con varias cajas**: elige con `?punto=<id del punto de venta>` (sin `punto`, la primera activa de las
     suyas; una ajena da `403`). Con alguna caja del comedor, también `mesas.operar`.
   - **Administrador**: todo menos registrar ventas: opera la caja, ve y anula ventas y factura, pero las ventas las
@@ -41,7 +41,7 @@ La planilla de comprobación del anexo está escrita como prueba en [`tests/anex
     completo (`stock.ver`): `/stock`, `/stock/vendido`, `/envios` y `/movimientos` le dan `403`, igual que mover o ajustar.
   - **Caja Comedor** (`caja_comedor`, migración 0022): lo mismo que el cajero, en la caja del comedor; lo que vende sale
     de «Venta comedor» (y es el depósito que ve en `GET /stock/caja`). Además maneja las mesas y el pesaje de los productos por kilo (`mesas.operar`, migración 0028).
-  - **Sectores**: lo de su sector; lotes y trazabilidad solo Chipería. Reportan fallas de sus máquinas y corrigen su
+  - **Sectores**: lo de su sector; lotes según el sector, sin trazabilidad. Reportan fallas de sus máquinas y corrigen su
     propia producción el mismo día (dentro de los 30 minutos); la merma es del administrador y del supervisor.
   - Revisión 2026-11-30 (I6): el historial (`/movimientos`, permiso `historial.ver`) no es de las cajas.
 - **Errores.** `{ "error": { "codigo": "...", "mensaje": "..." } }`. El `mensaje` se muestra tal cual al usuario,
@@ -74,7 +74,7 @@ La planilla de comprobación del anexo está escrita como prueba en [`tests/anex
 - **Solo administrador** (`soloAdmin`): usuarios, edición de catálogos y sectores, ajustes de stock,
   correcciones de producción, bloqueo de lotes, control de limpieza, reportes, configuración, exportación,
   copias y auditoría.
-- **Lotes y trazabilidad (E)** solo para Chipería y el administrador; los otros sectores reciben `403`.
+- **Trazabilidad (E06)** solo para admin, supervisor y dev. Productores y vendedores reciben `403` en todas las rutas `/trazabilidad/*`.
 - **Fechas.** `fecha` es ISO en UTC y la pone el servidor (el cliente nunca la manda); `dia` es el día
   calendario en Paraguay (`AAAA-MM-DD`), calculado al guardar. Los filtros `desde`/`hasta` son días inclusivos
   que comparan contra `dia`. Listados: el más nuevo primero, con tope (producciones y limpiezas 1000,
@@ -268,7 +268,7 @@ acepta igual al editar.
   que movió el mismo sector (sus compras, lo usado en producción…), no las ventas en caja ni las mermas del
   administrador. `todos=1` (todos los sectores) vale solo para administrador y supervisor: un sector ve lo suyo.
 
-## Lotes y trazabilidad (E01, E05–E07) · Chipería, supervisor (solo ver) y admin
+## Lotes y trazabilidad (E01, E05–E07)
 
 | Método | Ruta | Cuerpo / consulta | Respuesta |
 |---|---|---|---|
@@ -277,6 +277,7 @@ acepta igual al editar.
 | PATCH | `/lotes-mp/:id` | `{ bloqueado }` · admin | `LoteMP` |
 | GET | `/lotes/alertas` | | `Alerta[]` (E10) |
 | GET | `/lotes-chipa` | `?desde&hasta` | `LoteChipa[]` (horno, congelador, lo que queda y sus lotes de materia prima con la cantidad usada) |
+| GET | `/trazabilidad/lotes` | | `LoteParaTrazar[]` (código, día, sector y autor original; solo admin, supervisor y dev) |
 | GET | `/trazabilidad/mp/:id` | | `TrazabilidadMP` |
 | GET | `/trazabilidad/lote/:codigo` | | `TrazabilidadLote` |
 | GET | `/trazabilidad/sucursal/:id` | `?desde&hasta` | `TrazabilidadSucursal` |

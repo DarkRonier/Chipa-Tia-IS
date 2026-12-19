@@ -646,7 +646,7 @@ describe('consumo de materia prima por lote (E03)', () => {
     expect(otra.body.error.mensaje).toMatch(/ya no tiene saldo/)
 
     // En el historial sigue ligado con su cantidad.
-    const traza = await p.pedir(t, 'GET', `/trazabilidad/mp/${harina}`)
+    const traza = await p.pedir(await p.entrar('supervisor'), 'GET', `/trazabilidad/mp/${harina}`)
     expect(traza.body.lotesChipa).toHaveLength(1)
     expect(traza.body.lotesChipa[0].lotesMP.find((m: any) => m.id === harina)).toMatchObject({ cantidad: 50, unidad: 'kg' })
   })

@@ -59,7 +59,7 @@ export default function Lotes() {
       <Volver titulo="Materia prima y lotes" a={inicioDe(usuario.rol)} icono={<IconoLotes />} />
       {puede('lotes.ver')
         ? <PantallaLotes cargar={puede('lotes.cargar')} bloquear={puede('lotes.bloquear')} />
-        : <Aviso>Los lotes y la trazabilidad son de Chipería, Chipitas y Panadería.</Aviso>}
+        : <Aviso>Los lotes son de Chipería, Chipitas y Panadería.</Aviso>}
     </>
   )
 }
@@ -167,6 +167,7 @@ function FormLoteMP() {
 type Filtro = 'todos' | 'disponibles' | 'bloqueados' | 'agotados'
 
 function ListaLotesMP({ lotes, esAdmin }: { lotes: LoteMP[]; esAdmin: boolean }) {
+  const verTraza = usePuede()('trazabilidad.ver')
   const [filtro, setFiltro] = useState<Filtro>('todos')
   const [busca, setBusca] = useState('')
   const [cuantos, setCuantos] = useState(POR_PAGINA)
@@ -228,7 +229,7 @@ function ListaLotesMP({ lotes, esAdmin }: { lotes: LoteMP[]; esAdmin: boolean })
                       {cantidadMP(l)} · ingresó {diaLegible(l.fechaIngreso)}{l.compraId ? ' con una compra' : ' (cargado a mano)'}
                     </div>
                     <div className="lot-sub lot-uso">{usoLoteMP(l)}</div>
-                    <Link className="btn-discreto chico" to={enlaceTrazaMP(l.id)}>Ver trazabilidad</Link>
+                    {verTraza && <Link className="btn-discreto chico" to={enlaceTrazaMP(l.id)}>Ver trazabilidad</Link>}
                   </td>
                   <td>
                     <EstadoLoteMP lote={l} />
@@ -278,6 +279,7 @@ function ListaLotesMP({ lotes, esAdmin }: { lotes: LoteMP[]; esAdmin: boolean })
 // ---------- Lotes de producción (E03–E05) ----------
 
 function ListaLotesChipa() {
+  const verTraza = usePuede()('trazabilidad.ver')
   const hoy = diaPY()
   const [desde, setDesde] = useState(sumarDias(hoy, -30))
   const [hasta, setHasta] = useState(hoy)
@@ -301,7 +303,8 @@ function ListaLotesChipa() {
                 {lista.slice(0, cuantos).flatMap((l) => [
                   <tr key={l.id} className={`lot-fila-lote${l.stock === 0 ? ' apagado' : ''}`}>
                     <td>
-                      <Link className="lot-codigo btn-discreto chico" to={enlaceTrazaLote(l.codigo)}>{l.codigo}</Link>
+                      {verTraza ? <Link className="lot-codigo btn-discreto chico" to={enlaceTrazaLote(l.codigo)}>{l.codigo}</Link>
+                        : <strong className="lot-codigo">{l.codigo}</strong>}
                       <div className="lot-sub">{diaLegible(l.dia)} · lote {l.amasada} del día</div>
                     </td>
                     <td className="num">{l.horno}</td>

@@ -466,18 +466,18 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
   })
 
   it('E06 · la trazabilidad va de la harina al lote de chipa y la sucursal, y al revés', async () => {
-    const mp = await pedir<TrazabilidadMP>(tk.chiperia, 'GET', `/trazabilidad/mp/${harina.id}`)
+    const mp = await pedir<TrazabilidadMP>(tk.admin, 'GET', `/trazabilidad/mp/${harina.id}`)
     expect(mp.body.lotesChipa.map((l) => l.codigo)).toEqual([lote])
     expect(mp.body.envios.map((m) => [m.sucursalNombre, m.lote, m.cantidad])).toEqual([['Sucursal San Lorenzo', lote, -100]])
 
     // Desde la sucursal: solo los envíos de Chipería (el de empanadas no), sus lotes y la harina.
-    const suc = await pedir<TrazabilidadSucursal>(tk.chiperia, 'GET', `/trazabilidad/sucursal/${sanLorenzo.id}?desde=${DIA}&hasta=${DIA}`)
+    const suc = await pedir<TrazabilidadSucursal>(tk.admin, 'GET', `/trazabilidad/sucursal/${sanLorenzo.id}?desde=${DIA}&hasta=${DIA}`)
     expect(suc.body.envios.map((m) => m.id)).toEqual([envioChipas.movimientos[0].id])
     expect(suc.body.lotesChipa.map((l) => l.codigo)).toEqual([lote])
     expect(suc.body.lotesMP.map((l) => l.id)).toEqual([harina.id])
 
     // Desde el código del lote (escrito en minúsculas), hacia los dos lados.
-    const lc = await pedir<TrazabilidadLote>(tk.chiperia, 'GET', `/trazabilidad/lote/${lote.toLowerCase()}`)
+    const lc = await pedir<TrazabilidadLote>(tk.admin, 'GET', `/trazabilidad/lote/${lote.toLowerCase()}`)
     expect(lc.body.lote.lotesMP.map((x) => x.id)).toEqual([harina.id])
     expect(lc.body.produccion!.id).toBe(chipas.id)
     expect(lc.body.envios.map((m) => m.sucursalId)).toEqual([sanLorenzo.id])

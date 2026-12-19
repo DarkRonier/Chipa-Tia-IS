@@ -2,9 +2,10 @@
 // sucursales donde terminó, desde un lote producido (de qué materia prima salió y adónde fue) y desde una sucursal de vuelta a la
 // materia prima. Acepta ?mp=, ?lote= y ?sucursal= (con ?desde= y ?hasta=) para que otras pantallas enlacen acá.
 import { cifra } from '../../shared/dinero'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useConsulta } from '../../cliente/consultas'
+import { filtrarLotes, opcionesMP, opcionesProduccion, sinFiltros, type FiltrosLote, type OpcionLote } from '../../cliente/filtrosTrazabilidad'
 import { nombreArchivoTrazabilidad } from '../../cliente/imprimir'
 import { useUsuario } from '../../cliente/sesion'
 import { inicioDe, puede } from '../../shared/permisos'
@@ -13,10 +14,10 @@ import { Aviso, ConDatos } from '../../components/Estado'
 import { BotonPDF, EncabezadoImpresion } from '../../components/Impresion'
 import { IconoTrazabilidad } from '../../components/Iconos'
 import Volver from '../../components/Volver'
-import { diaLegible, diaPY, fechaHoraPY, sumarDias } from '../../shared/hora'
+import { diaLegible, fechaHoraPY } from '../../shared/hora'
 import {
   cantidadConUnidad, NOMBRE_TIPO_MOVIMIENTO,
-  type LoteChipa, type LoteMP, type Movimiento, type Sucursal,
+  type LoteChipa, type LoteMP, type LoteParaTrazar, type Movimiento, type Sucursal,
   type TrazabilidadLote, type TrazabilidadMP, type TrazabilidadSucursal,
 } from '../../shared/tipos'
 import { cantidadMP, enlaceTrazaLote, enlaceTrazaMP, EstadoLoteMP, usoLoteMP } from './Lotes'
@@ -47,7 +48,7 @@ export default function Trazabilidad() {
   return (
     <>
       <Volver titulo="Trazabilidad" a={inicioDe(usuario.rol)} icono={<IconoTrazabilidad />} />
-      {puede(usuario, 'trazabilidad.ver') ? <PantallaTrazabilidad /> : <Aviso>Los lotes y la trazabilidad son de Chipería, Chipitas y Panadería.</Aviso>}
+      {puede(usuario, 'trazabilidad.ver') ? <PantallaTrazabilidad /> : <Aviso>No tenés permiso para ver la trazabilidad.</Aviso>}
     </>
   )
 }
@@ -159,31 +160,90 @@ function MateriaPrimaDe({ lote }: { lote: Pick<LoteChipa, 'lotesMP'> }) {
   )
 }
 
-// ---------- Desde un lote de materia prima (hacia adelante) ----------
+type Campo = 'producto' | 'proveedor' | 'usuario' | 'sector'
 
-function nombreOpcion(l: LoteMP) {
-  if (l.disponible) return l.descripcion
-  return `${l.descripcion} (${[l.bloqueado && 'bloqueado', l.agotado && 'agotado'].filter(Boolean).join(', ')})`
+function BusquedaLotes({ mp, filas, valor, elegir }: {
+  mp: boolean; filas: OpcionLote[]; valor: string; elegir: (valor: string) => void
+}) {
+  const [f, setFiltros] = useState(sinFiltros)
+  const lista = filtrarLotes(filas, f)
+  const cambiar = (cambios: Partial<FiltrosLote>) => {
+    setFiltros({ ...f, ...cambios })
+    if (valor) elegir('')
+  }
+  const selector = (campo: Campo, titulo: string, nombre: 'primero' | 'segundo') => {
+    // Mantener las opciones aun cuando la combinación no arroje resultados.
+    const opciones = new Map(filas.map((l) => [l[campo], l[nombre]]))
+    return (
+      <label className="campo">
+        <span>{titulo}</span>
+        <select value={f[campo]} onChange={(e) => cambiar({ [campo]: e.target.value })}>
+          <option value="">Todos</option>
+          {[...opciones].sort((a, b) => a[1].localeCompare(b[1], 'es')).map(([id, texto]) => (
+            <option key={id} value={id}>{texto}</option>
+          ))}
+        </select>
+      </label>
+    )
+  }
+  // También se puede consultar por código un lote del stock inicial, sin producción asociada.
+  const directo = !mp && !f.desde && !f.hasta && !f.usuario && !f.sector
+  const codigo = f.texto.trim()
+  // Una misma factura puede dar el mismo código a varios insumos. No elegir el primero por accidente.
+  const exacto = mp ? undefined : lista.find((l) => l.codigo.toUpperCase() === codigo.toUpperCase())
+  const resultado = exacto?.valor ?? (lista.length === 1 ? lista[0].valor : directo && !lista.length ? codigo : '')
+  const elegido = lista.find((l) => l.valor === valor)
+  return (
+    <div className="no-imprimir">
+      <div className="lot-traza-filtros" role="group" aria-label={mp ? 'Filtros por fecha de ingreso, producto y proveedor' : 'Filtros por fecha de producción, usuario y sector'}>
+        <RangoFechas desde={f.desde} hasta={f.hasta} setDesde={(desde) => cambiar({ desde })} setHasta={(hasta) => cambiar({ hasta })} />
+        {mp ? selector('producto', 'Producto', 'primero') : selector('usuario', 'Usuario', 'primero')}
+        {mp ? selector('proveedor', 'Proveedor', 'segundo') : selector('sector', 'Sector', 'segundo')}
+      </div>
+      <form className="lot-buscar" onSubmit={(e) => { e.preventDefault(); if (resultado) elegir(resultado) }}>
+        <label className="campo">
+          <span>{mp ? 'Buscar lote de materia prima' : 'Código del lote (CH, CS o PN)'}</span>
+          <input type="search" value={f.texto} onChange={(e) => cambiar({ texto: e.target.value })}
+            placeholder={mp ? 'Código, producto o proveedor' : 'Ej.: CH-261010-1'} autoComplete="off" spellCheck={false} />
+        </label>
+        {!mp && <button className="btn-primario" type="submit" disabled={!resultado}>Buscar</button>}
+      </form>
+      <div className="lot-traza-cuenta">
+        <span className="suave chico" role="status">{lista.length ? plural(lista.length, 'lote', 'lotes') : 'No hay lotes con estos filtros.'}</span>
+        <button type="button" className="btn-discreto chico" onClick={() => cambiar(sinFiltros)}>Limpiar filtros</button>
+      </div>
+      <label className="campo lot-resultado">
+        <span>{mp ? 'Lote de materia prima' : 'Lote producido'}</span>
+        <select value={valor} onChange={(e) => elegir(e.target.value)} disabled={!lista.length && !valor}>
+          <option value="">{lista.length ? 'Elegí un lote' : 'Sin resultados'}</option>
+          {valor && !elegido && <option value={valor}>Lote {valor}</option>}
+          {lista.map((l) => (
+            <option key={l.valor} value={l.valor}>
+              {l.codigo} · {l.primero} · {l.segundo} · {diaLegible(l.dia)}{l.estado && ` (${l.estado})`}
+            </option>
+          ))}
+        </select>
+      </label>
+      {!mp && lista.length > 0 && (
+        <div className="chips lot-recientes" role="group" aria-label="Lotes recientes">
+          {lista.slice(0, 8).map((l) => (
+            <button key={l.valor} type="button" className={`chip${l.valor === valor ? ' activo' : ''}`} onClick={() => elegir(l.valor)}>{l.codigo}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
+
+// ---------- Desde un lote de materia prima (hacia adelante) ----------
 
 function DesdeMP({ id, elegir }: { id: string; elegir: (id: string) => void }) {
   const lotes = useConsulta<LoteMP[]>('/lotes-mp')
   const traza = useConsulta<TrazabilidadMP>(id ? `/trazabilidad/mp/${encodeURIComponent(id)}` : null)
-  const lista = lotes.datos ?? []
   return (
     <>
-      <label className="campo">
-        <span>Lote de materia prima</span>
-        <select value={id} onChange={(e) => elegir(e.target.value)} disabled={!lotes.datos && !lotes.error}>
-          <option value="">{lotes.datos ? (lista.length ? 'Elegí un lote…' : 'Todavía no hay lotes cargados') : 'Cargando…'}</option>
-          {id && lotes.datos && !lista.some((l) => l.id === id) && <option value={id}>Lote {id}</option>}
-          {lista.map((l) => <option key={l.id} value={l.id}>{nombreOpcion(l)}</option>)}
-        </select>
-      </label>
-      <Aviso>{lotes.error}</Aviso>
-      {id && (
-        <ConDatos consulta={traza}>{(t) => <CadenaMP t={t} />}</ConDatos>
-      )}
+      <ConDatos consulta={lotes}>{(lista) => <BusquedaLotes mp filas={opcionesMP(lista)} valor={id} elegir={elegir} />}</ConDatos>
+      {id && <ConDatos consulta={traza}>{(t) => <CadenaMP t={t} />}</ConDatos>}
     </>
   )
 }
@@ -241,36 +301,14 @@ function CadenaMP({ t }: { t: TrazabilidadMP }) {
 // ---------- Desde un lote producido ----------
 
 function DesdeLote({ codigo, buscar }: { codigo: string; buscar: (c: string) => void }) {
-  const [texto, setTexto] = useState(codigo)
-  useEffect(() => setTexto(codigo), [codigo])
-  const recientes = useConsulta<LoteChipa[]>('/lotes-chipa', { desde: sumarDias(diaPY(), -30) })
+  const lotes = useConsulta<LoteParaTrazar[]>('/trazabilidad/lotes')
   const traza = useConsulta<TrazabilidadLote>(codigo ? `/trazabilidad/lote/${encodeURIComponent(codigo)}` : null)
-  const enviar = (e: FormEvent) => {
-    e.preventDefault()
-    buscar(texto.trim())
-  }
-  const ultimos = (recientes.datos ?? []).slice(0, 8)
   return (
     <>
-      <form className="lot-buscar" onSubmit={enviar}>
-        <label className="campo">
-          <span>Código del lote (CH, CS o PN)</span>
-          <input value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Ej.: CH-261010-1" list="lot-codigos"
-            autoComplete="off" autoCapitalize="characters" spellCheck={false} />
-          <datalist id="lot-codigos">{(recientes.datos ?? []).map((l) => <option key={l.id} value={l.codigo} />)}</datalist>
-        </label>
-        <button className="btn-primario" type="submit" disabled={!texto.trim()}>Buscar</button>
-      </form>
-      {ultimos.length > 0 && (
-        <div className="chips lot-recientes" role="group" aria-label="Lotes recientes">
-          {ultimos.map((l) => (
-            <button key={l.id} type="button" className={`chip${l.codigo === codigo ? ' activo' : ''}`} onClick={() => buscar(l.codigo)}>{l.codigo}</button>
-          ))}
-        </div>
-      )}
-      {codigo && (
-        <ConDatos consulta={traza}>{(t) => <CadenaLote t={t} />}</ConDatos>
-      )}
+      <ConDatos consulta={lotes}>{(lista) => (
+        <BusquedaLotes mp={false} filas={opcionesProduccion(lista)} valor={codigo} elegir={buscar} />
+      )}</ConDatos>
+      {codigo && <ConDatos consulta={traza}>{(t) => <CadenaLote t={t} />}</ConDatos>}
     </>
   )
 }

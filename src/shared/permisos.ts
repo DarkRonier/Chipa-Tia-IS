@@ -18,7 +18,7 @@
 //   pesaje del buffet por kilo (`mesas.operar`). Es el único que vende.
 // - Productor (antes un rol por sector): carga y ve lo de los sectores que tiene permitidos (uno o varios), siempre por
 //   las pantallas de sector (/sector/…). Con varios, elige en el menú en cuál trabaja; cada pedido va con ese sector.
-//   Lotes y trazabilidad, solo si tiene Chipería. Carga compras de las categorías habilitadas para su sector; no marca
+//   Lotes si algún sector los maneja, sin trazabilidad. Carga compras de las categorías habilitadas para su sector; no marca
 //   pagos. Sin reportes ni ventas.
 //
 // Decidido en la revisión del 30/11 (los «a definir» del mapa de funciones):
@@ -71,7 +71,7 @@ export type Permiso =
   | 'limpieza.cargar'
   /** Visto bueno («Controlado por») de una planilla de limpieza. */
   | 'limpieza.controlar'
-  // Lotes de Chipería
+  // Lotes y trazabilidad
   | 'lotes.ver'
   | 'lotes.cargar'
   | 'lotes.bloquear'
@@ -187,7 +187,7 @@ export const SECTORES_CON_LOTES: readonly SectorId[] = ['chiperia', 'chipitas', 
 export function permisosDe(q: Quien): readonly Permiso[] {
   if (q.rol === 'vendedor') return q.puntos?.some((p) => tipoDePunto(p) === 'comedor') ? [...DE_CAJA, 'mesas.operar'] : DE_CAJA
   if (q.rol === 'productor') {
-    return q.sectores?.some((s) => SECTORES_CON_LOTES.includes(s)) ? [...DE_SECTOR, 'lotes.ver', 'lotes.cargar', 'trazabilidad.ver'] : DE_SECTOR
+    return q.sectores?.some((s) => SECTORES_CON_LOTES.includes(s)) ? [...DE_SECTOR, 'lotes.ver', 'lotes.cargar'] : DE_SECTOR
   }
   return TABLA[q.rol] ?? []
 }

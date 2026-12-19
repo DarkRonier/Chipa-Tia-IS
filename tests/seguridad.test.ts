@@ -702,14 +702,14 @@ describe('límites de D1', () => {
     const ch = await p.entrar('chiperia')
     const pedidos: [string, string][] = [
       [admin, '/producciones'], [admin, '/limpiezas'], [admin, `/reportes?desde=${ayer}&hasta=${ayer}`],
-      [ch, '/lotes-chipa'], [ch, '/trazabilidad/mp/mp-1'], [ch, `/trazabilidad/sucursal/suc-centro?desde=${ayer}`],
+      [ch, '/lotes-chipa'], [admin, '/trazabilidad/mp/mp-1'], [admin, `/trazabilidad/sucursal/suc-centro?desde=${ayer}`],
     ]
     for (const [token, ruta] of pedidos) {
       const r = await p.pedir(token, 'GET', ruta)
       expect(r.status, `${ruta} ${JSON.stringify(r.body).slice(0, 200)}`).toBe(200)
     }
     expect((await p.pedir(admin, 'GET', '/producciones')).body).toHaveLength(230)
-    expect((await p.pedir(ch, 'GET', '/trazabilidad/mp/mp-1')).body.envios).toHaveLength(115)
+    expect((await p.pedir(admin, 'GET', '/trazabilidad/mp/mp-1')).body.envios).toHaveLength(115)
     // Las listas de ids viajan como un único parámetro JSON (json_each), así que ninguna consulta se acerca al límite.
     expect(maximo()).toBeGreaterThan(0)
     expect(maximo()).toBeLessThanOrEqual(100)
