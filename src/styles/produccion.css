@@ -50,8 +50,10 @@
 .prod-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; margin-bottom: 0.75rem; }
 .prod-barra .segmentado { margin: 0; }
 .prod-barra .segmentado button { white-space: nowrap; }
+/* Solo los tableros usan todo el espacio a la derecha del menú. */
+.contenido:has(.prod-tablero) { max-width: none; padding-bottom: 1rem; }
 .prod-tablero {
-  display: grid; grid-template-columns: 3fr 3fr 4fr; gap: 0.9rem;
+  display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 3fr) minmax(0, 4fr); gap: 0.9rem;
   height: calc(100dvh - 11rem); min-height: 560px; margin-bottom: 1.5rem;
 }
 .prod-tabla, .prod-selector {
@@ -120,9 +122,31 @@
 .prod-resumen-entra { color: #7c2d12; }
 .prod-resumen-sale { color: #14532d; }
 
+/* Salida: el depósito delimita el catálogo y la cantidad disponible. */
+.salida-tablero { height: calc(100dvh - 8rem); }
+.salida-tablero .prod-tabla, .salida-tablero .prod-tabla-cabeza { cursor: default; }
+.salida-tablero .prod-tabla-cabeza { margin: 0; }
+.salida-tablero .salida-origen { margin: 0.8rem 0.9rem 0.3rem; }
+.salida-tablero .prod-cuadro:disabled { cursor: not-allowed; }
+.salida-tablero .prod-cuadro:disabled:not(.marcado) {
+  filter: grayscale(1); color: var(--suave); background: var(--neutro); opacity: 0.72;
+}
+.salida-tablero .prod-cuadro.marcado:disabled { opacity: 1; }
+.salida-linea, .salida-mov {
+  display: grid; align-items: center; gap: 0.4rem; padding: 0.7rem 0; border-bottom: 1px solid var(--borde);
+  grid-template-columns: minmax(0, 1fr) auto; overflow-wrap: anywhere;
+}
+.salida-linea { grid-template-columns: minmax(0, 1fr) 5.5rem auto; }
+.salida-linea input { min-width: 0; width: 100%; text-align: right; min-height: 44px; }
+.salida-linea .campo, .salida-linea > span, .salida-mov span { grid-column: 1 / -1; margin: 0; min-width: 0; }
+.salida-linea select, .salida-origen select { min-width: 0; width: 100%; }
+.prod-cuadro strong { overflow-wrap: anywhere; max-width: 100%; }
+
 /* Celular o pantalla angosta: las tres columnas una debajo de la otra. */
 @media (max-width: 880px) {
-  .prod-tablero { grid-template-columns: 1fr; height: auto; }
+  .prod-tablero { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 0; }
+  .salida-hoy { order: 1; }
+  .prod-tablero .prod-tabla-cuerpo, .prod-tablero .prod-selector-cuerpo { flex: auto; }
   .prod-tabla-cuerpo, .prod-selector-cuerpo { max-height: 60vh; }
 }
 .prod-confirmar-botones { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1rem; flex-wrap: wrap; }

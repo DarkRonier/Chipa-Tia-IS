@@ -1,22 +1,19 @@
-// D02, D04: sacar para la venta. Pasa unidades de un almacén (por defecto, el primero con algo) a un depósito de venta:
-// «Venta frente» (de ahí descuentan las ventas de la caja) o «Venta comedor». Muestra lo que hay y no deja sacar de más. En Chipería se elige el lote (aparece
-// primero el más viejo) y, si no alcanza, sigue con el siguiente en la misma operación (M1). Solo se ofrecen los depósitos
-// de venta que reciben alguno de los productos del sector (I5).
+// Una salida reúne productos de un mismo almacén para un mismo punto de venta.
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
 import { post } from '../../cliente/api'
 import { useCategorias, useDepositos } from '../../cliente/catalogo'
-import { useAccion, useConsulta } from '../../cliente/consultas'
+import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { useSector, useSectorActivo } from '../../components/Layout'
-import Numero from '../../components/Numero'
+import BotonIcono from '../../components/BotonIcono'
 import { IconoVenta } from '../../components/Iconos'
 import Volver from '../../components/Volver'
-import { diaPY } from '../../shared/hora'
+import { diaPY, fechaHoraPY } from '../../shared/hora'
 import { cifra } from '../../shared/dinero'
-import { DEPOSITO, type Movimiento, type ParteLote, type PedidoSalida, type RespuestaSalida } from '../../shared/tipos'
-import { TablaMovimientos } from './Historial'
+import { cantidadConUnidad, type Movimiento, type ParteLote, type Producto, type StockFila } from '../../shared/tipos'
+import SelectorProductos from './SelectorProductos'
 import { useStock } from './Stock'
+import '../../styles/produccion.css'
 import '../../styles/stock.css'
 
 /** «Salen 65 del lote CH-261117-1 y 35 del CH-261118-1» (M1). */
@@ -42,10 +39,23 @@ export function planLotes(lotes: { lote: string; hay: number }[], primero: strin
   return falta > 0 ? [] : partes
 }
 
-const listaY = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} y ${xs[xs.length - 1]}` : xs[0] ?? '')
+type Saldo = { porDeposito: Record<string, number> }
+const en = (f: Saldo, id: string) => f.porDeposito[id] ?? 0
+
+export function disponibleEn(f: (Saldo & { lotes: Saldo[] }) | undefined, origen: string, porLote: boolean) {
+  if (!f || !origen) return 0
+  const saldo = en(f, origen)
+  const lotes = porLote ? f.lotes.reduce((s, l) => s + Math.max(0, en(l, origen)), 0) : saldo
+  return Math.max(0, Math.floor(Math.min(saldo, lotes)))
+}
+
+export function limitarCantidad(n: number, max: number) {
+  return Math.max(0, Math.min(Math.floor(n), max))
+}
+
+interface Linea { productoId: string; lote: string | null; cantidad: number }
 
 export default function Salida() {
-  // Al cambiar de sector (administrador) el formulario empieza de cero.
   const sector = useSector()
   return <Formulario key={sector} />
 }
@@ -53,175 +63,147 @@ export default function Salida() {
 function Formulario() {
   const { id: sector, conLotes } = useSectorActivo()
   const stock = useStock(sector)
+  useRefresco(stock.recargar, 30000)
+  const productos = useConsulta<Producto[]>('/productos', { sector })
   const hoy = diaPY()
   const deHoy = useConsulta<Movimiento[]>('/movimientos', { sector, desde: hoy, hasta: hoy, tipo: 'salida_venta' })
   const depositos = useDepositos()
   const categorias = useCategorias()
-  const [elegido, setElegido] = useState('')
-  const [hacia, setHacia] = useState<string>(DEPOSITO.venta)
-  const [productoId, setProductoId] = useState('')
-  const [lote, setLote] = useState('')
-  const [cantidad, setCantidad] = useState(0)
-  const [aviso, setAviso] = useState<string | null>(null)
-  const [listo, setListo] = useState<string | null>(null)
-  const registrar = useAccion((p: PedidoSalida) => post<RespuestaSalida>('/salidas', p))
-
-  const filas = stock.datos ?? []
-  const fila = filas.find((f) => f.productoId === productoId)
-  // Se saca de un depósito frío (la materia prima no es un depósito: no se vende desde acá).
-  const origenes = depositos.almacenes
-  const desde = (origenes.find((d) => d.id === elegido) ?? origenes.find((d) => filas.some((f) => (f.porDeposito[d.id] ?? 0) > 0)) ?? origenes[0])?.id ?? ''
-  const hay = (f: { porDeposito: Record<string, number> }) => f.porDeposito[desde] ?? 0
-  // Cada depósito de venta recibe solo los productos de sus categorías (sin categoría cuenta como «Otros»).
-  const otros = categorias.lista.find((c) => c.sistema)?.id
-  const admite = (d: { categorias: string[] } | undefined, f: { categoriaId: string | null }) => !d || d.categorias.includes(f.categoriaId ?? otros ?? '')
-  // I5: solo los depósitos de venta que reciben alguno de los productos del sector (a Chipería no le sirve el comedor).
-  const ventas = depositos.venta.filter((d) => !filas.length || filas.some((f) => admite(d, f)))
-  const ventaElegida = ventas.find((d) => d.id === hacia) ?? ventas[0]
-  const ventaId = ventaElegida?.id ?? hacia
-  const recibe = (f: { categoriaId: string | null }) => admite(ventaElegida, f)
-  const nombresCategorias = (ventaElegida?.categorias ?? []).map((id) => categorias.nombre(id)).filter(Boolean)
-  // Se listan los productos con stock en el depósito elegido (y el elegido, aunque se haya quedado en 0).
-  const conStock = filas.filter((f) => recibe(f) && (hay(f) > 0 || f.productoId === productoId))
-  const lotes = (fila?.lotes ?? []).filter((l) => hay(l) > 0)
-  const enLote = !fila ? 0 : conLotes ? hay(lotes.find((l) => l.lote === lote) ?? { porDeposito: {} }) : hay(fila)
-  // M1: en Chipería, si el lote no alcanza, sigue con los siguientes: se puede sacar todo lo del depósito.
-  const disponible = !fila ? 0 : conLotes ? lotes.reduce((s, l) => s + hay(l), 0) : hay(fila)
-  const plan = conLotes && lote && cantidad > 0 ? planLotes(lotes.map((l) => ({ lote: l.lote, hay: hay(l) })), lote, cantidad) : []
-  const enOtros = origenes.filter((d) => d.id !== desde && filas.some((f) => recibe(f) && (f.porDeposito[d.id] ?? 0) > 0))
-  // Productos del sector con stock en el depósito que no van a la venta elegida (para explicar por qué no aparecen).
-  const noVan = filas.filter((f) => !recibe(f) && hay(f) > 0)
-  const nombreVenta = depositos.nombre(ventaId)
-
-  const limpiarMensajes = () => {
-    setAviso(null)
-    setListo(null)
-    registrar.limpiarError()
+  const [desde, setDesde] = useState('')
+  const [hacia, setHacia] = useState('')
+  const [lineas, setLineas] = useState<Linea[]>([])
+  const [listo, setListo] = useState('')
+  const [aviso, setAviso] = useState('')
+  const saldos = new Map((stock.datos ?? []).map((f) => [f.productoId, f]))
+  const otros = categorias.lista.find((c) => c.sistema)?.id ?? ''
+  const catalogo = (productos.datos ?? []).filter((p) => !p.sinStock)
+  const ventas = depositos.venta.filter((d) => catalogo.some((p) => d.categorias.includes(p.categoriaId ?? otros)))
+  const destino = ventas.find((d) => d.id === hacia) ?? (hacia ? undefined : ventas[0])
+  const lista = catalogo.filter((p) => destino?.categorias.includes(p.categoriaId ?? otros))
+  const porLote = (p: Producto) => conLotes && p.tipo === 'elaborado'
+  const hay = (p: Producto) => disponibleEn(saldos.get(p.id), desde, porLote(p))
+  const lotesDe = (f?: StockFila) => (f?.lotes ?? []).map((l) => ({ lote: l.lote, hay: en(l, desde) })).filter((l) => l.hay > 0)
+  const elegidos = new Set(lineas.map((l) => l.productoId))
+  const filas = lineas.map((l) => {
+    const p = lista.find((p) => p.id === l.productoId)
+    const f = saldos.get(l.productoId)
+    const max = p ? hay(p) : 0
+    const lotes = p && porLote(p) ? lotesDe(f) : []
+    const lote = lotes.find((x) => x.lote === l.lote)?.lote ?? lotes[0]?.lote ?? null
+    return { ...l, p, max, lotes, lote }
+  })
+  const registrar = useAccion(() => post<{ productos: number }>('/salidas', {
+    sector, desde, hacia: destino?.id,
+    items: filas.map(({ productoId, cantidad, lote }) => ({ productoId, cantidad, lote, seguir: !!lote })),
+  }))
+  const limpiar = () => { setListo(''); setAviso(''); registrar.limpiarError() }
+  const cambiar = (id: string, cambios: Partial<Linea>) => {
+    limpiar()
+    setLineas((ls) => ls.map((l) => l.productoId === id ? { ...l, ...cambios } : l))
   }
-
-  const elegirProducto = (id: string) => {
-    limpiarMensajes()
-    setProductoId(id)
-    // Sugiere el lote más viejo: es el que conviene sacar primero.
-    setLote(filas.find((f) => f.productoId === id)?.lotes.find((l) => hay(l) > 0)?.lote ?? '')
+  const agregar = (p: Producto) => {
+    if (!hay(p) || elegidos.has(p.id) || registrar.enviando) return
+    limpiar()
+    setHacia(destino!.id)
+    setLineas((ls) => [...ls, { productoId: p.id, cantidad: 1, lote: null }])
   }
-
-  const elegirOrigen = (id: string) => {
-    limpiarMensajes()
-    setElegido(id)
-    setProductoId('')
-    setLote('')
-  }
-
+  const puedeGuardar = destino && depositos.almacenes.some((d) => d.id === desde) && filas.length > 0 &&
+    !stock.error && filas.every((f) => f.cantidad > 0 && f.cantidad <= f.max) && !registrar.enviando
   const guardar = async () => {
-    limpiarMensajes()
-    if (!fila) return setAviso('Elegí el producto.')
-    if (conLotes && !lote) return setAviso('Elegí de qué lote sale.')
-    if (cantidad <= 0) return setAviso('Cargá la cantidad que sale.')
-    if (cantidad > disponible) {
-      return setAviso(disponible === 0 ? 'No queda stock de eso.' : `Solo hay ${cifra(disponible)} en «${depositos.nombre(desde)}»${conLotes ? ' sumando todos los lotes' : ''}.`)
-    }
-    const r = await registrar.ejecutar({ sector, productoId, lote: conLotes ? lote : null, cantidad, desde, hacia: ventaId, ...(conLotes ? { seguir: true } : {}) })
-    if (r) {
-      const quedan = disponible - cantidad
-      const deLotes = r.partes.length > 1 ? ` (${textoPartes(r.partes, 'salieron').replace(/^salieron /, '')})` : r.lote ? ` (lote ${r.lote})` : ''
-      setListo(`Listo: pasaron ${cifra(cantidad)} de ${r.productoNombre}${deLotes} a «${nombreVenta}». Quedan ${cifra(quedan)} en «${depositos.nombre(desde)}».`)
-      setCantidad(0)
-      if (quedan === 0) {
-        setProductoId('')
-        setLote('')
-      } else if (conLotes && cantidad >= enLote) {
-        // El lote elegido se terminó: queda elegido el más viejo que todavía tiene algo.
-        const sale = (id: string) => r.partes.find((p) => p.lote === id)?.cantidad ?? 0
-        setLote(lotes.find((l) => hay(l) - sale(l.lote) > 0)?.lote ?? '')
-      }
-    }
+    if (!puedeGuardar || !destino) return
+    limpiar()
+    const r = await registrar.ejecutar()
+    if (!r) { stock.recargar(); return }
+    setListo(`Se registró la salida de ${depositos.nombre(desde)} a ${destino.nombre}.`)
+    setLineas([])
   }
-
-  const error = aviso ?? registrar.error
 
   return (
     <>
       <Volver titulo="Sacar para la venta" icono={<IconoVenta />} />
-      <p className="suave chico">
-        Pasa lo que sacás a un depósito de venta. Las ventas de la caja del frente descuentan de «{depositos.nombre(DEPOSITO.venta)}»
-        {depositos.venta.some((d) => d.id === DEPOSITO.comedor) && <> y las de la caja del comedor, de «{depositos.nombre(DEPOSITO.comedor)}»</>}.
-      </p>
-      <ConDatos consulta={stock}>
-        {() => (
-          <div className="tarjeta">
-            {ventas.length > 1 && (
-              <div className="segmentado" role="group" aria-label="Va a">
-                {ventas.map((d) => (
-                  <button key={d.id} type="button" className={ventaId === d.id ? 'activo' : ''} aria-pressed={ventaId === d.id} onClick={() => { limpiarMensajes(); setHacia(d.id); setProductoId(''); setLote('') }}>
-                    A {d.nombre}
-                  </button>
-                ))}
-              </div>
-            )}
-            {origenes.length > 1 && (
-              <label className="campo">
-                <span>Sale de</span>
-                <select value={desde} onChange={(e) => elegirOrigen(e.target.value)}>
-                  {origenes.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
-                </select>
-              </label>
-            )}
-            {conStock.length === 0 && !listo ? (
-              <p className="suave">
-                {noVan.length > 0
-                  ? <>En «{depositos.nombre(desde)}» no hay nada que vaya a «{nombreVenta}»{nombresCategorias.length > 0 && <> (recibe solo {listaY(nombresCategorias)})</>}.</>
-                  : <>No hay nada en «{depositos.nombre(desde)}».</>}
-                {enOtros.length > 0 && <> Hay en {enOtros.map((d) => `«${d.nombre}»`).join(' y ')}: elegilo arriba.</>}
-                {' '}Mirá lo que hay en <Link className="btn-discreto chico" to="/depositos">Depósitos</Link>.
-              </p>
-            ) : (<>
-            <label className="campo">
-              <span>Producto</span>
-              <select value={productoId} onChange={(e) => elegirProducto(e.target.value)}>
-                <option value="">Elegí un producto</option>
-                {conStock.map((f) => <option key={f.productoId} value={f.productoId}>{f.productoNombre} ({cifra(hay(f))})</option>)}
-              </select>
-            </label>
-            {conLotes && fila && (
-              <label className="campo">
-                <span>Lote</span>
-                <select value={lote} onChange={(e) => { limpiarMensajes(); setLote(e.target.value) }}>
-                  <option value="">Elegí un lote</option>
-                  {lotes.map((l, i) => (
-                    <option key={l.lote} value={l.lote}>{l.lote} ({cifra(hay(l))}){i === 0 && lotes.length > 1 ? ' · el más viejo' : ''}</option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <Numero
-              etiqueta={fila && (!conLotes || lote)
-                ? conLotes && lotes.length > 1 ? `Cantidad (hay ${cifra(enLote)} en ese lote, ${cifra(disponible)} en total)` : `Cantidad (hay ${cifra(disponible)})`
-                : 'Cantidad'}
-              valor={cantidad}
-              onChange={(n) => { limpiarMensajes(); setCantidad(n) }}
-            />
-            {fila && cantidad > disponible && !error && (
-              <p className="error">Es más de lo que hay ({cifra(disponible)}{conLotes ? ' sumando todos los lotes' : ''}).</p>
-            )}
-            {plan.length > 1 && cantidad <= disponible && (
-              <p className="aviso-lotes" role="status">{textoPartes(plan)}: el lote elegido no alcanza y sigue con el siguiente.</p>
-            )}
-            <Aviso>{error}</Aviso>
-            <Aviso tipo="ok">{listo}</Aviso>
-            <button className="btn-primario" onClick={() => void guardar()} disabled={registrar.enviando}>
-              {registrar.enviando ? 'Registrando…' : `Pasar a ${nombreVenta}`}
-            </button>
-            </>)}
+      <div className="prod-tablero salida-tablero">
+        <section className="prod-tabla prod-entra salida-hoy">
+          <h2 className="prod-tabla-cabeza">Salidas de hoy</h2>
+          <div className="prod-tabla-cuerpo">
+            <ConDatos consulta={deHoy}>{(movimientos) => {
+              const salidas = movimientos.filter((m) => m.cantidad < 0)
+              if (!salidas.length) return <p className="suave">Todavía no hay salidas hoy.</p>
+              return <ul className="prod-filas">{salidas.map((m) => (
+                <li key={m.id} className="salida-mov">
+                  <strong>{m.productoNombre}</strong><b>{cifra(-m.cantidad)}</b>
+                  <span className="suave chico">{fechaHoraPY(m.fecha).split(' ')[1]} · {m.motivo}{m.lote && ` · ${m.lote}`}</span>
+                </li>
+              ))}</ul>
+            }}</ConDatos>
           </div>
-        )}
-      </ConDatos>
-      {!!deHoy.datos?.length && (
-        <>
-          <h2>Salidas de hoy</h2>
-          <TablaMovimientos movimientos={deHoy.datos} />
-        </>
-      )}
+        </section>
+        <section className="prod-selector" aria-label="Productos">
+          <label className="campo salida-origen">
+            <span>Sale de</span>
+            <select value={desde} disabled={!!lineas.length || registrar.enviando} onChange={(e) => { limpiar(); setDesde(e.target.value) }}>
+              <option value="">Elegí un depósito</option>
+              {depositos.almacenes.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
+            </select>
+          </label>
+          <Aviso>{depositos.error ?? productos.error ?? categorias.error ?? stock.error}</Aviso>
+          {!desde ? <p className="prod-tabla-nota suave">Elegí de dónde salen los productos para ver el stock.</p> : (
+            <ConDatos consulta={stock}>{() => (
+              <SelectorProductos categorias={categorias.lista} productos={lista} elegir={agregar}
+                marca={(id) => elegidos.has(id) ? 'En la salida' : null}
+                bloqueado={(p) => hay(p) === 0 || elegidos.has(p.id) || registrar.enviando}
+                detalle={(p) => hay(p) ? cantidadConUnidad(hay(p), p.unidad) : 'Sin stock'} />
+            )}</ConDatos>
+          )}
+        </section>
+        <section className="prod-tabla prod-sale" aria-label="Productos que salen">
+          <h2 className="prod-tabla-cabeza">Productos que salen <span>{filas.length}</span></h2>
+          <label className="campo salida-origen">
+            <span>Va a</span>
+            <select value={destino?.id ?? ''} disabled={!!lineas.length || registrar.enviando || ventas.length < 2}
+              onChange={(e) => { limpiar(); setHacia(e.target.value) }}>
+              {ventas.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
+            </select>
+          </label>
+          <div className="prod-tabla-cuerpo">
+            {!filas.length && <p className="suave">Elegí los productos en el selector. Acá podés ajustar las cantidades.</p>}
+            <ul className="prod-filas">
+              {filas.map(({ productoId, cantidad, p, max, lotes, lote }) => {
+                const nombre = p?.nombre ?? saldos.get(productoId)?.productoNombre ?? productoId
+                const plan = lote ? planLotes(lotes, lote, cantidad) : []
+                return (
+                  <li key={productoId} className="salida-linea">
+                    <div><strong>{nombre}</strong><div className="suave chico">Disponible: {cantidadConUnidad(max, p?.unidad ?? '')}</div></div>
+                    <input type="number" inputMode="numeric" aria-label={`Cantidad de ${nombre}`} min={1} max={max} step={1}
+                      disabled={registrar.enviando || !max} value={cantidad || ''} placeholder="0" onChange={(e) => {
+                        const n = Number(e.target.value)
+                        cambiar(productoId, { cantidad: limitarCantidad(n, max) })
+                        if (n > max) setAviso(`De ${nombre} solo hay ${max} en ${depositos.nombre(desde)}.`)
+                      }} />
+                    <BotonIcono icono="cancelar" tono="peligro" texto={`Quitar ${nombre}`} disabled={registrar.enviando}
+                      onClick={() => { limpiar(); setLineas((ls) => ls.filter((l) => l.productoId !== productoId)) }} />
+                    {cantidad > max && <span className="error chico">Cambió el stock. Ajustá la cantidad o quitá el producto.</span>}
+                    {lote && <label className="campo"><span>Lote de salida</span>
+                      <select value={lote} disabled={registrar.enviando} onChange={(e) => cambiar(productoId, { lote: e.target.value })}>
+                        {lotes.map((l) => <option key={l.lote} value={l.lote}>{l.lote} ({cifra(l.hay)})</option>)}
+                      </select>
+                    </label>}
+                    {plan.length > 1 && <span className="aviso-lotes chico">{textoPartes(plan)}</span>}
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+          <div className="prod-selector-pie">
+            {!!filas.length && <button type="button" className="btn-discreto chico" disabled={registrar.enviando}
+              onClick={() => { limpiar(); setLineas([]) }}>Vaciar selección</button>}
+            <Aviso>{aviso || registrar.error}</Aviso>
+            <Aviso tipo="ok">{listo}</Aviso>
+            <button type="button" className="btn-primario prod-guardar" disabled={!puedeGuardar} onClick={() => void guardar()}>
+              {registrar.enviando ? 'Registrando…' : `Pasar a ${destino?.nombre ?? 'venta'}`}
+            </button>
+          </div>
+        </section>
+      </div>
     </>
   )
 }

@@ -6,11 +6,11 @@ import { Link } from 'react-router-dom'
 import { post } from '../../cliente/api'
 import { useCategorias, useDepositos } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
-import { Aviso, Cargando, ConDatos } from '../../components/Estado'
+import { Aviso, ConDatos } from '../../components/Estado'
 import { useSector, useSectorActivo } from '../../components/Layout'
 import ImagenProducto, { SinFoto } from '../../components/ImagenProducto'
 import Modal from '../../components/Modal'
-import { Icono } from '../../components/Iconos'
+import SelectorProductos from './SelectorProductos'
 import { IconoProduccion } from '../../components/Iconos'
 import Volver from '../../components/Volver'
 import { cifra } from '../../shared/dinero'
@@ -19,12 +19,6 @@ import { cantidadConUnidad, CATEGORIA_MATERIA_PRIMA, DEPOSITO, textoUsoMP, type 
 import { leerCantidad } from './Lotes'
 import '../../styles/produccion.css'
 import BotonIcono from '../../components/BotonIcono'
-
-/** Etiquetas de las dos cantidades: Chipería habla de horno y congelador (E04). */
-const etiquetas = (conLotes: boolean) =>
-  conLotes
-    ? { cocinado: 'Horno (venta)', guardado: 'Congelador', cocinadoCorto: 'al horno', guardadoCorto: 'al congelador' }
-    : { cocinado: 'Cocinado', guardado: 'Guardado en frío', cocinadoCorto: 'cocinado', guardadoCorto: 'guardado' }
 
 const NOMBRE_TURNO: Record<Turno, string> = { dia: 'Turno día', noche: 'Turno noche' }
 
@@ -50,7 +44,7 @@ function Formulario() {
   const productos = useConsulta<Producto[]>('/productos', { sector, materiaPrima: 'todas' })
   const lotes = useConsulta<LoteMP[]>(conLotes ? '/lotes-mp' : null, { disponibles: true })
   const stock = useConsulta<StockFila[]>(conLotes ? null : '/stock', { sector })
-  const deHoy = useConsulta<Registro[]>('/producciones', { sector, desde: hoy, hasta: hoy })
+  const deHoy = useConsulta<Registro[]>(conLotes ? '/producciones' : null, { sector, desde: hoy, hasta: hoy })
   const depositos = useDepositos()
   const categorias = useCategorias()
   // Adónde puede ir lo que sale: un depósito de venta o uno frío (no Materia prima).
@@ -60,8 +54,7 @@ function Formulario() {
 
   const [turno, setTurno] = useState<Turno>(() => turnoActual())
   const [tabla, setTabla] = useState<Tabla>('entra')
-  const [categoria, setCategoria] = useState<string | null>(null)
-  const [buscar, setBuscar] = useState('')
+  const [revision, setRevision] = useState(0)
   const [entra, setEntra] = useState<FilaEntra[]>([])
   const [sale, setSale] = useState<FilaSale[]>([])
   const [confirmando, setConfirmando] = useState(false)
@@ -192,8 +185,7 @@ function Formulario() {
       setListo(r)
       setEntra([])
       setSale([])
-      setCategoria(null)
-      setBuscar('')
+      setRevision((v) => v + 1)
       setTabla('entra')
       stock.recargar()
       deHoy.recargar()
@@ -204,12 +196,6 @@ function Formulario() {
     }
   }
 
-  // ---- El medio: categorías y, adentro, sus productos con lupa ----
-  const enCategoria = (id: string) => lista.filter((p) => categoriaDe(p) === id)
-  const esMP = (id: string) => id === CATEGORIA_MATERIA_PRIMA
-  const cuantos = (id: string) => (conLotes && esMP(id) ? disponibles.length : enCategoria(id).length)
-  const cats = categorias.lista.filter((c) => c.activo)
-  const texto = buscar.trim().toLowerCase()
   const marca = (id: string): string | null =>
     entra.some((f) => f.id === id) ? 'en ENTRA' : sale.some((f) => f.productoId === id) ? 'en SALE' : null
 
@@ -261,13 +247,6 @@ function Formulario() {
             </button>
           ))}
         </div>
-        {!!deHoy.datos?.length && (
-          <BotonIcono
-            icono="abajo" className="en-texto" texto={`Ver ${deHoy.datos.length === 1 ? 'la carga' : `las ${deHoy.datos.length} cargas`} de hoy`}
-            palabra={deHoy.datos.length === 1 ? 'Ver la carga de hoy' : 'Ver cargas de hoy'}
-            onClick={() => document.getElementById('registros-hoy')?.scrollIntoView({ behavior: 'smooth' })}
-          />
-        )}
       </div>
 
       <div className="prod-tablero">
@@ -321,38 +300,14 @@ function Formulario() {
 
         {/* El selector: categorías y sus productos */}
         <section className="prod-selector" aria-label="Productos">
-          {categoria === null ? (
-            <>
-              <h2 className="prod-selector-titulo">Elegí una categoría</h2>
-              <div className="prod-selector-cuerpo">
-                <ConDatos consulta={categorias}>
-                  {() => (
-                    <div className="prod-cuadros">
-                      {cats.map((c) => (
-                        <button key={c.id} type="button" className="prod-cuadro prod-categoria" onClick={() => { setCategoria(c.id); setBuscar('') }}>
-                          <strong>{c.nombre}</strong>
-                          <span className="suave chico">{productos.datos ? `${cuantos(c.id)} ${conLotes && esMP(c.id) ? (cuantos(c.id) === 1 ? 'lote' : 'lotes') : cuantos(c.id) === 1 ? 'producto' : 'productos'}` : ''}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </ConDatos>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="prod-selector-titulo">
-                <BotonIcono icono="volver" texto="Volver a las categorías" palabra="Categorías" onClick={() => setCategoria(null)} />
-                <h2>{categorias.nombre(categoria)}</h2>
-              </div>
-              <label className="prod-lupa">
-                <Icono nombre="buscar" />
-                <input type="search" placeholder="Buscar por nombre" aria-label={`Buscar en ${categorias.nombre(categoria)}`} value={buscar} onChange={(e) => setBuscar(e.target.value)} />
-              </label>
-              <div className="prod-selector-cuerpo">
-                {conLotes && esMP(categoria) ? (
+          <ConDatos consulta={categorias}>
+            {(cats) => (
+              <ConDatos consulta={productos}>
+                {() => <SelectorProductos key={revision} categorias={cats} productos={lista} elegir={agregarProducto} marca={marca}
+                  lotes={conLotes ? { categoria: CATEGORIA_MATERIA_PRIMA, cantidad: disponibles.length, mostrar: (buscar) => (
                   <ConDatos consulta={lotes}>
                     {() => {
+                      const texto = buscar.trim().toLowerCase()
                       const visibles = disponibles.filter((l) => !texto || l.descripcion.toLowerCase().includes(texto))
                       if (!disponibles.length) {
                         return <p className="suave">No hay lotes de materia prima disponibles. <Link className="btn-discreto chico" to="/sector/lotes">Cargalos en Materia prima y lotes</Link>.</p>
@@ -375,33 +330,11 @@ function Formulario() {
                       )
                     }}
                   </ConDatos>
-                ) : (
-                  <ConDatos consulta={productos}>
-                    {() => {
-                      const todos = enCategoria(categoria)
-                      const visibles = todos.filter((p) => !texto || p.nombre.toLowerCase().includes(texto) || p.codigo.toLowerCase().includes(texto))
-                      if (!todos.length) return <p className="suave">Esta categoría no tiene productos para este sector.</p>
-                      if (!visibles.length) return <p className="suave">Ningún producto coincide con “{buscar.trim()}”.</p>
-                      return (
-                        <div className="prod-cuadros">
-                          {visibles.map((p) => {
-                            const m = marca(p.id)
-                            return (
-                              <button key={p.id} type="button" className={m ? 'prod-cuadro marcado' : 'prod-cuadro'} onClick={() => agregarProducto(p)}>
-                                <ImagenProducto id={p.id} nombre={p.nombre} imagen={p.imagen} />
-                                <span className="prod-cuadro-nombre">{p.nombre}</span>
-                                {m && <span className="prod-cuadro-marca">✓ {m}</span>}
-                              </button>
-                            )
-                          })}
-                        </div>
-                      )
-                    }}
-                  </ConDatos>
-                )}
-              </div>
-            </>
-          )}
+                  ) } : undefined}
+                />}
+              </ConDatos>
+            )}
+          </ConDatos>
           <div className="prod-selector-pie">
             <p className="suave chico">Lo que toques se agrega en <strong>{tabla === 'entra' ? 'ENTRA' : 'SALE'}</strong> (la tabla marcada).</p>
             <Aviso>{aviso}</Aviso>
@@ -491,8 +424,6 @@ function Formulario() {
         </Modal>
       )}
 
-      <h2 id="registros-hoy">Registros de hoy</h2>
-      <RegistrosDeHoy consulta={deHoy} conLotes={conLotes} nombreDeposito={depositos.nombre} />
       {avisar.elemento}
     </>
   )
@@ -518,41 +449,4 @@ function useAvisoFlotante() {
   }
   avisar.elemento = texto ? <div className="prod-aviso-flotante" role="alert" onClick={() => setTexto(null)}>{texto}</div> : null
   return avisar
-}
-
-function RegistrosDeHoy({ consulta, conLotes, nombreDeposito }: {
-  consulta: { datos: Registro[] | undefined; error: string | null; cargando: boolean }
-  conLotes: boolean
-  nombreDeposito: (id: string) => string
-}) {
-  const et = etiquetas(conLotes)
-  if (consulta.error) return <Aviso>{consulta.error}</Aviso>
-  if (!consulta.datos) return <Cargando />
-  if (!consulta.datos.length) return <p className="suave">Todavía no hay cargas hoy.</p>
-  return (
-    <div className="prod-dia">
-      {consulta.datos.map((p) => (
-        <div className="prod-registro" key={p.id}>
-          <div className="cabeza">
-            <strong>{fechaHoraPY(p.fecha).split(' ')[1]}</strong>
-            <span className="suave chico">{NOMBRE_TURNO[p.turno]} · {p.usuarioNombre}</span>
-            {p.lote && <span className="chip">{p.lote.codigo}</span>}
-          </div>
-          <ul>
-            {p.items.map((i) => (
-              <li key={i.productoId}>
-                {i.productoNombre}: {cifra(i.cocinado)} {et.cocinadoCorto}
-                {i.cocinado > 0 && <span className="suave chico"> ({nombreDeposito(i.depositoVentaId)})</span>}
-                {' · '}{cifra(i.guardado)} {et.guardadoCorto}
-                {i.guardado > 0 && <span className="suave chico"> ({nombreDeposito(i.depositoId)})</span>}
-              </li>
-            ))}
-          </ul>
-          {p.corregidoEn && (
-            <span className="prod-corregido">Corregido por {p.corregidoPorNombre} el {fechaHoraPY(p.corregidoEn)}</span>
-          )}
-        </div>
-      ))}
-    </div>
-  )
 }
