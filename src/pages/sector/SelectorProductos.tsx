@@ -5,14 +5,16 @@ import ImagenProducto from '../../components/ImagenProducto'
 import { Icono } from '../../components/Iconos'
 import { normalizar } from '../../components/Buscador'
 
+export type ProductoSelector = Pick<Producto, 'id' | 'nombre' | 'imagen' | 'codigo' | 'categoriaId'>
+
 /** Mismo selector en producción y salidas. Solo ENTRA permite elegir lotes de insumos. */
-export default function SelectorProductos({ categorias, productos, elegir, marca, detalle, bloqueado, lotes }: {
+export default function SelectorProductos<T extends ProductoSelector>({ categorias, productos, elegir, marca, detalle, bloqueado, lotes }: {
   categorias: Categoria[]
-  productos: Producto[]
-  elegir: (p: Producto) => void
+  productos: T[]
+  elegir: (p: T) => void
   marca: (id: string) => string | null
-  detalle?: (p: Producto) => string
-  bloqueado?: (p: Producto) => boolean
+  detalle?: (p: T) => string
+  bloqueado?: (p: T) => boolean
   lotes?: { categoria: string; cantidad: number; mostrar: (buscar: string) => ReactNode }
 }) {
   const [categoria, setCategoria] = useState<string | null>(null)

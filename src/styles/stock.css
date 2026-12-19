@@ -56,13 +56,11 @@
 }
 
 /* Envío */
-.stk-linea-cabeza { display: flex; justify-content: space-between; align-items: center; min-height: 32px; }
-.tarjeta.stk-linea-mal { border-color: var(--error); }
-.stk-listo { display: grid; gap: 0.3rem; }
+.salida-linea .envio-otro { grid-column: 1 / -1; justify-self: start; }
+.stk-listo { display: grid; gap: 0.3rem; overflow-wrap: anywhere; }
 .stk-listo ul { margin: 0; padding-left: 1.2rem; }
-.stk-barra { max-width: 928px; margin: 0 auto; }
-.stk-barra .error { margin: 0 0 0.5rem; }
-.stk-confirmar p { margin: 0 0 0.5rem; }
+.stk-confirmar p { margin: 0 0 0.5rem; overflow-wrap: anywhere; }
+.stk-confirmar .stk-botones button { padding-inline: 0.45rem; }
 .stk-botones { display: grid; grid-template-columns: 1fr 2fr; gap: 0.5rem; }
 .stk-botones .btn-secundario { margin-bottom: 0; }
 
