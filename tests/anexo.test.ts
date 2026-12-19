@@ -302,7 +302,7 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
 
   it('C04 · el administrador corrige una cantidad y queda anotado quién y cuándo', async () => {
     const correccion = { items: [{ productoId: MARINERA, cocinado: 14, guardado: 0 }] }
-    // Otro sector no puede (el que la cargó sí, el mismo día y dentro de las 2 horas: ver tests/revision-control.test.ts).
+    // Otro sector no puede (el que la cargó sí, el mismo día y dentro de los 30 minutos: ver tests/revision-control.test.ts).
     expect((await pedir(tk.chiperia, 'PATCH', `/producciones/${registro.id}`, correccion)).status).toBe(403)
     const cuando = ahoraIso()
     const r = await pedir<Produccion>(tk.admin, 'PATCH', `/producciones/${registro.id}`, correccion)

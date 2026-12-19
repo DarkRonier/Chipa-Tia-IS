@@ -161,7 +161,7 @@ describe('los «a definir» del mapa de funciones', () => {
     expect((await p.pedir(await p.entrar('cocina'), 'POST', '/ajustes', merma)).status).toBe(403)
   })
 
-  it('c) un sector corrige lo que cargó él mismo, el mismo día y dentro de las 2 horas; el administrador siempre', async () => {
+  it('c) un sector corrige su carga hasta 30 minutos el mismo día; el administrador siempre', async () => {
     const p = await nuevaPrueba()
     const cocina = await p.entrar('cocina')
     const carga = await p.pedir<Produccion>(cocina, 'POST', '/producciones', { turno: 'dia', items: [{ productoId: EMPANADA, cocinado: 10, guardado: 5 }] })
@@ -176,14 +176,17 @@ describe('los «a definir» del mapa de funciones', () => {
     await p.sql('UPDATE producciones SET fecha = ? WHERE id = ?', new Date(Date.now() - (MINUTOS_CORRECCION_PROPIA + 5) * 60_000).toISOString(), carga.body.id)
     const tarde = await p.pedir(cocina, 'PATCH', ruta, { items: [{ productoId: EMPANADA, cocinado: 8, guardado: 5 }] })
     expect(tarde.status).toBe(403)
-    expect(tarde.body.error.mensaje).toMatch(/Pasó el plazo/)
+    expect(tarde.body.error.mensaje).toMatch(/Pasó el plazo.*30 minutos/)
     expect((await p.pedir(await p.entrar('admin'), 'PATCH', ruta, { items: [{ productoId: EMPANADA, cocinado: 8, guardado: 5 }] })).status).toBe(200)
   })
 
   it('c) la regla del plazo', () => {
     const ahora = new Date('2026-12-10T15:00:00.000Z') // 12:00 en Paraguay
-    const carga = { usuarioId: 'u1', fecha: '2026-12-10T14:00:00.000Z', dia: '2026-12-10' }
+    const carga = { usuarioId: 'u1', fecha: '2026-12-10T14:30:00.000Z', dia: '2026-12-10' }
     expect(puedeCorregirPropia(carga, 'u1', ahora)).toBe(true)
+    expect(puedeCorregirPropia(carga, 'u1', new Date(ahora.getTime() + 1))).toBe(false)
+    const anoche = { ...carga, fecha: '2026-12-11T02:55:00.000Z' }
+    expect(puedeCorregirPropia(anoche, 'u1', new Date('2026-12-11T03:00:00Z'))).toBe(false)
     expect(puedeCorregirPropia(carga, 'u2', ahora)).toBe(false)
     expect(puedeCorregirPropia({ ...carga, fecha: '2026-12-10T12:30:00.000Z' }, 'u1', ahora)).toBe(false)
     expect(puedeCorregirPropia({ ...carga, dia: '2026-12-09' }, 'u1', ahora)).toBe(false)

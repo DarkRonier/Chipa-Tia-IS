@@ -30,7 +30,7 @@
 //   baja como merma. Los ajustes libres (suman o restan después de contar) y el stock inicial siguen siendo solo del
 //   administrador (`stock.ajustar`).
 // - Corregir producción: el administrador corrige cualquier carga (`produccion.corregir`). Cada sector corrige solo lo
-//   que cargó él mismo, el mismo día y dentro de las 2 horas de cargarlo (`produccion.corregir_propia`, ver
+//   que cargó él mismo, el mismo día y dentro de los 30 minutos de cargarlo (`produccion.corregir_propia`, ver
 //   `puedeCorregirPropia`); la corrección queda en el historial con quién y cuándo.
 // - Reportes del supervisor: ve el reporte de producción y control (cantidades, nunca montos de plata ni costos) y los
 //   simples de compras y pagos. El reporte detallado (cajas, ingresos y egresos, sueldos) es solo del administrador.
@@ -218,7 +218,7 @@ export const veTodosLosSectores = (q: Quien) => esGlobal(q.rol)
 export const veAdministracion = veTodosLosSectores
 
 /** Minutos que tiene un sector para corregir una carga propia de producción (además, tiene que ser del mismo día). */
-export const MINUTOS_CORRECCION_PROPIA = 120
+export const MINUTOS_CORRECCION_PROPIA = 30
 
 /**
  * Si quien tiene `produccion.corregir_propia` puede corregir esta carga: la cargó él, es de hoy (hora de Paraguay) y

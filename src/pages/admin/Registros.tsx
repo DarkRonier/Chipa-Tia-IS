@@ -1,12 +1,12 @@
 // C03–C04: el administrador revisa los registros de producción del sector elegido en la pantalla y corrige
 // cantidades. La diferencia de lo guardado ajusta el stock y queda anotado quién corrigió y cuándo.
 // La misma pantalla, en /sector/registros, es «Mis cargas» de cada sector: ve lo suyo y corrige solo lo que cargó él
-// mismo, el mismo día y dentro de las 2 horas (ver `puedeCorregirPropia` en src/shared/permisos.ts).
+// mismo, el mismo día y dentro del plazo de `puedeCorregirPropia` en src/shared/permisos.ts.
 import { cifra } from '../../shared/dinero'
 import { useState } from 'react'
 import { patch } from '../../cliente/api'
 import { useCategorias, useDepositos } from '../../cliente/catalogo'
-import { useAccion, useConsulta } from '../../cliente/consultas'
+import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import { usePuede, useUsuario } from '../../cliente/sesion'
 import { MINUTOS_CORRECCION_PROPIA, puedeCorregirPropia } from '../../shared/permisos'
 import { Aviso, ConDatos } from '../../components/Estado'
@@ -15,6 +15,8 @@ import { diaPY, fechaHoraPY, inicioDeMes, sumarDias } from '../../shared/hora'
 import { cantidadConUnidad, textoNoRecibeEnCorreccion, textoUsoMP, type Produccion, type Producto, type Turno } from '../../shared/tipos'
 import '../../styles/produccion.css'
 import BotonIcono from '../../components/BotonIcono'
+import { Flecha } from '../../components/Volver'
+import FechaRegistro from './FechaRegistro'
 
 const NOMBRE_TURNO: Record<Turno, string> = { dia: 'turno día', noche: 'turno noche' }
 
@@ -30,7 +32,8 @@ function rango(r: Rango, hoy: string): [string, string] {
 
 export default function Registros() {
   const sector = useSectorActivo()
-  const hoy = diaPY()
+  const [hoy, setHoy] = useState(() => diaPY())
+  useRefresco(() => setHoy(diaPY()), 1000)
   const [desde, setDesde] = useState(() => rango('semana', hoy)[0])
   const [hasta, setHasta] = useState(hoy)
   const rangoMal = !!desde && !!hasta && desde > hasta
@@ -48,7 +51,6 @@ export default function Registros() {
     const otra = depositos.venta.find((d) => d.id !== venta.id && d.categorias.includes(cat))
     return textoNoRecibeEnCorreccion(venta.nombre, categorias.nombre(cat) || 'Otros', 1, otra?.nombre ?? null, sector.conLotes)
   }
-  const [colCocinado, colGuardado] = columnas(sector.conLotes)
 
   const elegido = (['hoy', 'semana', 'mes'] as Rango[]).find((r) => {
     const [d, h] = rango(r, hoy)
@@ -78,8 +80,8 @@ export default function Registros() {
           ))}
         </div>
         <div className="prod-fechas">
-          <label className="campo"><span>Desde</span><input type="date" value={desde} max={hoy} onChange={(e) => setDesde(e.target.value)} /></label>
-          <label className="campo"><span>Hasta</span><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} /></label>
+          <FechaRegistro titulo="Desde" valor={desde} hoy={hoy} elegir={setDesde} />
+          <FechaRegistro titulo="Hasta" valor={hasta} hoy={hoy} elegir={setHasta} />
         </div>
       </div>
       {rangoMal ? (
@@ -91,11 +93,7 @@ export default function Registros() {
               <p className="suave">No hay registros de {sector.nombre || 'este sector'} en esas fechas.</p>
             ) : (
               <>
-                <p className="suave chico">
-                  {cifra(lista.length)} {lista.length === 1 ? 'registro' : 'registros'} ·{' '}
-                  {cifra(lista.reduce((s, p) => s + p.items.reduce((a, i) => a + i.cocinado, 0), 0))} {colCocinado.toLowerCase()} ·{' '}
-                  {cifra(lista.reduce((s, p) => s + p.items.reduce((a, i) => a + i.guardado, 0), 0))} {colGuardado.toLowerCase()}
-                </p>
+                <p className="suave chico">{cifra(lista.length)} {lista.length === 1 ? 'registro' : 'registros'}</p>
                 {lista.map((p) => (
                   <Tarjeta key={p.id} p={p} productos={productos.datos ?? []} conLotes={sector.conLotes} noRecibe={noRecibe} nombreDeposito={depositos.nombre} />
                 ))}
@@ -131,17 +129,31 @@ const conSigno = (n: number) => (n > 0 ? `+${n}` : `−${-n}`)
 function Tarjeta({ p, productos, conLotes, noRecibe, nombreDeposito }: {
   p: Produccion; productos: Producto[]; conLotes: boolean; noRecibe: NoRecibe; nombreDeposito: (id: string) => string
 }) {
+  const [abierta, setAbierta] = useState(false)
   const [filas, setFilas] = useState<Fila[] | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const [hecho, setHecho] = useState(false)
   const corregir = useAccion((items: { productoId: string; cocinado: number; guardado: number }[]) =>
     patch<Produccion>(`/producciones/${p.id}`, { items }))
   const [colCocinado, colGuardado] = columnas(conLotes)
-  const editando = filas !== null
   const puede = usePuede()
   const usuario = useUsuario()
   const propia = puede('produccion.corregir_propia')
-  const puedeCorregir = puede('produccion.corregir') || (propia && puedeCorregirPropia(p, usuario.id))
+  const libre = puede('produccion.corregir')
+  const puedeCorregir = libre || (propia && puedeCorregirPropia(p, usuario.id))
+  // Revisar el reloj mientras siga editable, sin volver a pedir datos ni perder el borrador al plegar.
+  const [, actualizar] = useState(0)
+  useRefresco(() => actualizar((n) => n + 1), 1000, !libre && puedeCorregir)
+  const editando = filas !== null && puedeCorregir
+  const resumen = (
+    <button type="button" className="carga-resumen" aria-expanded={abierta} onClick={() => setAbierta(!abierta)}>
+      <time dateTime={p.fecha}>{fechaHoraPY(p.fecha)}</time>
+      <strong>{p.lote?.codigo ?? 'Sin lote'}</strong>
+      <span className={puedeCorregir ? 'carga-estado editable' : 'carga-estado'}>{puedeCorregir ? 'Editable' : 'No editable'}</span>
+      <Flecha derecha />
+    </button>
+  )
+  if (!abierta) return <div className="tarjeta carga">{resumen}</div>
 
   const empezar = () => {
     setHecho(false)
@@ -191,16 +203,14 @@ function Tarjeta({ p, productos, conLotes, noRecibe, nombreDeposito }: {
   const items = editando ? filas : p.items
   const total = (campo: 'cocinado' | 'guardado') => p.items.reduce((s, i) => s + i[campo], 0)
 
-  return (
-    <div className={editando ? 'tarjeta prod-editando' : 'tarjeta'}>
+  const detalle = (
+    <div className="carga-detalle">
       <div className="fila-acciones prod-cabeza">
-        <strong>{fechaHoraPY(p.fecha)} · {NOMBRE_TURNO[p.turno]}</strong>
-        <span className="suave chico">{p.usuarioNombre}</span>
-        {p.lote && <span className="chip">{p.lote.codigo}</span>}
+        <strong>{p.usuarioNombre} · {NOMBRE_TURNO[p.turno]}</strong>
         {!editando && puedeCorregir && <BotonIcono icono="editar" texto="Corregir esta carga" palabra="Corregir" onClick={empezar} />}
       </div>
       {!editando && propia && !puedeCorregir && p.usuarioId === usuario.id && (
-        <span className="suave chico">Ya pasó el plazo para corregirla ({MINUTOS_CORRECCION_PROPIA / 60} horas, el mismo día). Si hay un error, avisale al administrador.</span>
+        <span className="suave chico">Ya pasó el plazo para corregirla ({MINUTOS_CORRECCION_PROPIA} minutos, el mismo día). Si hay un error, avisale al administrador.</span>
       )}
       {p.lote && p.lote.lotesMP.length > 0 && (
         <span className="suave chico">Materia prima: {p.lote.lotesMP.map(textoUsoMP).join(' · ')}</span>
@@ -292,6 +302,13 @@ function Tarjeta({ p, productos, conLotes, noRecibe, nombreDeposito }: {
           </div>
         </>
       )}
+    </div>
+  )
+
+  return (
+    <div className={editando ? 'tarjeta carga prod-editando' : 'tarjeta carga'}>
+      {resumen}
+      {detalle}
     </div>
   )
 }

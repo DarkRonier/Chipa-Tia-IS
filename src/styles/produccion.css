@@ -26,8 +26,59 @@
 .prod-efecto ul { margin: 0.2rem 0 0; padding-left: 1.1rem; }
 .accion-fija .error { max-width: 928px; margin: 0 auto 0.5rem; }
 .prod-fechas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
-/* El campo de fecha tiene un ancho mínimo propio: sin esto, en 360 px se salía de la tarjeta. */
-.prod-fechas input { min-width: 0; width: 100%; }
+.cal-abrir, .cal-mes button {
+  display: flex; align-items: center; justify-content: space-between; min-height: 44px; cursor: pointer;
+  padding: 0 0.7rem; border: 1px solid var(--borde); border-radius: 9px; background: var(--superficie);
+}
+.cal-abrir:hover, .cal-mes button:enabled:hover { border-color: var(--marca-texto); }
+.cal-registro { width: min(100%, 24rem); margin: auto; }
+.cal-mes, .cal-pie { display: flex; align-items: center; justify-content: space-between; }
+.cal-mes strong::first-letter { text-transform: uppercase; }
+.cal-mes button:disabled { opacity: 0.4; cursor: default; }
+.cal-grilla {
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin: 1rem 0;
+  font-variant-numeric: tabular-nums; text-align: center;
+}
+.cal-grilla span { color: var(--suave); font-size: 0.8rem; padding-bottom: 0.25rem; }
+.cal-dia {
+  min-height: 42px; padding: 0; border: 0; border-radius: 8px; cursor: pointer;
+  background: var(--ok-fondo); color: var(--ok); font-weight: 600;
+}
+.cal-guia { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: center; margin-bottom: 1rem; color: var(--suave); font-size: 0.8rem; }
+.cal-guia span { display: inline-flex; align-items: center; gap: 0.3rem; }
+.cal-guia span::before { content: ''; width: 0.9rem; height: 0.9rem; border-radius: 4px; }
+.cal-guia span:first-child::before { background: var(--ok-fondo); }
+.cal-dia[aria-current="date"], .cal-guia span:nth-child(2)::before { background: var(--acento); color: #231900; font-weight: 800; }
+.cal-dia[aria-pressed="true"], .cal-guia span:last-child::before { box-shadow: inset 0 0 0 2px var(--marca-texto); }
+.cal-dia:enabled:hover { text-decoration: underline; text-underline-offset: 3px; }
+.cal-dia:disabled { color: var(--suave); opacity: 0.82; font-weight: 400; background: transparent; box-shadow: none; cursor: default; }
+
+/* La fila completa abre el detalle. La flecha queda siempre en el extremo derecho. */
+.tarjeta.carga { padding: 0; gap: 0; margin-bottom: 0.45rem; grid-template-columns: minmax(0, 1fr); }
+.carga-resumen {
+  display: grid; grid-template-columns: 1fr 1fr auto auto; align-items: center; gap: 0.8rem;
+  border: none; border-radius: inherit; background: transparent; padding: 0.55rem 0.9rem;
+  min-height: 52px; cursor: pointer; text-align: left; font-variant-numeric: tabular-nums;
+}
+.carga-resumen:hover { background: var(--marca-claro); }
+.carga-resumen strong { overflow-wrap: anywhere; }
+.carga-resumen .flecha { color: var(--marca-texto); }
+.carga-resumen[aria-expanded="true"] .flecha { transform: rotate(90deg); }
+@media (prefers-reduced-motion: no-preference) { .carga-resumen .flecha { transition: transform 160ms ease; } }
+.carga-estado { color: var(--suave); background: var(--neutro); padding: 0.25rem 0.55rem; border-radius: 7px; font-size: 0.8rem; white-space: nowrap; }
+.carga-estado.editable { background: var(--ok-fondo); color: var(--ok); font-weight: 700; }
+.carga-detalle { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; padding: 0.9rem; border-top: 1px solid var(--borde); overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .carga-resumen { grid-template-columns: minmax(0, 1fr) auto auto; gap: 0.15rem 0.45rem; padding: 0.5rem 0.65rem; }
+  .carga-resumen time { font-size: 0.83rem; }
+  .carga-resumen strong { grid-column: 1; font-size: 0.95rem; }
+  .carga-estado { grid-column: 2; grid-row: 1 / 3; }
+  .carga-resumen .flecha { grid-column: 3; grid-row: 1 / 3; }
+  .carga-detalle { padding: 0.65rem; }
+  .carga-detalle .tabla :is(th,td) { padding-inline: 0.2rem; }
+  .carga-detalle .tabla input { width: 100%; min-width: 0; }
+  .cal-abrir { font-size: 0.88rem; padding: 0 0.45rem; }
+}
 .prod-cabeza { margin: 0; }
 .prod-turno .segmentado, .prod-turno .chips { margin-bottom: 0; }
 .prod-codigo { white-space: nowrap; font-weight: 600; }
