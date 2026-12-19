@@ -92,7 +92,7 @@
   letter-spacing: 0.03em; padding-top: 0.6rem;
 }
 .tabla.stk-tabla .num { white-space: nowrap; }
-.stk-unidad { display: block; font-size: 0.75rem; font-weight: 400; color: var(--suave); }
+span.stk-unidad { display: block; font-size: 0.75rem; font-weight: 400; color: var(--suave); }
 .stk-ver-lotes summary { cursor: pointer; font-size: 0.82rem; color: var(--marca-texto); margin-top: 0.2rem; width: fit-content; }
 .stk-cabeza-acciones a { text-decoration: none; }
 
@@ -153,8 +153,10 @@ button.stk-item-nuevo { border-style: dashed; color: var(--marca-texto); font-we
 .stk-general-pie .check.stk-filtro { margin: 0; }
 .tabla.stk-general { width: 100%; margin-bottom: 1rem; }
 .tabla.stk-general .stk-general-prod { overflow-wrap: anywhere; }
-.tabla.stk-general .num { width: 24%; padding-right: 0.2rem; white-space: normal; overflow-wrap: anywhere; }
-.tabla.stk-general .stk-unidad { width: 1%; padding-left: 0.2rem; text-align: left; white-space: nowrap; vertical-align: middle; }
+.tabla.stk-general .num { width: 24%; padding-right: 0.5rem; white-space: normal; overflow-wrap: anywhere; }
+.tabla.stk-general .stk-unidad { width: 1%; padding-inline: 0.5rem 1rem; text-align: left; white-space: nowrap; }
+.tabla.stk-general td.stk-unidad { vertical-align: middle; font-size: 0.9rem; }
+.tabla.stk-general tr:not(.fila-roja) td.stk-unidad { color: var(--suave); }
 .tabla.stk-general .fila-roja .suave { color: inherit; }
 .tabla.stk-general td.num { font-size: 1.05rem; font-weight: 600; font-variant-numeric: tabular-nums; vertical-align: middle; }
 
