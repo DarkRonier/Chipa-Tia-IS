@@ -120,8 +120,14 @@ describe('menú lateral', () => {
     expect(rutas('chipitas', false)).toContain('/depositos')
   })
 
-  it('un sector ve sus tareas; lotes y trazabilidad solo en Chipería', () => {
-    expect(rutas('chiperia', true)).toEqual(expect.arrayContaining(['/sector/lotes', '/trazabilidad', '/compras']))
+  it('solo administración, supervisión y dev ven Trazabilidad', () => {
+    for (const rol of PERFILES) {
+      expect(rutas(rol).includes('/trazabilidad'), rol).toBe(['admin', 'supervisor', 'dev'].includes(rol))
+    }
+  })
+
+  it('un sector ve sus tareas y lotes si corresponde', () => {
+    expect(rutas('chiperia', true)).toEqual(expect.arrayContaining(['/sector/lotes', '/compras']))
     for (const s of ['chipitas', 'panaderia', 'cocina'] as const) {
       const lista = rutas(s, false)
       expect(lista).not.toContain('/sector/lotes')

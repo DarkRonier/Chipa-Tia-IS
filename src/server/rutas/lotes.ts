@@ -1,4 +1,4 @@
-// E01, E05–E07: lotes de materia prima, lotes de lo producido y trazabilidad (sectores con lotes y el administrador).
+// E01, E05–E07: lotes de materia prima, lotes de lo producido y trazabilidad.
 // Lote de materia prima = lote del proveedor, PPP-AAMMDD-N (ver lotesProveedor.ts); entra con una compra o, a mano, acá.
 // Nunca se borra: el administrador lo bloquea (E07). Sin vencimiento (Mati, 2026-12-18).
 // Lote de lo producido: CH (Chipería), CS (Chipitas) o PN (Panadería)-AAMMDD-N. La trazabilidad sigue la cadena lote de
@@ -6,7 +6,7 @@
 import { Hono } from 'hono'
 import { DEPOSITO } from '../../shared/tipos'
 import type {
-  LoteChipa, LoteMP, SectorId, Sucursal, TrazabilidadLote, TrazabilidadMP, TrazabilidadSucursal,
+  LoteChipa, LoteMP, LoteParaTrazar, SectorId, Sucursal, TrazabilidadLote, TrazabilidadMP, TrazabilidadSucursal,
 } from '../../shared/tipos'
 import { sentenciaAuditoria } from '../auditoria'
 import { leerLotesChipa, leerLotesMP, leerMovimientos, leerProducciones } from '../consultas'
@@ -21,10 +21,10 @@ export const rutasLotes = new Hono<Entorno>()
 
 const MAX_CANTIDAD = 1_000_000
 
-/** Los sectores con lotes, el supervisor y el administrador ven lotes y trazabilidad; los otros reciben 403. */
-const SOLO_CON_LOTES = 'Los lotes y la trazabilidad son de Chipería, Chipitas y Panadería.'
+/** El acceso operativo a los lotes no habilita la trazabilidad. */
+const SOLO_CON_LOTES = 'Los lotes son de Chipería, Chipitas y Panadería.'
 const verLotes = requiere('lotes.ver', SOLO_CON_LOTES)
-const trazabilidad = requiere('trazabilidad.ver', SOLO_CON_LOTES)
+const trazabilidad = requiere('trazabilidad.ver', 'No tenés permiso para ver la trazabilidad.')
 const cargaLotes = requiere('lotes.cargar', 'Los lotes de materia prima los cargan los sectores con lotes.')
 
 const vacio = (v: unknown) => v === undefined || v === null || v === ''
@@ -130,6 +130,17 @@ rutasLotes.get('/lotes-chipa', verLotes, async (c) => {
 })
 
 // ---------- Trazabilidad (E06) ----------
+
+/** Solo el índice: el detalle se consulta al elegir un código. Incluye registros históricos sin autor. */
+rutasLotes.get('/trazabilidad/lotes', trazabilidad, async (c) => {
+  return c.json(await todas<LoteParaTrazar>(c.env.DB, `
+    SELECT l.codigo, l.dia, l.sector, s.nombre AS sectorNombre,
+           p.usuario_id AS usuarioId, u.nombre AS usuarioNombre
+    FROM lotes_chipa l JOIN sectores s ON s.id = l.sector
+    LEFT JOIN producciones p ON p.id = l.produccion_id
+    LEFT JOIN usuarios u ON u.id = p.usuario_id
+    ORDER BY l.dia DESC, l.amasada DESC, l.codigo`))
+})
 
 /** Hacia adelante: el lote de materia prima, los lotes producidos que lo usaron y sus envíos. */
 rutasLotes.get('/trazabilidad/mp/:id', trazabilidad, async (c) => {

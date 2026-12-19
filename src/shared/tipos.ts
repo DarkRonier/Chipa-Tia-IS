@@ -595,6 +595,16 @@ export function textoNoRecibeEnCorreccion(venta: string, categorias: string, pro
 
 // ---------- Trazabilidad (E05, E06) ----------
 
+/** Índice para buscar un lote sin descargar sus movimientos ni el detalle de cada producción. */
+export interface LoteParaTrazar {
+  codigo: string
+  dia: string
+  sector: SectorId
+  sectorNombre: string
+  usuarioId: string | null
+  usuarioNombre: string | null
+}
+
 /** Hacia adelante: un lote de materia prima → lotes de chipa → sucursales. */
 export interface TrazabilidadMP {
   loteMP: LoteMP

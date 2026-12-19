@@ -91,7 +91,6 @@ export function menuDe(quien: Quien, conLotes: boolean, sectores: { id: SectorId
       p('maquinas.ver') && { a: '/sector/maquinas', texto: 'Máquinas y temperatura', icono: 'maquinas' },
       p('limpieza.cargar') && { a: '/sector/limpieza', texto: 'Limpieza', icono: 'limpieza' },
       conLotes && p('lotes.ver') && { a: '/sector/lotes', texto: 'Materia prima y lotes', icono: 'lotes' },
-      conLotes && p('trazabilidad.ver') && { a: '/trazabilidad', texto: 'Trazabilidad', icono: 'trazabilidad' },
     ])
     agregar('Compras', [p('compras.registrar') && { a: '/compras', texto: 'Compras', icono: 'compras' }])
     return grupos

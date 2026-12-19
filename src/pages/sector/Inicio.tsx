@@ -39,12 +39,8 @@ export default function Inicio() {
     { a: '/sector/envio', i: 'envio', t: 'Envío a sucursal' },
     { a: '/sector/maquinas', i: 'maquinas', t: 'Máquinas y temperatura', d: cuenta(lecturas.datos, 'lectura', 'lecturas') },
     { a: '/sector/limpieza', i: 'limpieza', t: 'Limpieza', d: cuenta(limpiezas.datos, 'reporte', 'reportes') },
-    ...(sector.conLotes
-      ? ([
-          { a: '/sector/lotes', i: 'lotes', t: 'Materia prima y lotes' },
-          { a: '/trazabilidad', i: 'trazabilidad', t: 'Trazabilidad' },
-        ] as Boton[])
-      : []),
+    ...(sector.conLotes ? ([{ a: '/sector/lotes', i: 'lotes', t: 'Materia prima y lotes' }] as Boton[]) : []),
+    ...(puede('trazabilidad.ver') ? ([{ a: '/trazabilidad', i: 'trazabilidad', t: 'Trazabilidad' }] as Boton[]) : []),
     { a: '/sector/historial', i: 'historial', t: 'Historial de salidas' },
     { a: '/compras', i: 'compras', t: 'Compras' },
   ]

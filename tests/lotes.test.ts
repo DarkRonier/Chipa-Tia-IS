@@ -1,5 +1,5 @@
 // E01, E05–E07: lotes de materia prima (lote del proveedor PPP-AAMMDD-N, Mati 2026-12-18), lotes producidos y
-// trazabilidad (sectores con lotes y el administrador).
+// trazabilidad (solo administración, supervisión y Dev).
 // Las producciones, lotes producidos y envíos se cargan directo en la base: los registra otro módulo.
 import { describe, expect, it } from 'vitest'
 import { diaPY, sumarDias } from '../src/shared/hora'
@@ -118,7 +118,7 @@ describe('planilla de comprobación E01, E05–E07', () => {
     expect(lotes.body[0].lotesMP).toEqual([{ id: harina, descripcion: `Harina · ${cod('MOL', 1)}`, cantidad: 12.5, unidad: 'kg' }])
 
     // E06: desde el lote de harina se llega al lote de chipa y a la sucursal…
-    const ida = await p.pedir<TrazabilidadMP>(chiperia, 'GET', `/trazabilidad/mp/${harina}`)
+    const ida = await p.pedir<TrazabilidadMP>(admin, 'GET', `/trazabilidad/mp/${harina}`)
     expect(ida.status).toBe(200)
     expect(ida.body.loteMP).toMatchObject({ id: harina, cantidad: 50, consumido: 12.5, saldo: 37.5, agotado: false })
     expect(ida.body.lotesChipa[0].lotesMP).toEqual([expect.objectContaining({ id: harina, cantidad: 12.5, unidad: 'kg' })])
@@ -128,7 +128,7 @@ describe('planilla de comprobación E01, E05–E07', () => {
       tipo: 'envio', lote: 'CH-261010-1', cantidad: -100, sucursalId: 'suc-centro', sucursalNombre: 'Sucursal Centro',
     })
     // …y desde la sucursal se vuelve al lote de harina.
-    const vuelta = await p.pedir<TrazabilidadSucursal>(chiperia, 'GET', '/trazabilidad/sucursal/suc-centro')
+    const vuelta = await p.pedir<TrazabilidadSucursal>(admin, 'GET', '/trazabilidad/sucursal/suc-centro')
     expect(vuelta.status).toBe(200)
     expect(vuelta.body.sucursal).toEqual({ id: 'suc-centro', nombre: 'Sucursal Centro', activo: true })
     expect(vuelta.body.envios.map((m) => m.lote)).toEqual(['CH-261010-1'])
@@ -142,7 +142,7 @@ describe('planilla de comprobación E01, E05–E07', () => {
     expect((await p.pedir<LoteMP[]>(chiperia, 'GET', '/lotes-mp?disponibles=1')).body.map((l) => l.id)).not.toContain(harina)
     const todos = await p.pedir<LoteMP[]>(chiperia, 'GET', '/lotes-mp')
     expect(todos.body.find((l) => l.id === harina)).toMatchObject({ bloqueado: true, disponible: false })
-    expect((await p.pedir<TrazabilidadMP>(chiperia, 'GET', `/trazabilidad/mp/${harina}`)).body.lotesChipa).toHaveLength(1)
+    expect((await p.pedir<TrazabilidadMP>(admin, 'GET', `/trazabilidad/mp/${harina}`)).body.lotesChipa).toHaveLength(1)
   })
 })
 
@@ -302,8 +302,20 @@ describe('trazabilidad (E06)', () => {
     // Envíos de Cocina a la misma sucursal: no son parte de la trazabilidad de chipas.
     await mov(p, { sector: 'cocina', producto: EMPANADA, tipo: 'produccion', cantidad: 10, usuario: 'usr-cocina' })
     await mov(p, { sector: 'cocina', producto: EMPANADA, tipo: 'envio', cantidad: -2, sucursal: 'suc-centro', usuario: 'usr-cocina' })
-    return { p, t, q1, q2, alm, ayer }
+    return { p, t: await p.entrar('supervisor'), q1, q2, alm, ayer }
   }
+
+  it('el selector incluye producciones antiguas con su autor original y sector', async () => {
+    const { p, t } = await escenario()
+    const dia = sumarDias(hoy(), -80)
+    await amasada(p, { codigo: 'CH-ANTERIOR', dia, mp: [] })
+    const r = await p.pedir(t, 'GET', '/trazabilidad/lotes')
+    expect(r.status).toBe(200)
+    expect(r.body).toHaveLength(4)
+    expect(r.body[3]).toMatchObject({ codigo: 'CH-ANTERIOR', dia, sector: 'chiperia', sectorNombre: 'Chipería',
+      usuarioId: 'usr-chiperia', usuarioNombre: 'Encargado Chipería' })
+    expect((await p.pedir(null, 'GET', '/trazabilidad/lotes')).status).toBe(401)
+  })
 
   it('desde un lote de materia prima llega a sus lotes de chipa y a las sucursales', async () => {
     const { p, t, q1, q2 } = await escenario()
@@ -320,7 +332,7 @@ describe('trazabilidad (E06)', () => {
     expect(otro.body.lotesChipa.map((l) => l.codigo)).toEqual(['CH-3'])
     expect(otro.body.envios.map((m) => m.sucursalId)).toEqual(['suc-ruta1'])
 
-    const sinUso = (await loteMP(p, t, { insumo: 'Harina' })).body
+    const sinUso = (await loteMP(p, await p.entrar('chiperia'), { insumo: 'Harina' })).body
     const vacio = await p.pedir<TrazabilidadMP>(t, 'GET', `/trazabilidad/mp/${sinUso.id}`)
     expect(vacio.body).toMatchObject({ lotesChipa: [], envios: [] })
     expect((await p.pedir(t, 'GET', '/trazabilidad/mp/no-existe')).status).toBe(404)
@@ -419,7 +431,7 @@ describe('acceso (A03): sectores con lotes y el administrador', () => {
       for (const [metodo, ruta, cuerpo] of rutas) {
         const r = await p.pedir(t, metodo, ruta, cuerpo)
         expect(r.status, `${usuario} ${metodo} ${ruta}`).toBe(403)
-        expect(r.body.error.mensaje).toMatch(/Chipería/)
+        expect(r.body.error.mensaje).toMatch(ruta.startsWith('/trazabilidad') ? /trazabilidad/i : /Chipería/)
       }
     }
     for (const [metodo, ruta, cuerpo] of rutas) expect((await p.pedir(null, metodo, ruta, cuerpo)).status).toBe(401)
@@ -427,14 +439,26 @@ describe('acceso (A03): sectores con lotes y el administrador', () => {
     expect(await p.sql('SELECT id, bloqueado FROM lotes_mp')).toEqual([{ id: lote.id, bloqueado: 0 }])
   })
 
-  it('Chipería, Chipitas, Panadería y el administrador ven lo mismo', async () => {
+  it('solo admin, supervisor y dev pueden consultar la trazabilidad por enlace directo', async () => {
+    const p = await nuevaPrueba()
+    const lote = (await loteMP(p, await p.entrar('chiperia'))).body
+    await amasada(p, { codigo: 'CH-Y-1', mp: [lote.id] })
+    const rutas = ['/trazabilidad/lotes', `/trazabilidad/mp/${lote.id}`, '/trazabilidad/lote/CH-Y-1', '/trazabilidad/sucursal/suc-centro']
+    for (const usuario of ['admin', 'supervisor', 'dev', 'chiperia', 'chipitas', 'panaderia', 'cocina', 'cajero']) {
+      const t = await p.entrar(usuario)
+      const estado = ['admin', 'supervisor', 'dev'].includes(usuario) ? 200 : 403
+      for (const ruta of rutas) expect((await p.pedir(t, 'GET', ruta)).status, `${usuario} ${ruta}`).toBe(estado)
+    }
+  })
+
+  it('los sectores con lotes y el administrador conservan el listado operativo', async () => {
     const p = await nuevaPrueba()
     const chiperia = await p.entrar('chiperia')
     const otros = [await p.entrar('chipitas'), await p.entrar('panaderia')]
     const admin = await p.entrar('admin')
     const lote = (await loteMP(p, chiperia)).body
     await amasada(p, { codigo: 'CH-Y-1', mp: [lote.id] })
-    for (const ruta of ['/lotes-mp', '/lotes-chipa', `/trazabilidad/mp/${lote.id}`, '/trazabilidad/lote/CH-Y-1', '/trazabilidad/sucursal/suc-centro']) {
+    for (const ruta of ['/lotes-mp', '/lotes-chipa']) {
       const a = await p.pedir(chiperia, 'GET', ruta)
       const b = await p.pedir(admin, 'GET', ruta)
       expect(a.status, ruta).toBe(200)
@@ -459,7 +483,7 @@ describe('integración con producción y envíos (E02, E05, E07)', () => {
     const env = await p.pedir(chiperia, 'POST', '/envios', { sucursalId: 'suc-ruta1', items: [{ productoId: CHIPA, lote: codigo, cantidad: 100 }] })
     expect(env.status).toBe(200)
     expect((await p.pedir<LoteChipa[]>(chiperia, 'GET', '/lotes-chipa')).body[0]).toMatchObject({ codigo, stock: 200 })
-    const s = await p.pedir<TrazabilidadSucursal>(chiperia, 'GET', '/trazabilidad/sucursal/suc-ruta1')
+    const s = await p.pedir<TrazabilidadSucursal>(admin, 'GET', '/trazabilidad/sucursal/suc-ruta1')
     expect(s.body.lotesMP.map((l) => l.id)).toEqual([harina.id])
 
     await p.pedir(admin, 'PATCH', `/lotes-mp/${harina.id}`, { bloqueado: true })
@@ -474,7 +498,7 @@ describe('integración con producción y envíos (E02, E05, E07)', () => {
 describe('cantidades en la trazabilidad (E03)', () => {
   it('muestra cuánto usó cada lote producido en las tres direcciones', async () => {
     const p = await nuevaPrueba()
-    const t = await p.entrar('chiperia')
+    const t = await p.entrar('admin')
     const queso = (await loteMP(p, t, { insumo: 'Queso', proveedor: 'Tatiana', cantidad: 20 })).body
     const alm = (await loteMP(p, t, { insumo: 'Almidón', proveedor: 'Codipsa', cantidad: 100 })).body
     await amasada(p, { codigo: 'CH-1', amasada: 1, mp: [{ id: queso.id, cantidad: 7.5 }, { id: alm.id, cantidad: 30 }] })

@@ -72,7 +72,20 @@
 .lot-destinos .chip { cursor: pointer; }
 .lot-destinos .chip strong { margin-left: 0.3rem; }
 .lot-titulo-seccion { font-size: 0.85rem; color: var(--suave); font-weight: 600; margin: 0; text-transform: uppercase; letter-spacing: 0.04em; }
-.lot-buscar { display: grid; grid-template-columns: 1fr auto; gap: 0.5rem; align-items: end; }
+.lot-traza-filtros { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; margin-bottom: 0.75rem; }
+.lot-traza-filtros .campo, .lot-buscar .campo, .lot-resultado { min-width: 0; margin: 0; }
+.lot-traza-filtros select, .lot-resultado select, .lot-buscar input { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.lot-traza-cuenta { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin: 0.65rem 0; }
+.lot-traza-cuenta button { flex-shrink: 0; min-height: 40px; margin: 0; }
+.lot-resultado { margin-bottom: 0.75rem; }
+.lot-buscar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; align-items: end; }
+.lot-buscar .campo:only-child { grid-column: 1 / -1; }
+@media (max-width: 480px) {
+  .lot-traza-filtros label { grid-column: 1 / -1; }
+}
+@media (min-width: 960px) {
+  .lot-traza-filtros { grid-template-columns: repeat(2, minmax(145px, 1fr)) repeat(2, minmax(0, 1.4fr)); }
+}
 .lot-buscar .btn-primario { width: auto; min-height: 48px; }
 .lot-recientes { margin-top: 0.25rem; }
 .lot-recientes .chip { min-height: 40px; }
