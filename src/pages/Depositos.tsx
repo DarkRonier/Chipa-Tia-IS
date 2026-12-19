@@ -182,7 +182,7 @@ function VolverALista({ tipo, alVolver }: { tipo: Tipo; alVolver: () => void }) 
 }
 
 /** Una cantidad por producto: total o saldo del depósito elegido. */
-function TodoElStock({ depositos, filas, alElegir }: { depositos: Deposito[]; filas: StockFila[]; alElegir: (d: Deposito) => void }) {
+export function TodoElStock({ depositos, filas, alElegir }: { depositos: Deposito[]; filas: StockFila[]; alElegir: (d: Deposito) => void }) {
   const categorias = useCategorias()
   const [categoria, setCategoria] = useState('')
   const [buscar, setBuscar] = useState('')
@@ -246,23 +246,23 @@ function TodoElStock({ depositos, filas, alElegir }: { depositos: Deposito[]; fi
                     </button>
                   ) : 'Total'}
                 </th>
+                <th scope="col" className="stk-unidad">Unidad</th>
               </tr>
             </thead>
             <tbody>
               {grupos.map((g) => [
                 <tr key={`g-${g.categoria}`} className="stk-grupo">
-                  <th colSpan={2} scope="colgroup">{categorias.nombre(g.categoria) || 'Otros'}</th>
+                  <th colSpan={3} scope="colgroup">{categorias.nombre(g.categoria) || 'Otros'}</th>
                 </tr>,
                 ...g.filas.map(({ fila: f, total }) => (
-                  <tr key={f.productoId}>
+                  <tr key={f.productoId} className={total < 0 ? 'fila-roja' : undefined}>
                     <td className="stk-general-prod">
                       {f.productoNombre}
                       {!f.activo && <span className="stk-desactivado">desactivado</span>}
-                      {(f.subcategoria || (f.unidad && f.unidad !== 'unidades')) && (
-                        <div className="suave chico">{[f.subcategoria, f.unidad !== 'unidades' && f.unidad].filter(Boolean).join(' · ')}</div>
-                      )}
+                      {f.subcategoria && <div className="suave chico">{f.subcategoria}</div>}
                     </td>
-                    <td className={`num stk-total${total < 0 ? ' stk-negativo' : ''}`}>{cifra(total)}</td>
+                    <td className="num stk-total">{cifra(total)}</td>
+                    <td className="stk-unidad">{f.unidad || 'unidades'}</td>
                   </tr>
                 )),
               ])}

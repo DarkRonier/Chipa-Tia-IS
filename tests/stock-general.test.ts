@@ -1,5 +1,8 @@
 // Total por producto o cantidad en un único depósito.
 import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { TodoElStock } from '../src/pages/Depositos'
 import { filasGenerales, listadoPDF } from '../src/cliente/stockGeneral'
 import type { StockFila } from '../src/shared/tipos'
 
@@ -18,6 +21,15 @@ const FILAS = [
 const TODOS = { categoria: '', buscar: '', ocultarCeros: true }
 
 describe('Todo el stock', () => {
+  it('pone la unidad después del saldo y marca únicamente la fila negativa completa', () => {
+    const filas = [{ ...fila('a', 'Harina', 'mp', { d1: -2 }), unidad: 'kg' }, FILAS[0]]
+    const html = renderToStaticMarkup(createElement(TodoElStock, { filas, depositos: [], alElegir: () => {} }))
+    expect(html).toContain('>Unidad</th>')
+    expect(html).toMatch(/<tr class="fila-roja"><td[^>]*>Harina<\/td><td[^>]*>−2<\/td><td[^>]*>kg<\/td>/)
+    expect(html.match(/fila-roja/g)).toHaveLength(1)
+    expect(html).toMatch(/>40<\/td><td[^>]*>unidades<\/td>/)
+  })
+
   it('un único total por producto; agrupado por categoría en el orden del catálogo', () => {
     const g = filasGenerales(FILAS, '', TODOS, ['chipas', 'panificados', 'bebidas'])
     expect(g.map((x) => x.categoria)).toEqual(['chipas', 'panificados', 'bebidas'])
