@@ -5,6 +5,7 @@
 import { useState } from 'react'
 import { useDepositos } from '../../cliente/catalogo'
 import { useConsulta } from '../../cliente/consultas'
+import { RangoFechas } from '../../components/Fecha'
 import { ConDatos } from '../../components/Estado'
 import { SelectorSector, useSectorActivo } from '../../components/Layout'
 import { IconoHistorial } from '../../components/Iconos'
@@ -133,8 +134,7 @@ function Pantalla() {
       <Volver titulo={esAdmin ? `Historial de salidas · ${todosSectores ? 'todos los sectores' : nombreSector}` : 'Historial de salidas'} a={inicioDe(usuario.rol)} icono={<IconoHistorial />} />
       <SelectorSector todos={{ activo: todosSectores, cambiar: setTodosSectores }} />
       <div className="tarjeta filtros stk-filtros">
-        <label className="campo"><span>Desde</span><input type="date" value={desde} max={hasta || undefined} onChange={(e) => setDesde(e.target.value)} /></label>
-        <label className="campo"><span>Hasta</span><input type="date" value={hasta} min={desde || undefined} onChange={(e) => setHasta(e.target.value)} /></label>
+        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} />
         <label className="campo">
           <span>Depósito</span>
           <select value={deposito} onChange={(e) => setDeposito(e.target.value)}>

@@ -12,6 +12,7 @@ import { api, patch, post } from '../cliente/api'
 import { useCategorias, useDepositos, useSectores } from '../cliente/catalogo'
 import { useAccion, useConsulta } from '../cliente/consultas'
 import { useEsDev, usePuede, useUsuario } from '../cliente/sesion'
+import { RangoFechas } from '../components/Fecha'
 import { normalizar } from '../components/Buscador'
 import { filasGenerales, listadoPDF } from '../cliente/stockGeneral'
 import { imprimir, nombreSeguro } from '../cliente/imprimir'
@@ -937,8 +938,7 @@ function SucursalElegida({ sucursal, alBorrar }: { sucursal: Sucursal; alBorrar:
         </div>
       </div>
       <div className="filtros stk-filtros">
-        <label className="campo"><span>Desde</span><input type="date" value={desde} max={hasta} onChange={(e) => e.target.value && setDesde(e.target.value)} /></label>
-        <label className="campo"><span>Hasta</span><input type="date" value={hasta} min={desde} max={hoy} onChange={(e) => e.target.value && setHasta(e.target.value)} /></label>
+        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} obligatorio />
       </div>
       <ConDatos consulta={envios}>
         {(lista) => {

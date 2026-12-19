@@ -9,6 +9,7 @@ import { useState, type ReactNode } from 'react'
 import { ErrorDeApi, post } from '../../cliente/api'
 import { invalidar, useAccion, useConsulta } from '../../cliente/consultas'
 import { usePuede } from '../../cliente/sesion'
+import { RangoFechas } from '../../components/Fecha'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { CampoFoto, FotoBajoDemanda } from '../../components/Foto'
 import { useSectorActivo } from '../../components/Layout'
@@ -386,8 +387,7 @@ function HistorialLimpiezas({ sector, nombreSector, areas }: { sector: SectorId;
             {areas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
           </select>
         </label>
-        <label className="campo"><span>Desde</span><input type="date" value={desde} max={hoy} onChange={(e) => setDesde(e.target.value)} /></label>
-        <label className="campo"><span>Hasta</span><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} /></label>
+        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} />
       </div>
       {rangoMal ? (
         <Aviso>La fecha desde no puede ser posterior a la fecha hasta.</Aviso>

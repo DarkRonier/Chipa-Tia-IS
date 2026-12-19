@@ -1,0 +1,36 @@
+.cal-abrir, .cal-mes button {
+  display: flex; align-items: center; justify-content: space-between; min-height: 44px; cursor: pointer;
+  padding: 0 0.7rem; border: 1px solid var(--borde); border-radius: 9px; background: var(--superficie);
+}
+.cal-abrir:enabled:hover, .cal-mes button:enabled:hover { border-color: var(--marca-texto); }
+.cal-registro { width: min(100%, 24rem); margin: auto; }
+.cal-mes, .cal-pie { display: flex; align-items: center; justify-content: space-between; }
+.cal-mes strong::first-letter { text-transform: uppercase; }
+.cal-mes button:disabled { opacity: 0.4; cursor: default; }
+.cal-grilla {
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin: 1rem 0;
+  font-variant-numeric: tabular-nums; text-align: center;
+}
+.cal-grilla span { color: var(--suave); font-size: 0.8rem; padding-bottom: 0.25rem; }
+.cal-dia {
+  min-height: 42px; padding: 0; border: 0; border-radius: 8px; cursor: pointer;
+  background: var(--ok-fondo); color: var(--ok); font-weight: 600;
+}
+.cal-guia { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: center; margin-bottom: 1rem; color: var(--suave); font-size: 0.8rem; }
+.cal-guia span { display: inline-flex; align-items: center; gap: 0.3rem; }
+.cal-guia span::before { content: ''; width: 0.9rem; height: 0.9rem; border-radius: 4px; }
+.cal-guia span:first-child::before { background: var(--ok-fondo); }
+.cal-dia[aria-current="date"], .cal-guia span:nth-child(2)::before { background: var(--acento); color: #231900; font-weight: 800; }
+.cal-dia[aria-pressed="true"], .cal-guia span:last-child::before { box-shadow: inset 0 0 0 2px var(--marca-texto); }
+.cal-dia:enabled:hover { text-decoration: underline; text-underline-offset: 3px; }
+.cal-dia:disabled { color: var(--suave); opacity: 0.82; font-weight: 400; background: transparent; box-shadow: none; cursor: default; }
+.cal-campo { min-width: 0; }
+.cal-abrir { width: 100%; min-width: 0; gap: 0.3rem; font-variant-numeric: tabular-nums; }
+.cal-abrir:disabled, .cal-pie button:disabled { opacity: 0.55; cursor: default; }
+.cal-pie button:last-child { margin-left: auto; }
+.cal-meses { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cal-meses button::first-letter { text-transform: uppercase; }
+@media (max-width: 560px) {
+  .cal-abrir { font-size: 0.88rem; padding: 0 0.45rem; }
+  .cal-meses { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
