@@ -189,6 +189,24 @@ rutasCatalogos.get('/productos', async (c) => {
   return c.json<Producto[]>(filas.map(aProducto))
 })
 
+/** La validación anticipada identifica al dueño; el trigger protege escrituras simultáneas. */
+async function guardarProducto(db: BaseD1, producto: Producto, operaciones: SentenciaD1[]) {
+  if (producto.codigo) {
+    const otro = await una<{ nombre: string }>(db,
+      'SELECT nombre FROM productos WHERE trim(codigo) = ? COLLATE NOCASE AND id <> ? LIMIT 1',
+      producto.codigo, producto.id)
+    if (otro) throw conflicto('codigo_producto_repetido', `El código «${producto.codigo}» ya lo usa «${otro.nombre}».`)
+  }
+  try {
+    await db.batch(operaciones)
+  } catch (e) {
+    if (e instanceof Error && e.message.includes('CODIGO_PRODUCTO_REPETIDO')) {
+      throw conflicto('codigo_producto_repetido', 'Otro producto ya usa ese código. Elegí otro o dejalo vacío.')
+    }
+    throw e
+  }
+}
+
 rutasCatalogos.post('/productos', editaProductos, async (c) => {
   const b = await cuerpo(c)
   const db = c.env.DB
@@ -209,7 +227,7 @@ rutasCatalogos.post('/productos', editaProductos, async (c) => {
   const nuevo: Producto = {
     id: nuevoId(), sector, nombre, unidad, activo: true, categoriaId, subcategoria, sinStock, precioVenta, precioComedor, imagen: null, iva, codigo, tipo,
   }
-  await db.batch([
+  await guardarProducto(db, nuevo, [
     sentencia(
       db,
       `INSERT INTO productos (id, sector, nombre, unidad, activo, categoria_id, subcategoria, sin_stock, precio_venta, precio_comedor, iva, codigo, tipo, orden)
@@ -248,7 +266,7 @@ rutasCatalogos.patch('/productos/:id', editaProductos, async (c) => {
     if (f?.n) throw conflicto('producto_con_stock', `${antes.nombre} todavía tiene stock en algún depósito. Dejalo en 0 antes de marcarlo «sin stock».`)
   }
   if (despues.nombre !== antes.nombre || despues.tipo !== antes.tipo) await productoSinRepetir(db, antes.sector, despues.tipo, despues.nombre, antes.id)
-  await db.batch([
+  await guardarProducto(db, despues, [
     sentencia(db,
       `UPDATE productos SET nombre = ?, unidad = ?, activo = ?, categoria_id = ?, subcategoria = ?, sin_stock = ?, precio_venta = ?, precio_comedor = ?, iva = ?,
               codigo = ?, tipo = ? WHERE id = ?`,

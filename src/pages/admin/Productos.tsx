@@ -12,7 +12,7 @@ import { useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { nombreSeguro, imprimir } from '../../cliente/imprimir'
 import {
-  aCSV, descargarTexto, ENCABEZADOS_EXPORTACION, filasExportacion, filtrarProductos, FILTRO_VACIO, hayFiltro, paginar,
+  aCSV, descargarTexto, ENCABEZADOS_EXPORTACION, filasExportacion, filtrarProductos, FILTRO_VACIO, hayFiltro, paginar, productoConCodigo,
   TIPO_CORTO, textoSectores, type EstadoFiltro, type FiltroProductos, type Nombres,
 } from '../../cliente/productos'
 import BotonIcono, { Acciones } from '../../components/BotonIcono'
@@ -421,6 +421,7 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
     }
   }
 
+  const repetido = productoConCodigo(productos, d.codigo, original?.id)
   const guardar = useAccion(async () => {
     const nuevo = cuerpo(d)
     let p: Producto
@@ -438,6 +439,7 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
 
   const enviar = async (e: FormEvent) => {
     e.preventDefault()
+    if (repetido) return
     const p = await guardar.ejecutar()
     if (p) alGuardar(original ? `Se guardaron los cambios de «${p.nombre}».` : p.tipo === 'elaborado' ? `«${p.nombre}» agregado a ${nombreSector}.` : `«${p.nombre}» agregado.`)
   }
@@ -477,7 +479,9 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
           )}
           <label className="campo">
             <span>Código <span className="opcional">opcional</span></span>
-            <input value={d.codigo} onChange={(e) => set({ codigo: e.target.value })} maxLength={30} />
+            <input value={d.codigo} onChange={(e) => { guardar.limpiarError(); set({ codigo: e.target.value }) }} maxLength={30}
+              aria-invalid={!!repetido} aria-describedby={repetido ? 'codigo-repetido' : undefined} />
+            {repetido && <span id="codigo-repetido" className="error chico" role="alert">Este código ya lo usa «{repetido.nombre}».</span>}
           </label>
           <label className="campo">
             <span>Tipo</span>
@@ -565,7 +569,7 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
         <Aviso>{guardar.error}</Aviso>
         <div className="prod-form-botones">
           <button type="button" className="btn-secundario" onClick={alCerrar}>Cancelar</button>
-          <button className="btn-primario" disabled={guardar.enviando || achicando}>
+          <button className="btn-primario" disabled={guardar.enviando || achicando || !!repetido}>
             {guardar.enviando ? 'Guardando…' : original ? 'Guardar cambios' : 'Crear producto'}
           </button>
         </div>

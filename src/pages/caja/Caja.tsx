@@ -9,6 +9,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ErrorDeApi, post } from '../../cliente/api'
 import { claveBorradorVenta, guardarBorradorVenta, leerBorradorVenta, type PlatoVenta } from '../../cliente/borrador-venta'
+import { buscarEnCaja } from '../../cliente/productos'
 import { usePuntos } from '../../cliente/catalogo'
 import { nombreArchivoReporte } from '../../cliente/imprimir'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
@@ -235,7 +236,7 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
   const lista = todos.filter((p) => !p.porKilo)
   const conKilo = tipoDePunto(punto) === 'comedor' && todos.some((p) => p.porKilo)
   const porId = useMemo(() => new Map(lista.map((p) => [p.id, p])), [lista])
-  const filtrados = lista.filter((p) => !buscar.trim() || p.nombre.toLowerCase().includes(buscar.trim().toLowerCase()))
+  const filtrados = buscarEnCaja(lista, buscar)
   const lineas = [...carrito.entries()].map(([id, n]) => ({ p: porId.get(id)!, n })).filter((l) => l.p)
   const subtotal = lineas.reduce((s, l) => s + l.n * l.p.precio, 0) + platos.reduce((s, x) => s + x.monto, 0)
   const cantidad = lineas.reduce((s, l) => s + l.n, 0) + platos.length
@@ -347,10 +348,17 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
           <p className="suave chico">Para cobrar a una mesa (cada uno lo suyo o todo junto), usá la pestaña «Mesas».</p>
         </div>
       )}
-      <input className="buscar" type="search" placeholder="Buscar producto por nombre…" value={buscar} onChange={(e) => setBuscar(e.target.value)} />
+      <input className="buscar" type="search" placeholder="Buscar por nombre o escanear código…" aria-label="Buscar por nombre o código"
+        value={buscar} onChange={(e) => setBuscar(e.target.value)} onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            e.currentTarget.select()
+          }
+        }} />
       <ConDatos consulta={productos}>
         {() => (
           <div className="grilla-venta">
+            {buscar.trim() && !filtrados.length && <p role="status">No se pudo identificar el producto. Verificá el código o buscá por nombre.</p>}
             {filtrados.map((p) => {
               // Lo que queda en el depósito de esta caja (Venta frente o Venta comedor) con lo que ya está en el carrito. Sin stock igual se vende (el cliente ya lo
               // tiene en la mano): solo se avisa, para que alguien lo cargue.
