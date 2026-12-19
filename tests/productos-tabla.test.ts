@@ -1,9 +1,21 @@
 // Pantalla de productos: filtro, páginas de 10 y exportación a CSV.
 import { describe, expect, it } from 'vitest'
 import {
-  aCSV, botonesPagina, ENCABEZADOS_EXPORTACION, filasExportacion, filtrarProductos, FILTRO_VACIO, hayFiltro, paginar, textoSectores, type Nombres,
+  buscarEnCaja, productoConCodigo, aCSV, botonesPagina, ENCABEZADOS_EXPORTACION, filasExportacion, filtrarProductos, FILTRO_VACIO, hayFiltro, paginar, textoSectores, type Nombres,
 } from '../src/cliente/productos'
 import type { Producto } from '../src/shared/tipos'
+
+it('el código exacto gana a los nombres y prefijos, y la edición excluye el mismo producto', () => {
+  const a = prod('Uno', { codigo: '001Ab' })
+  const b = prod('Otro 001Ab', { codigo: '001Ab2' })
+  expect(buscarEnCaja([b, a], ' 001ab\r')).toEqual([a])
+  expect(buscarEnCaja([b, a], 'otro')).toEqual([b])
+  expect(buscarEnCaja([a, { ...b, codigo: '001ab' }], '001Ab')).toEqual([])
+  expect(buscarEnCaja([b, a], '')).toEqual([b, a])
+  expect(productoConCodigo([a, b], '001AB', a.id)).toBeUndefined()
+  expect(productoConCodigo([a, b], '001ab', b.id)).toBe(a)
+  expect(productoConCodigo([prod('Sin código')], '  ')).toBeUndefined()
+})
 
 const base: Producto = {
   id: '', sector: 'chiperia', nombre: '', unidad: 'unidades', activo: true,

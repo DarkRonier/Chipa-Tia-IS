@@ -457,6 +457,7 @@ export async function alertasCaja(db: BaseD1, u: Pick<UsuarioSesion, 'rol' | 'pu
 
 export interface FilaProductoVenta {
   id: string
+  codigo: string
   nombre: string
   sector: SectorId
   sector_nombre: string
@@ -484,7 +485,7 @@ const depositoDeVenta = (tipo: TipoPunto) =>
 // comedor (todas las cajas del comedor cobran lo mismo); sin precio, ese tipo de caja no lo vende. Acá `precio_venta` es
 // siempre el precio de la caja que pregunta. Las del frente no venden lo que se cobra por kilo (es del comedor).
 const columnaPrecio = (tipo: TipoPunto) => (tipo === 'comedor' ? 'p.precio_comedor' : 'p.precio_venta')
-const sqlProductoVenta = (tipo: TipoPunto) => `SELECT p.id, p.nombre, p.sector, s.nombre AS sector_nombre, ${columnaPrecio(tipo)} AS precio_venta, p.iva, p.activo, s.con_lotes, p.sin_stock, p.por_kilo,
+const sqlProductoVenta = (tipo: TipoPunto) => `SELECT p.id, p.codigo, p.nombre, p.sector, s.nombre AS sector_nombre, ${columnaPrecio(tipo)} AS precio_venta, p.iva, p.activo, s.con_lotes, p.sin_stock, p.por_kilo,
     ${depositoDeVenta(tipo)} AS deposito_id,
     ${tipo === 'comedor' ? '1' : 'p.por_kilo = 0'} AS en_esta_caja,
     (SELECT nombre FROM categorias WHERE id = p.categoria_id) AS categoria,
@@ -624,7 +625,7 @@ rutasCaja.get('/ventas/productos', requiere('ventas.registrar'), async (c) => {
     c.env.DB, `${sqlProductoVenta(tipo)} WHERE p.activo = 1 AND ${columnaPrecio(tipo)} IS NOT NULL AND en_esta_caja ORDER BY s.orden, p.orden, p.nombre`,
   )
   return c.json<ProductoVenta[]>(filas.map((f) => ({
-    id: f.id, nombre: f.nombre, sector: f.sector, sectorNombre: f.sector_nombre, precio: f.precio_venta!, iva: f.iva,
+    id: f.id, codigo: f.codigo, nombre: f.nombre, sector: f.sector, sectorNombre: f.sector_nombre, precio: f.precio_venta!, iva: f.iva,
     stock: f.stock,
     sinStock: !!f.sin_stock,
     porKilo: !!f.por_kilo,

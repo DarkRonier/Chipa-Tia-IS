@@ -1050,6 +1050,7 @@ export interface Caja {
 
 export interface ProductoVenta {
   id: string
+  codigo: string
   nombre: string
   sector: SectorId
   sectorNombre: string

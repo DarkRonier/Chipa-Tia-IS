@@ -66,6 +66,32 @@ describe('permisos de caja, ventas y finanzas', () => {
   })
 })
 
+describe('Código único de producto', () => {
+  it('valida en altas y cambios, incluso entre sectores y con productos desactivados', async () => {
+    const { p, admin, gaseosa } = await escenario()
+    const editar = (id: string, codigo: string | null) => p.pedir(admin, 'PATCH', `/productos/${id}`, { codigo })
+    expect((await editar(CHIPA, ' 00Ab12 ')).status).toBe(200)
+    expect((await editar(CHIPA, '00Ab12')).status).toBe(200)
+    const alta = await p.pedir(admin, 'POST', '/productos', { sector: 'cocina', nombre: 'Otro', codigo: '00AB12' })
+    expect(alta.status).toBe(409)
+    await p.pedir(admin, 'PATCH', `/productos/${CHIPA}`, { activo: false })
+    const cambio = await editar(gaseosa.id, '00ab12')
+    expect(cambio.status).toBe(409)
+    expect(cambio.body.error.mensaje).toContain('Chipa tradicional')
+    await expect(p.sql('UPDATE productos SET codigo = ? WHERE id = ?', '00Ab12', COCIDO)).rejects.toThrow(/codigo/i)
+    expect((await editar(CHIPA, null)).status).toBe(200)
+    expect((await editar(COCIDO, '  ')).status).toBe(200)
+    expect((await editar(gaseosa.id, '00ab12')).status).toBe(200)
+  })
+})
+
+it('la caja recibe el código como texto, con sus ceros iniciales', async () => {
+  const { p, admin, cajero } = await escenario()
+  await p.pedir(admin, 'PATCH', `/productos/${CHIPA}`, { codigo: '001234' })
+  const lista = (await p.pedir<ProductoVenta[]>(cajero, 'GET', '/ventas/productos')).body
+  expect(lista.find((x) => x.id === CHIPA)?.codigo).toBe('001234')
+})
+
 describe('precios de venta', () => {
   it('el admin carga precio e IVA; se listan solo los productos con precio, con lo que hay en Directo a Venta', async () => {
     const e = await escenario()
