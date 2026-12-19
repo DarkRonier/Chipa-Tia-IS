@@ -1,17 +1,20 @@
-// Una salida reúne productos de un mismo almacén para un mismo punto de venta.
-import { useState } from 'react'
+// Un mismo tablero para sacar de un almacén a venta o enviar a una sucursal.
+import { useRef, useState, type ReactNode } from 'react'
 import { post } from '../../cliente/api'
 import { useCategorias, useDepositos } from '../../cliente/catalogo'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { useSector, useSectorActivo } from '../../components/Layout'
 import BotonIcono from '../../components/BotonIcono'
-import { IconoVenta } from '../../components/Iconos'
+import { IconoEnvio, IconoVenta } from '../../components/Iconos'
 import Volver from '../../components/Volver'
 import { diaPY, fechaHoraPY } from '../../shared/hora'
 import { cifra } from '../../shared/dinero'
-import { cantidadConUnidad, type Movimiento, type ParteLote, type Producto, type StockFila } from '../../shared/tipos'
-import SelectorProductos from './SelectorProductos'
+import {
+  cantidadConUnidad, CATEGORIA_MATERIA_PRIMA, DEPOSITO, type Movimiento, type ParteLote,
+  type PedidoEnvio, type Producto, type RespuestaEnvio, type StockFila, type Sucursal,
+} from '../../shared/tipos'
+import SelectorProductos, { type ProductoSelector } from './SelectorProductos'
 import { useStock } from './Stock'
 import '../../styles/produccion.css'
 import '../../styles/stock.css'
@@ -53,20 +56,55 @@ export function limitarCantidad(n: number, max: number) {
   return Math.max(0, Math.min(Math.floor(n), max))
 }
 
-interface Linea { productoId: string; lote: string | null; cantidad: number }
+interface Linea { clave: number; productoId: string; lote: string | null; cantidad: number }
+
+type ProductoSalida = ProductoSelector & { unidad: string; tipo: Producto['tipo'] | null }
+
+/** El catálogo omite los desactivados, pero el stock restante todavía se puede enviar. */
+export function catalogoEnvio(productos: Producto[], stock: StockFila[]): ProductoSalida[] {
+  const lista: ProductoSalida[] = productos.filter((p) => !p.sinStock && p.tipo !== 'materia_prima')
+  const ids = new Set(productos.map((p) => p.id))
+  for (const f of stock) {
+    if (f.activo || ids.has(f.productoId) || f.categoriaId === CATEGORIA_MATERIA_PRIMA) continue
+    lista.push({ id: f.productoId, nombre: f.productoNombre, unidad: f.unidad, categoriaId: f.categoriaId,
+      imagen: null, codigo: '', tipo: null })
+  }
+  return lista
+}
+
+/** /envios reserva los lotes fijos antes de repartir la única línea que puede seguir con otros lotes. */
+export function lotesParaLinea(lotes: { lote: string; hay: number }[], otras: ParteLote[], elegido: string | null, total: number) {
+  const reservado = new Map(otras.map((o) => [o.lote, o.cantidad]))
+  const opciones = lotes.filter((l) => !reservado.has(l.lote))
+  const disponibles = lotes.map((l) => ({ lote: l.lote, hay: l.hay - (reservado.get(l.lote) ?? 0) }))
+  const saldo = Math.max(0, total - otras.reduce((s, o) => s + o.cantidad, 0))
+  const propio = opciones.find((l) => l.lote === elegido)?.hay ?? 0
+  const soloEste = disponibles.some((l) => l.hay < 0)
+  const max = elegido && (!propio || soloEste) ? Math.min(saldo, propio) : saldo
+  return { opciones, disponibles, max, propio }
+}
 
 export default function Salida() {
   const sector = useSector()
-  return <Formulario key={sector} />
+  return <TableroSalida key={sector} />
 }
 
-function Formulario() {
+interface EnvioSucursal {
+  alRegistrar: (envio: RespuestaEnvio) => void
+  limpiar: () => void
+  comprobante: ReactNode
+}
+
+export function TableroSalida({ envio }: { envio?: EnvioSucursal }) {
   const { id: sector, conLotes } = useSectorActivo()
   const stock = useStock(sector)
   useRefresco(stock.recargar, 30000)
   const productos = useConsulta<Producto[]>('/productos', { sector })
   const hoy = diaPY()
-  const deHoy = useConsulta<Movimiento[]>('/movimientos', { sector, desde: hoy, hasta: hoy, tipo: 'salida_venta' })
+  const deHoy = useConsulta<Movimiento[]>('/movimientos', { sector, desde: hoy, hasta: hoy, tipo: envio ? 'envio' : 'salida_venta' })
+  const sucursales = useConsulta<Sucursal[]>(envio ? '/sucursales' : null)
+  const [confirmando, setConfirmando] = useState(false)
+  const siguiente = useRef(0)
   const depositos = useDepositos()
   const categorias = useCategorias()
   const [desde, setDesde] = useState('')
@@ -76,62 +114,84 @@ function Formulario() {
   const [aviso, setAviso] = useState('')
   const saldos = new Map((stock.datos ?? []).map((f) => [f.productoId, f]))
   const otros = categorias.lista.find((c) => c.sistema)?.id ?? ''
+  const almacenes = depositos.almacenes.filter((d) => d.id !== DEPOSITO.materiaPrima)
   const catalogo = (productos.datos ?? []).filter((p) => !p.sinStock)
-  const ventas = depositos.venta.filter((d) => catalogo.some((p) => d.categorias.includes(p.categoriaId ?? otros)))
-  const destino = ventas.find((d) => d.id === hacia) ?? (hacia ? undefined : ventas[0])
-  const lista = catalogo.filter((p) => destino?.categorias.includes(p.categoriaId ?? otros))
-  const porLote = (p: Producto) => conLotes && p.tipo === 'elaborado'
-  const hay = (p: Producto) => disponibleEn(saldos.get(p.id), desde, porLote(p))
+  const ventas = envio ? [] : depositos.venta.filter((d) => catalogo.some((p) => d.categorias.includes(p.categoriaId ?? otros)))
+  const venta = ventas.find((d) => d.id === hacia) ?? (hacia ? undefined : ventas[0])
+  const destinos = envio ? (sucursales.datos ?? []).filter((s) => s.activo) : ventas
+  const destino = envio ? destinos.find((d) => d.id === hacia) : venta
+  const lista = envio ? catalogoEnvio(productos.datos ?? [], stock.datos ?? [])
+    : catalogo.filter((p) => venta?.categorias.includes(p.categoriaId ?? otros))
+  const porLote = (p: ProductoSalida) => conLotes && (p.tipo === 'elaborado' || p.tipo === null)
+  const hay = (p: ProductoSalida) => disponibleEn(saldos.get(p.id), desde, porLote(p))
   const lotesDe = (f?: StockFila) => (f?.lotes ?? []).map((l) => ({ lote: l.lote, hay: en(l, desde) })).filter((l) => l.hay > 0)
   const elegidos = new Set(lineas.map((l) => l.productoId))
   const filas = lineas.map((l) => {
     const p = lista.find((p) => p.id === l.productoId)
-    const f = saldos.get(l.productoId)
-    const max = p ? hay(p) : 0
-    const lotes = p && porLote(p) ? lotesDe(f) : []
-    const lote = lotes.find((x) => x.lote === l.lote)?.lote ?? lotes[0]?.lote ?? null
-    return { ...l, p, max, lotes, lote }
+    const lotes = p && porLote(p) ? lotesDe(saldos.get(p.id)) : []
+    const otras = lineas.filter((o) => o.productoId === l.productoId && o.clave !== l.clave)
+    const { max, opciones, disponibles, propio } = lotesParaLinea(lotes, otras, l.lote, p ? hay(p) : 0)
+    const plan = l.lote ? planLotes(disponibles, l.lote, l.cantidad) : []
+    const seguir = !!l.lote && (!envio || l.cantidad > propio)
+    return { ...l, p, max, opciones, plan, seguir }
   })
-  const registrar = useAccion(() => post<{ productos: number }>('/salidas', {
-    sector, desde, hacia: destino?.id,
-    items: filas.map(({ productoId, cantidad, lote }) => ({ productoId, cantidad, lote, seguir: !!lote })),
-  }))
-  const limpiar = () => { setListo(''); setAviso(''); registrar.limpiarError() }
-  const cambiar = (id: string, cambios: Partial<Linea>) => {
-    limpiar()
-    setLineas((ls) => ls.map((l) => l.productoId === id ? { ...l, ...cambios } : l))
+  const unidades = filas.reduce((s, f) => s + f.cantidad, 0)
+  const registrar = useAccion(async () => {
+    if (!destino) return
+    const items = filas.map(({ productoId, cantidad, lote, seguir }) => ({ productoId, cantidad, lote, seguir }))
+    if (envio) {
+      const pedido: PedidoEnvio = { sector, desde, sucursalId: destino.id, items }
+      return post<RespuestaEnvio>('/envios', pedido)
+    }
+    return post<{ productos: number }>('/salidas', { sector, desde, hacia: destino.id, items })
+  })
+  const limpiar = () => {
+    setListo('')
+    setAviso('')
+    setConfirmando(false)
+    envio?.limpiar()
+    registrar.limpiarError()
   }
-  const agregar = (p: Producto) => {
-    if (!hay(p) || elegidos.has(p.id) || registrar.enviando) return
+  const cambiar = (clave: number, cambios: Partial<Linea>) => {
     limpiar()
-    setHacia(destino!.id)
-    setLineas((ls) => [...ls, { productoId: p.id, cantidad: 1, lote: null }])
+    setLineas((ls) => ls.map((l) => l.clave === clave ? { ...l, ...cambios } : l))
   }
-  const puedeGuardar = destino && depositos.almacenes.some((d) => d.id === desde) && filas.length > 0 &&
-    !stock.error && filas.every((f) => f.cantidad > 0 && f.cantidad <= f.max) && !registrar.enviando
+  const agregar = (p: ProductoSalida, otroLote?: string) => {
+    if (!hay(p) || (!otroLote && elegidos.has(p.id)) || registrar.enviando) return
+    limpiar()
+    if (!envio && destino) setHacia(destino.id)
+    const lote = porLote(p) ? otroLote ?? lotesDe(saldos.get(p.id))[0].lote : null
+    const clave = ++siguiente.current
+    setLineas((ls) => [...ls, { clave, productoId: p.id, cantidad: 1, lote }])
+  }
+  const puedeGuardar = destino && almacenes.some((d) => d.id === desde) && filas.length > 0 &&
+    !stock.error && !sucursales.error && filas.every((f) => f.cantidad > 0 && f.cantidad <= f.max) && !registrar.enviando
   const guardar = async () => {
     if (!puedeGuardar || !destino) return
+    if (envio && !confirmando) { setAviso(''); setConfirmando(true); return }
     limpiar()
     const r = await registrar.ejecutar()
     if (!r) { stock.recargar(); return }
-    setListo(`Se registró la salida de ${depositos.nombre(desde)} a ${destino.nombre}.`)
+    if ('envioId' in r) envio?.alRegistrar(r)
+    else setListo(`Se registró la salida de ${depositos.nombre(desde)} a ${destino.nombre}.`)
     setLineas([])
   }
 
+  const titulo = envio ? 'Productos a enviar' : 'Productos que salen'
   return (
     <>
-      <Volver titulo="Sacar para la venta" icono={<IconoVenta />} />
+      {envio ? <Volver titulo="Envío a sucursal" icono={<IconoEnvio />} /> : <Volver titulo="Sacar para la venta" icono={<IconoVenta />} />}
       <div className="prod-tablero salida-tablero">
         <section className="prod-tabla prod-entra salida-hoy">
-          <h2 className="prod-tabla-cabeza">Salidas de hoy</h2>
+          <h2 className="prod-tabla-cabeza">{envio ? 'Envíos de hoy' : 'Salidas de hoy'}</h2>
           <div className="prod-tabla-cuerpo">
             <ConDatos consulta={deHoy}>{(movimientos) => {
               const salidas = movimientos.filter((m) => m.cantidad < 0)
-              if (!salidas.length) return <p className="suave">Todavía no hay salidas hoy.</p>
+              if (!salidas.length) return <p className="suave">Todavía no hay {envio ? 'envíos' : 'salidas'} hoy.</p>
               return <ul className="prod-filas">{salidas.map((m) => (
                 <li key={m.id} className="salida-mov">
                   <strong>{m.productoNombre}</strong><b>{cifra(-m.cantidad)}</b>
-                  <span className="suave chico">{fechaHoraPY(m.fecha).split(' ')[1]} · {m.motivo}{m.lote && ` · ${m.lote}`}</span>
+                  <span className="suave chico">{fechaHoraPY(m.fecha).split(' ')[1]} · {envio ? `${m.depositoNombre} → ${m.sucursalNombre}` : m.motivo}{m.lote && ` · ${m.lote}`}</span>
                 </li>
               ))}</ul>
             }}</ConDatos>
@@ -142,52 +202,60 @@ function Formulario() {
             <span>Sale de</span>
             <select value={desde} disabled={!!lineas.length || registrar.enviando} onChange={(e) => { limpiar(); setDesde(e.target.value) }}>
               <option value="">Elegí un depósito</option>
-              {depositos.almacenes.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
+              {almacenes.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
             </select>
           </label>
           <Aviso>{depositos.error ?? productos.error ?? categorias.error ?? stock.error}</Aviso>
           {!desde ? <p className="prod-tabla-nota suave">Elegí de dónde salen los productos para ver el stock.</p> : (
             <ConDatos consulta={stock}>{() => (
               <SelectorProductos categorias={categorias.lista} productos={lista} elegir={agregar}
-                marca={(id) => elegidos.has(id) ? 'En la salida' : null}
+                marca={(id) => elegidos.has(id) ? (envio ? 'En el envío' : 'En la salida') : null}
                 bloqueado={(p) => hay(p) === 0 || elegidos.has(p.id) || registrar.enviando}
                 detalle={(p) => hay(p) ? cantidadConUnidad(hay(p), p.unidad) : 'Sin stock'} />
             )}</ConDatos>
           )}
         </section>
-        <section className="prod-tabla prod-sale" aria-label="Productos que salen">
-          <h2 className="prod-tabla-cabeza">Productos que salen <span>{filas.length}</span></h2>
+        <section className="prod-tabla prod-sale" aria-label={titulo}>
+          <h2 className="prod-tabla-cabeza">{titulo} <span>{elegidos.size}</span></h2>
           <label className="campo salida-origen">
-            <span>Va a</span>
-            <select value={destino?.id ?? ''} disabled={!!lineas.length || registrar.enviando || ventas.length < 2}
+            <span>{envio ? 'Sucursal' : 'Va a'}</span>
+            <select value={destino?.id ?? ''} disabled={registrar.enviando || (!envio && (!!lineas.length || ventas.length < 2))}
               onChange={(e) => { limpiar(); setHacia(e.target.value) }}>
-              {ventas.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
+              {envio && <option value="">{sucursales.datos ? 'Elegí la sucursal' : 'Cargando…'}</option>}
+              {destinos.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
             </select>
           </label>
+          <Aviso>{sucursales.error}</Aviso>
+          {envio && sucursales.datos && !destinos.length && <p className="prod-tabla-nota suave">No hay sucursales activas.</p>}
           <div className="prod-tabla-cuerpo">
-            {!filas.length && <p className="suave">Elegí los productos en el selector. Acá podés ajustar las cantidades.</p>}
+            {envio?.comprobante}
+            {!filas.length && !envio?.comprobante && <p className="suave">Elegí los productos en el selector. Acá podés ajustar las cantidades.</p>}
             <ul className="prod-filas">
-              {filas.map(({ productoId, cantidad, p, max, lotes, lote }) => {
+              {filas.map(({ clave, productoId, cantidad, p, max, opciones, lote, plan }, i) => {
                 const nombre = p?.nombre ?? saldos.get(productoId)?.productoNombre ?? productoId
-                const plan = lote ? planLotes(lotes, lote, cantidad) : []
+                const otro = envio && cantidad < max && !filas.slice(i + 1).some((f) => f.productoId === productoId)
+                  ? opciones.find((l) => l.lote !== lote) : null
                 return (
-                  <li key={productoId} className="salida-linea">
+                  <li key={clave} className="salida-linea">
                     <div><strong>{nombre}</strong><div className="suave chico">Disponible: {cantidadConUnidad(max, p?.unidad ?? '')}</div></div>
                     <input type="number" inputMode="numeric" aria-label={`Cantidad de ${nombre}`} min={1} max={max} step={1}
                       disabled={registrar.enviando || !max} value={cantidad || ''} placeholder="0" onChange={(e) => {
                         const n = Number(e.target.value)
-                        cambiar(productoId, { cantidad: limitarCantidad(n, max) })
+                        cambiar(clave, { cantidad: limitarCantidad(n, max) })
                         if (n > max) setAviso(`De ${nombre} solo hay ${max} en ${depositos.nombre(desde)}.`)
                       }} />
                     <BotonIcono icono="cancelar" tono="peligro" texto={`Quitar ${nombre}`} disabled={registrar.enviando}
-                      onClick={() => { limpiar(); setLineas((ls) => ls.filter((l) => l.productoId !== productoId)) }} />
+                      onClick={() => { limpiar(); setLineas((ls) => ls.filter((l) => l.clave !== clave)) }} />
                     {cantidad > max && <span className="error chico">Cambió el stock. Ajustá la cantidad o quitá el producto.</span>}
                     {lote && <label className="campo"><span>Lote de salida</span>
-                      <select value={lote} disabled={registrar.enviando} onChange={(e) => cambiar(productoId, { lote: e.target.value })}>
-                        {lotes.map((l) => <option key={l.lote} value={l.lote}>{l.lote} ({cifra(l.hay)})</option>)}
+                      <select value={lote} disabled={registrar.enviando} onChange={(e) => cambiar(clave, { lote: e.target.value })}>
+                        {!opciones.some((l) => l.lote === lote) && <option disabled value={lote}>{lote} (sin stock)</option>}
+                        {opciones.map((l) => <option key={l.lote} value={l.lote}>{l.lote} ({cifra(l.hay)})</option>)}
                       </select>
                     </label>}
                     {plan.length > 1 && <span className="aviso-lotes chico">{textoPartes(plan)}</span>}
+                    {p && otro && <button type="button" className="btn-discreto chico envio-otro" disabled={registrar.enviando}
+                      onClick={() => agregar(p, otro.lote)}>Otro lote</button>}
                   </li>
                 )
               })}
@@ -198,9 +266,19 @@ function Formulario() {
               onClick={() => { limpiar(); setLineas([]) }}>Vaciar selección</button>}
             <Aviso>{aviso || registrar.error}</Aviso>
             <Aviso tipo="ok">{listo}</Aviso>
-            <button type="button" className="btn-primario prod-guardar" disabled={!puedeGuardar} onClick={() => void guardar()}>
-              {registrar.enviando ? 'Registrando…' : `Pasar a ${destino?.nombre ?? 'venta'}`}
-            </button>
+            {confirmando && destino ? (
+              <div className="stk-confirmar" role="group" aria-label="Confirmar envío">
+                <p>¿Registrar el envío de <strong>{cifra(unidades)}</strong> {unidades === 1 ? 'unidad' : 'unidades'} de {depositos.nombre(desde)} a <strong>{destino.nombre}</strong>?</p>
+                <div className="stk-botones">
+                  <button type="button" className="btn-secundario" onClick={() => setConfirmando(false)}>Volver</button>
+                  <button type="button" className="btn-primario" disabled={!puedeGuardar} onClick={() => void guardar()}>Sí, registrar envío</button>
+                </div>
+              </div>
+            ) : (
+              <button type="button" className="btn-primario prod-guardar" disabled={!puedeGuardar} onClick={() => void guardar()}>
+                {registrar.enviando ? 'Registrando…' : envio ? `Registrar envío${unidades ? ` (${cifra(unidades)})` : ''}` : `Pasar a ${destino?.nombre ?? 'venta'}`}
+              </button>
+            )}
           </div>
         </section>
       </div>
