@@ -22,6 +22,28 @@ async function cargar(p: Prueba, admin: string, producto: string, cantidad: numb
 }
 
 
+describe('Sacar varios productos para la venta', () => {
+  it('respeta el origen y no mueve nada si una línea supera el saldo', async () => {
+    const p = await nuevaPrueba()
+    const admin = await p.entrar('admin')
+    const cocina = await p.entrar('cocina')
+    await cargar(p, admin, EMPANADA, 5, 'd1')
+    await cargar(p, admin, COCIDO, 2, 'd1')
+    await cargar(p, admin, COCIDO, 10, 'd2')
+    const pasar = (cantidad: number, segundo = COCIDO) => p.pedir(cocina, 'POST', '/salidas', {
+      sector: 'cocina', desde: 'd1', hacia: 'venta', items: [
+        { productoId: EMPANADA, cantidad: 3 }, { productoId: segundo, cantidad },
+      ],
+    })
+    expect((await pasar(3)).status).toBe(409)
+    expect((await pasar(1, EMPANADA)).status).toBe(400)
+    expect((await fila(p, cocina, 'cocina', EMPANADA))?.porDeposito).toEqual({ d1: 5 })
+    expect((await pasar(2)).status).toBe(200)
+    expect((await fila(p, cocina, 'cocina', EMPANADA))?.porDeposito).toEqual({ d1: 2, venta: 3 })
+    expect((await fila(p, cocina, 'cocina', COCIDO))?.porDeposito).toEqual({ d2: 10, venta: 2 })
+  })
+})
+
 describe('catálogo de depósitos', () => {
   it('dos de venta (frente y comedor) y seis almacenes; la materia prima no es un depósito; todos los ven, solo el administrador los renombra', async () => {
     const p = await nuevaPrueba()

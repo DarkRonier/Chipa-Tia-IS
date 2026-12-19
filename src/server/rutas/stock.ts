@@ -71,20 +71,16 @@ export async function leerDeposito(
  * Un depósito de venta directa admite solo los productos de sus categorías (Mati, 2026-11-21): por ejemplo, el buffet
  * va a Venta comedor y no a Venta frente. Los productos sin categoría cuentan como «Otros». Los fríos admiten todo.
  */
-export async function controlarCategoria(db: BaseD1, deposito: DepositoElegido, producto: { id: string; nombre: string }) {
-  const f = await una<{ tipo: TipoDeposito; admite: number; categoria: string | null }>(
-    db,
-    `SELECT d.tipo,
-            EXISTS (SELECT 1 FROM deposito_categorias dc WHERE dc.deposito_id = d.id
-                       AND dc.categoria_id = COALESCE(p.categoria_id, (SELECT id FROM categorias WHERE sistema = 1 ORDER BY orden LIMIT 1))) AS admite,
-            c.nombre AS categoria
-       FROM depositos d, productos p LEFT JOIN categorias c ON c.id = p.categoria_id
-      WHERE d.id = ? AND p.id = ?`,
-    deposito.id, producto.id,
-  )
-  if (f && f.tipo === 'venta' && !f.admite) {
+async function controlarCategorias(db: BaseD1, deposito: DepositoElegido, ids: string[]) {
+  const f = await una<{ nombre: string; categoria: string | null }>(db,
+    `SELECT p.nombre, c.nombre AS categoria FROM productos p LEFT JOIN categorias c ON c.id = p.categoria_id
+      WHERE p.id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (
+        SELECT 1 FROM deposito_categorias dc WHERE dc.deposito_id = ?
+          AND dc.categoria_id = COALESCE(p.categoria_id, (SELECT id FROM categorias WHERE sistema = 1 ORDER BY orden LIMIT 1))
+      ) LIMIT 1`, JSON.stringify(ids), deposito.id)
+  if (f) {
     throw invalido(
-      `«${deposito.nombre}» no recibe productos de la categoría ${f.categoria ?? 'Otros'}, así que ${producto.nombre} no va ahí. ` +
+      `«${deposito.nombre}» no recibe productos de la categoría ${f.categoria ?? 'Otros'}, así que ${f.nombre} no va ahí. ` +
       'Elegí otro depósito, o pedile al administrador que sume esa categoría al depósito.',
     )
   }
@@ -523,35 +519,48 @@ rutasStock.post('/salidas', requiere('stock.mover'), async (c) => {
   const db = c.env.DB
   const u = c.get('usuario')
   const b = await cuerpo(c)
-  const productoId = leerProductoId(b.productoId)
-  const producto = productoParaMover(await leerProductos(db, [productoId], sectorQueMueve(u, b.sector)), productoId)
-  const sector = producto.sector
-  const conLotes = await sectorConLotes(db, sector)
-  // M1: con `seguir`, el lote es opcional (arranca del más viejo) y si no alcanza sigue con los siguientes.
-  const seguir = conLotes && b.seguir === true && producto.tipo === 'elaborado'
-  const lote = seguir && vacio(b.lote) ? null : leerLote(b.lote, conLotes, 'Elegí de qué lote sale.', producto)
-  const cantidad = cantidadPositiva(b.cantidad)
-  const desde = await leerDeposito(db, b.desde, await almacenPorDefecto(db), 'de qué depósito sale', 'almacen')
+  // El formulario envía una lista; conservar el contrato de salida individual.
+  const multiple = b.items !== undefined
+  const items = multiple ? b.items : [b]
+  if (!Array.isArray(items) || !items.length || items.length > MAX_LINEAS_ENVIO) throw invalido('Revisá la lista de productos para sacar.')
+  const crudos = items.map((x) => (x && typeof x === 'object' ? x : {}) as Record<string, unknown>)
+  const ids = crudos.map((it) => leerProductoId(it.productoId))
+  if (new Set(ids).size !== ids.length) throw invalido('Juntá las cantidades de cada producto en una sola fila.')
+  const catalogo = await leerProductos(db, ids, sectorQueMueve(u, b.sector))
+  const productos = ids.map((id) => productoParaMover(catalogo, id))
+  const desde = await leerDeposito(db, b.desde, multiple ? null : await almacenPorDefecto(db), 'de qué depósito sale', 'almacen')
   const venta = await leerDeposito(db, b.hacia, DEPOSITO.venta, 'a qué venta va', 'venta')
-  if (desde.id === venta.id) throw invalido(`Ya está en «${venta.nombre}». Elegí de qué otro depósito sale.`)
-  await controlarCategoria(db, venta, producto)
-
-  const partes: ParteLote[] = seguir
-    ? await repartirSiguiendo(db, { sector, productoId, nombre: producto.nombre, deposito: desde, cantidad, primero: lote })
-    : [{ lote, cantidad }]
+  await controlarCategorias(db, venta, ids)
+  const sectores = new Set((await todas<{ id: SectorId }>(db, 'SELECT id FROM sectores WHERE con_lotes = 1')).map((s) => s.id))
   const { fecha, dia } = ahora()
-  const ids = partes.map(() => [nuevoId(), nuevoId()])
-  const base = { sector, productoId, tipo: 'salida_venta' as const, motivo: `De «${desde.nombre}» a «${venta.nombre}»`, usuarioId: u.id, fecha, dia }
-  await conControlDeStock(
-    db,
-    partes.flatMap((p, i) => [
-      sentenciaMovimiento(db, { ...base, lote: p.lote, id: ids[i][0], depositoId: desde.id, cantidad: -p.cantidad }),
-      sentenciaMovimiento(db, { ...base, lote: p.lote, id: ids[i][1], depositoId: venta.id, cantidad: p.cantidad }),
-    ]),
-    partes.map((p) => ({ sector, productoId, nombre: producto.nombre, lote: p.lote, deposito: desde, sale: p.cantidad })),
-  )
-  const [m] = await movimientosEnOrden(db, [ids[0][0]])
-  return c.json<RespuestaSalida>({ ...m, partes })
+  const sentencias: SentenciaD1[] = []
+  const controles: Parameters<typeof conControlDeStock>[2] = []
+  const salidas: { id: string; partes: ParteLote[] }[] = []
+  for (const [i, producto] of productos.entries()) {
+    const { sector, id: productoId, nombre } = producto
+    const it = crudos[i]
+    const conLotes = sectores.has(sector)
+    const seguir = conLotes && it.seguir === true && producto.tipo === 'elaborado'
+    const lote = seguir && vacio(it.lote) ? null : leerLote(it.lote, conLotes, 'Elegí de qué lote sale.', producto)
+    const cantidad = cantidadPositiva(it.cantidad)
+    const partes = seguir
+      ? await repartirSiguiendo(db, { sector, productoId, nombre, deposito: desde, cantidad, primero: lote })
+      : [{ lote, cantidad }]
+    const base = { sector, productoId, tipo: 'salida_venta' as const, motivo: `De «${desde.nombre}» a «${venta.nombre}»`, usuarioId: u.id, fecha, dia }
+    for (const [n, parte] of partes.entries()) {
+      const id = nuevoId()
+      if (n === 0) salidas.push({ id, partes })
+      sentencias.push(
+        sentenciaMovimiento(db, { ...base, lote: parte.lote, id, depositoId: desde.id, cantidad: -parte.cantidad }),
+        sentenciaMovimiento(db, { ...base, lote: parte.lote, id: nuevoId(), depositoId: venta.id, cantidad: parte.cantidad }),
+      )
+      controles.push({ sector, productoId, nombre, lote: parte.lote, deposito: desde, sale: parte.cantidad })
+    }
+  }
+  await conControlDeStock(db, sentencias, controles)
+  if (multiple) return c.json({ productos: salidas.length })
+  const [m] = await movimientosEnOrden(db, [salidas[0].id])
+  return c.json<RespuestaSalida>({ ...m, partes: salidas[0].partes })
 })
 
 // ---------- Envío a sucursal (D03, D04, E05): sale de un almacén (Frío si no se elige otro) ----------
