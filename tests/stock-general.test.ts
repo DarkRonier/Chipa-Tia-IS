@@ -1,4 +1,4 @@
-// «Todo el stock» (2026-11-24): la tabla con un producto por fila y un depósito por columna.
+// Total por producto o cantidad en un único depósito.
 import { describe, expect, it } from 'vitest'
 import { filasGenerales, listadoPDF } from '../src/cliente/stockGeneral'
 import type { StockFila } from '../src/shared/tipos'
@@ -18,28 +18,38 @@ const FILAS = [
 const TODOS = { categoria: '', buscar: '', ocultarCeros: true }
 
 describe('Todo el stock', () => {
-  it('una columna por depósito, con el total de esas columnas; agrupado por categoría en el orden del catálogo', () => {
-    const g = filasGenerales(FILAS, ['venta', 'comedor', 'frio'], TODOS, ['chipas', 'panificados', 'bebidas'])
+  it('un único total por producto; agrupado por categoría en el orden del catálogo', () => {
+    const g = filasGenerales(FILAS, '', TODOS, ['chipas', 'panificados', 'bebidas'])
     expect(g.map((x) => x.categoria)).toEqual(['chipas', 'panificados', 'bebidas'])
     // Dentro de cada categoría, por nombre.
-    expect(g[0].filas.map((f) => [f.fila.productoNombre, f.cantidades, f.total])).toEqual([
-      ['Chipa común', [0, 0, 50], 50],
-      ['Chipa so’o', [10, 0, 30], 40],
+    expect(g[0].filas.map((f) => [f.fila.productoNombre, f.total])).toEqual([
+      ['Chipa común', 55],
+      ['Chipa so’o', 40],
     ])
-    // Lo que está en un depósito que no se muestra (materia prima) no suma; los negativos se ven.
-    expect(g[1].filas[0].cantidades).toEqual([0, -2, 0])
+    // Los negativos se ven.
+    expect(g[1].filas[0].total).toBe(-2)
   })
 
-  it('oculta lo que está en 0 en las columnas que se muestran, salvo que se pida verlo', () => {
-    const soloVenta = filasGenerales(FILAS, ['venta'], TODOS).flatMap((x) => x.filas.map((f) => f.fila.productoId))
+  it('oculta lo que está en 0 en el depósito seleccionado, salvo que se pida verlo', () => {
+    const soloVenta = filasGenerales(FILAS, 'venta', TODOS).flatMap((x) => x.filas.map((f) => f.fila.productoId))
     expect(soloVenta.sort()).toEqual(['p1', 'p2'])
-    const conCeros = filasGenerales(FILAS, ['venta'], { ...TODOS, ocultarCeros: false }).flatMap((x) => x.filas)
+    const conCeros = filasGenerales(FILAS, 'venta', { ...TODOS, ocultarCeros: false }).flatMap((x) => x.filas)
     expect(conCeros).toHaveLength(5)
+  })
+
+  it('combina categoría y ubicación sin asignar el saldo histórico a ninguna habitación', () => {
+    const datos = [fila('a', 'Almidón', 'cat-materia-prima', { materia_prima: 3, d1: 7, d2: 4 }), ...FILAS]
+    const ver = (id: string) => filasGenerales(datos, id, { ...TODOS, categoria: 'cat-materia-prima' })
+      .flatMap((g) => g.filas.map((f) => f.total))
+    expect(ver('')).toEqual([14])
+    expect(ver('d1')).toEqual([7])
+    expect(ver('d2')).toEqual([4])
+    expect(ver('c2')).toEqual([])
   })
 
   it('busca por nombre, subcategoría o código sin importar tildes, y filtra por categoría', () => {
     const ids = (f: Parameters<typeof filasGenerales>[2]) =>
-      filasGenerales(FILAS, ['venta', 'comedor', 'frio'], f).flatMap((x) => x.filas.map((r) => r.fila.productoId))
+      filasGenerales(FILAS, '', f).flatMap((x) => x.filas.map((r) => r.fila.productoId))
     expect(ids({ ...TODOS, buscar: 'CHIPA comun' })).toEqual(['p3'])
     expect(ids({ ...TODOS, buscar: 'gaseosas' })).toEqual(['p2'])
     expect(ids({ ...TODOS, buscar: 'p5' })).toEqual(['p5'])

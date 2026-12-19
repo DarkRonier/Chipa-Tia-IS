@@ -69,7 +69,7 @@ export const DEPOSITO = { venta: 'venta', comedor: 'comedor', frio: 'frio', mate
 export type TipoDeposito = 'venta' | 'almacen'
 export const NOMBRE_TIPO_DEPOSITO: Record<TipoDeposito | 'sucursal', string> = {
   venta: 'Venta directa',
-  almacen: 'Depósito frío',
+  almacen: 'Almacén',
   sucursal: 'Sucursal',
 }
 

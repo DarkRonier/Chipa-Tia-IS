@@ -125,7 +125,7 @@ function Formulario() {
     if (mismo) {
       return avisar(esVenta(destino)
         ? `«${p?.nombre}» ya tiene una fila que va a la venta. Sumá la cantidad en esa fila.`
-        : `«${p?.nombre}» ya tiene una fila que va a un depósito frío. Sumá la cantidad en esa fila.`)
+        : `«${p?.nombre}» ya tiene una fila que va a un almacén. Sumá la cantidad en esa fila.`)
     }
     setAviso(null)
     setSale((x) => x.map((o) => (o.clave === f.clave ? { ...o, destino } : o)))
@@ -448,7 +448,7 @@ function Formulario() {
                             {depositos.venta.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
                           </optgroup>
                           {!p?.sinStock && (
-                            <optgroup label={conLotes ? 'Congelador / depósito frío' : 'Depósito frío'}>
+                            <optgroup label="Almacenes">
                               {frios.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
                             </optgroup>
                           )}

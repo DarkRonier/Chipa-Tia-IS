@@ -337,7 +337,7 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
   })
 
   it('D03 · enviar 2 empanadas a una sucursal queda registrado y deja 3', async () => {
-    // C05: lo guardado quedó en «Cámara 1»; de ahí sale el envío (las sucursales no tienen stock: solo se registra lo enviado).
+    // C05: lo guardado quedó en «C1»; de ahí sale el envío (las sucursales no tienen stock: solo se registra lo enviado).
     const r = await pedir<RespuestaEnvio>(tk.cocina, 'POST', '/envios', {
       sucursalId: sanLorenzo.id, items: [{ productoId: EMPANADA, cantidad: 2 }],
     })
@@ -356,7 +356,7 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     expect(r.status).toBe(409)
     expect(r.body.error.codigo).toBe('stock_insuficiente')
     // Lo de «Venta frente» no se sugiere: desde la venta no se transfiere (I6, ronda 2).
-    expect(r.body.error.mensaje).toBe('No hay stock suficiente en «Cámara 1»: de Empanada frita (carne) hay 3 y querés sacar 10.')
+    expect(r.body.error.mensaje).toBe('No hay stock suficiente en «C1»: de Empanada frita (carne) hay 3 y querés sacar 10.')
     // Un envío con una línea que no alcanza no registra ninguna.
     const mixto = await pedir(tk.cocina, 'POST', '/envios', {
       sucursalId: sanLorenzo.id, items: [{ productoId: EMPANADA, cantidad: 1 }, { productoId: MARINERA, cantidad: 5 }],
@@ -390,7 +390,7 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     expect(await stockDe(tk.cocina, EMPANADA)).toBe(2)
     const historial = await pedir<Movimiento[]>(tk.cocina, 'GET', `/movimientos?producto=${EMPANADA}&tipo=merma,envio,salida_venta,produccion`)
     expect(historial.body.map((m) => [m.tipo, m.depositoId, m.cantidad, m.motivo])).toEqual([
-      ['merma', 'frio', -1, merma.motivo], ['envio', 'frio', -2, null], ['salida_venta', 'frio', -3, 'De «Cámara 1» a «Venta frente»'],
+      ['merma', 'frio', -1, merma.motivo], ['envio', 'frio', -2, null], ['salida_venta', 'frio', -3, 'De «C1» a «Venta frente»'],
       ...historial.body.filter((m) => m.tipo === 'produccion').map((m) => ['produccion', m.depositoId, m.cantidad, null]),
     ])
     expect(historial.body.filter((m) => m.tipo === 'produccion').map((m) => [m.depositoId, m.cantidad]).sort()).toEqual([['frio', 8], ['venta', 30]])
@@ -626,7 +626,7 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
       ['cocina', 'Marinera de carne', 14, { venta: 14 }],
       ['cocina', 'Hamburguesa casera', 3, { venta: 3 }],
     ])
-    expect(rep.depositos.map((d) => d.id)).toEqual(['venta', 'comedor', 'frio', 'materia_prima'])
+    expect(rep.depositos.map((d) => d.id)).toEqual(['venta', 'comedor', 'd1', 'd2', 'd3', 'd4', 'frio', 'c2', 'materia_prima'])
     expect(rep.envios.map((f) => [f.sucursalNombre, f.productoNombre, f.cantidad])).toEqual([
       ['Sucursal San Lorenzo', 'Chipa tradicional', 100],
       ['Sucursal San Lorenzo', 'Empanada frita (carne)', 2],
