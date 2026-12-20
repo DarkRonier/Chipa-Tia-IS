@@ -1,0 +1,96 @@
+// Frente (Mati, 20/12): a la derecha de la venta en curso, las últimas ventas de la caja. Todas se pueden imprimir (no es
+// obligatorio). La última se anula durante 5 minutos o hasta que se haga otra venta; el servidor vuelve a controlarlo.
+import { useEffect, useState } from 'react'
+import { post } from '../../cliente/api'
+import { useAccion, useConsulta } from '../../cliente/consultas'
+import BotonIcono from '../../components/BotonIcono'
+import { Aviso, ConDatos } from '../../components/Estado'
+import { gs, miles } from '../../shared/dinero'
+import { fechaHoraPY } from '../../shared/hora'
+import { NOMBRE_MEDIO_PAGO, describirParte, type PuntoCaja, type Venta } from '../../shared/tipos'
+
+/** Cómo se cobró: «Efectivo» o, si fue en partes, «Efectivo 40.000 + Tarjeta 20.000». */
+export function detalleCobro(v: Pick<Venta, 'medio' | 'pagos'>): string {
+  if (v.pagos.length <= 1) return v.pagos[0] ? describirParte(v.pagos[0]) : NOMBRE_MEDIO_PAGO[v.medio]
+  return v.pagos.map((x) => `${describirParte(x)} ${miles(x.importe)}`).join(' + ')
+}
+
+/** Lo que queda para anular, en minutos y segundos: «4:32». */
+export function restoParaAnular(hasta: string, ahora = Date.now()) {
+  const s = Math.max(0, Math.ceil((Date.parse(hasta) - ahora) / 1000))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+export default function RecientesFrente({ punto, imprimir, ocupado, error }: {
+  punto: PuntoCaja
+  imprimir: (ruta: string) => void
+  ocupado: boolean
+  error: string | null
+}) {
+  const ventas = useConsulta<Venta[]>('/ventas', { punto })
+  const [anulando, setAnulando] = useState<string | null>(null)
+  const [motivo, setMotivo] = useState('')
+  const anular = useAccion((id: string) => post<Venta>(`/ventas/${id}/anular`, { motivo: motivo.trim() }))
+  // El reloj corre solo mientras haya una venta que todavía se puede anular.
+  const limite = ventas.datos?.find((v) => v.anulableHasta)?.anulableHasta ?? null
+  const [ahora, setAhora] = useState(() => Date.now())
+  useEffect(() => {
+    if (!limite) return
+    setAhora(Date.now())
+    const t = setInterval(() => {
+      setAhora(Date.now())
+      if (Date.now() > Date.parse(limite)) clearInterval(t)
+    }, 1000)
+    return () => clearInterval(t)
+  }, [limite])
+  return (
+    <section className="tarjeta frente-recientes" aria-label="Facturas recientes">
+      <h2>Facturas recientes</h2>
+      <Aviso>{error ?? anular.error}</Aviso>
+      <ConDatos consulta={ventas}>
+        {(lista) => !lista.length ? <p className="suave">Sin ventas en esta caja.</p> : (
+          <ul>
+            {lista.map((v) => {
+              const anulable = !!v.anulableHasta && Date.parse(v.anulableHasta) > ahora
+              return (
+                <li key={v.id}>
+                  <div className={v.anulada ? 'frente-reciente apagado' : 'frente-reciente'}>
+                    <div className="frente-par">
+                      <span><strong>N° {v.numero}</strong> <span className="suave">{fechaHoraPY(v.fecha).slice(11)}</span></span>
+                      <strong>{gs(v.total)}</strong>
+                    </div>
+                    {/* Si los botones no entran al lado del cliente, bajan de renglón en vez de aplastar el texto. */}
+                    <div className="frente-reciente-pie">
+                    <span className="suave chico">
+                      {v.clienteNombre || 'Varios'}<br />
+                      {v.total === 0 ? 'Sin cobro' : detalleCobro(v)}{!!v.vuelto && `, vuelto ${gs(v.vuelto)}`}
+                    </span>
+                    {v.anulada ? <span className="etq-compra anulada">Anulada</span> : (
+                      <span className="acciones-icono">
+                        <BotonIcono icono="imprimir" texto={`${v.factura ? 'Reimprimir' : 'Imprimir'} la factura de la venta N° ${v.numero}`} palabra="Imprimir"
+                          disabled={ocupado} onClick={() => imprimir(`/ventas/${v.id}/factura`)} />
+                        {anulable && (
+                          <BotonIcono icono="anular" texto={`Anular la venta N° ${v.numero}`} palabra={`Anular ${restoParaAnular(v.anulableHasta!, ahora)}`} tono="peligro"
+                            presionado={anulando === v.id} onClick={() => { setAnulando(anulando === v.id ? null : v.id); setMotivo(''); anular.limpiarError() }} />
+                        )}
+                      </span>
+                    )}
+                    </div>
+                  </div>
+                  {anulando === v.id && anulable && (
+                    <div className="frente-anular">
+                      <input aria-label="Motivo de la anulación" placeholder="Motivo" value={motivo} maxLength={300} autoFocus onChange={(e) => setMotivo(e.target.value)} />
+                      <button type="button" className="btn-primario" disabled={anular.enviando || !motivo.trim()}
+                        onClick={() => void anular.ejecutar(v.id).then((r) => r && setAnulando(null))}>Anular</button>
+                      <button type="button" className="btn-secundario" disabled={anular.enviando} onClick={() => setAnulando(null)}>Volver</button>
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </ConDatos>
+    </section>
+  )
+}

@@ -1,5 +1,6 @@
-// M11–M13: la caja del local. El cajero abre la caja con el fondo inicial, vende, imprime la factura preimpresa, carga
-// ingresos y retiros, arquea y cierra. Solo el cajero vende (Mati, 2026-11-21): el administrador ve las ventas, las
+// M11–M13: la caja del local. El cajero abre la caja con el fondo inicial, vende, imprime la factura preimpresa y cierra
+// marcando la hora (Mati, 20/12: no ve cuánto dinero debería haber ni carga ingresos o retiros; arquear es de
+// administración). En el frente no tiene pestañas: productos, venta en curso y facturas recientes en una pantalla. Solo el cajero vende (Mati, 2026-11-21): el administrador ve las ventas, las
 // anula, opera la caja, configura la factura y ve el historial de cajas, pero no tiene la pestaña Vender. El cajero anula
 // solo SU última venta durante 15 minutos (Mati, 10/12: `ventas.anular_propia`); cualquier otra se la pide al administrador.
 // Hay varios puntos de venta (Mati, 2026-12-18): Frente, Comedor 1, Comedor 2… (los crea el usuario Dev). Cada uno es
@@ -28,10 +29,11 @@ import { diaLegible, diaPY, fechaHoraPY } from '../../shared/hora'
 import { MINUTOS_ANULAR_PROPIA } from '../../shared/permisos'
 import { montoPlato, textoPlato, type ConfigComedor, type Mesa, type ProductoKilo } from '../../shared/mesas'
 import {
-  MEDIOS_PAGO, NOMBRE_MEDIO_PAGO, describirParte, tipoDePunto, type PuntoCaja,
-  type Caja as TipoCaja, type MedioPago, type MovimientoCaja, type PedidoVenta, type ProductoVenta, type Usuario, type Venta, type VentaItem,
+  NOMBRE_MEDIO_PAGO, tipoDePunto, type PuntoCaja,
+  type Caja as TipoCaja, type CajaSinImportes, type MovimientoCaja, type PedidoVenta, type ProductoVenta, type Usuario, type Venta, type VentaItem,
 } from '../../shared/tipos'
 import { ConfigurarFactura, useFactura } from './Factura'
+import RecientesFrente, { detalleCobro } from './RecientesFrente'
 import TableroMesas, { PesarPlato, SEGUNDOS_REFRESCO_MESAS } from './Mesas'
 import '../../styles/compras.css'
 import '../../styles/caja.css'
@@ -53,10 +55,13 @@ export default function Caja() {
   const pedido = params.get('punto')
   const punto: PuntoCaja = pedido && puntos.includes(pedido) ? pedido : puntos[0] ?? 'frente'
   const tipo = tipoDePunto(punto)
-  const caja = useConsulta<TipoCaja | null>('/caja', { punto })
+  const caja = useConsulta<TipoCaja | CajaSinImportes | null>('/caja', { punto })
+  // Vendedor del frente (Mati, 20/12): sin pestañas. Vende, ve las últimas ventas y cierra desde la misma pantalla.
+  const soloVender = tipo === 'frente' && puede('ventas.registrar')
+  const [cerrando, setCerrando] = useState(false)
   // La caja recién cerrada, para mostrar el resumen del cierre (I11) en vez de pasar directo a «Abrir caja».
-  const [cerrada, setCerrada] = useState<TipoCaja | null>(null)
-  const pestanas: [Pestana, string][] = [
+  const [cerrada, setCerrada] = useState<TipoCaja | CajaSinImportes | null>(null)
+  const pestanas: [Pestana, string][] = soloVender ? [['vender', 'Vender']] : [
     ...(tipo === 'comedor' && (puede('mesas.operar') || puede('reportes.detallados')) ? [['mesas', 'Mesas'] as [Pestana, string]] : []),
     ...(puede('ventas.registrar') ? [['vender', tipo === 'comedor' ? 'Venta rápida' : 'Vender'] as [Pestana, string]] : []),
     ['ventas', 'Ventas'],
@@ -93,7 +98,12 @@ export default function Caja() {
   useRefresco(recargarCaja, SEGUNDOS_REFRESCO_MESAS * 1000, mesasSinCaja)
   return (
     <>
-      <div className="titulo"><span className="icono-titulo"><Icono nombre="caja" /></span><h1>{eligePunto || tipo === 'frente' ? 'Caja' : `Caja ${todosLosPuntos.nombre(punto)}`}</h1></div>
+      <div className="titulo">
+        <span className="icono-titulo"><Icono nombre="caja" /></span><h1>{eligePunto || tipo === 'frente' ? 'Caja' : `Caja ${todosLosPuntos.nombre(punto)}`}</h1>
+        {soloVender && caja.datos && (
+          <div className="titulo-accion"><button type="button" className="btn-secundario btn-accion" onClick={() => setCerrando(true)}>Cerrar caja</button></div>
+        )}
+      </div>
       {/* Con la caja de otro día a la vista, el aviso de abajo (con el botón al cierre) reemplaza a este. */}
       {!(necesitaCaja && !eligePunto && caja.datos?.deOtroDia) && <Avisos tipos={['caja_sin_cerrar']} />}
       {eligePunto && pestana !== 'factura' && pestana !== 'historial' && !todasLasVentas && (
@@ -105,20 +115,31 @@ export default function Caja() {
           ))}
         </div>
       )}
-      <div className="segmentado" role="tablist">
-        {pestanas.map(([p, t]) => (
-          <button key={p} type="button" role="tab" aria-selected={pestana === p} className={pestana === p ? 'activo' : ''} onClick={() => ir(p)}>{t}</button>
-        ))}
-      </div>
+      {pestanas.length > 1 && (
+        <div className="segmentado" role="tablist">
+          {pestanas.map(([p, t]) => (
+            <button key={p} type="button" role="tab" aria-selected={pestana === p} className={pestana === p ? 'activo' : ''} onClick={() => ir(p)}>{t}</button>
+          ))}
+        </div>
+      )}
       {necesitaCaja && (
         <ConDatos consulta={caja}>
           {(c) => !c ? (cerrada ? <ResumenCierre caja={cerrada} alAbrirOtra={() => setCerrada(null)} /> : <AbrirCaja punto={punto} />) : (
             <>
-              {c.deOtroDia && <CajaDeOtroDia caja={c} enElCierre={pestana === 'caja'} conMesas={pestana === 'mesas'} alIrAlCierre={() => ir('caja')} />}
+              {c.deOtroDia && (
+                <CajaDeOtroDia caja={c} enElCierre={pestana === 'caja'} conMesas={pestana === 'mesas'} cuenta={conImportes(c)}
+                  boton={soloVender ? 'Cerrar caja' : 'Ir a Caja y cierre'} alIrAlCierre={() => (soloVender ? setCerrando(true) : ir('caja'))} />
+              )}
               {pestana === 'mesas' && <TableroMesas soloCobrar={!!c.deOtroDia} punto={punto} />}
               {pestana === 'vender' && !c.deOtroDia && <Vender key={punto} punto={punto} alCajaDeOtroDia={recargarCaja} />}
               {pestana === 'ventas' && <VentasDeLaCaja cajaId={c.id} punto={punto} />}
-              {pestana === 'caja' && <EstadoCaja caja={c} alCerrar={setCerrada} />}
+              {pestana === 'caja' && (conImportes(c) ? <EstadoCaja caja={c} alCerrar={setCerrada} /> : (
+                <div className="tarjeta">
+                  <p>Abierta por {c.abiertaPorNombre} el {fechaHoraPY(c.abiertaEn)}.</p>
+                  <button type="button" className="btn-primario" onClick={() => setCerrando(true)}>Cerrar caja</button>
+                </div>
+              ))}
+              {cerrando && !conImportes(c) && <CerrarSinContar caja={c} alVolver={() => setCerrando(false)} alCerrar={(x) => { setCerrando(false); setCerrada(x) }} />}
             </>
           )}
         </ConDatos>
@@ -141,11 +162,7 @@ export default function Caja() {
   )
 }
 
-/** Cómo se cobró: «Efectivo» o, si fue en partes, «Efectivo 40.000 + Tarjeta 20.000». */
-function detalleCobro(v: Pick<Venta, 'medio' | 'pagos'>): string {
-  if (v.pagos.length <= 1) return v.pagos[0] ? describirParte(v.pagos[0]) : NOMBRE_MEDIO_PAGO[v.medio]
-  return v.pagos.map((x) => `${describirParte(x)} ${miles(x.importe)}`).join(' + ')
-}
+// `detalleCobro` (cómo se cobró una venta) vive en ./RecientesFrente, que también lo usa.
 
 /** «2 Gaseosa» o, un plato pesado, «0,452 kg Buffet Asados (Ana)». */
 const textoItem = (i: VentaItem) => (i.pesoGramos ? textoPlato(i.pesoGramos, i.nombre, i.comensal) : `${i.cantidad} ${i.nombre}`)
@@ -163,16 +180,43 @@ function CampoImporte({ etiqueta, valor, onChange, autoFocus }: { etiqueta: stri
  * La caja quedó abierta desde otro día (evaluación ronda 4, hallazgo 1): hasta cerrarla no se vende ni se carga a las
  * mesas (el servidor responde 409 con el mismo texto); las mesas que quedaron abiertas se cobran o liberan igual.
  */
-function CajaDeOtroDia({ caja, enElCierre, conMesas, alIrAlCierre }: { caja: TipoCaja; enElCierre: boolean; conMesas: boolean; alIrAlCierre: () => void }) {
+function CajaDeOtroDia({ caja, enElCierre, conMesas, cuenta, boton, alIrAlCierre }: {
+  caja: CajaSinImportes; enElCierre: boolean; conMesas: boolean
+  /** Quien cierra contando el efectivo (administración); el vendedor solo marca la hora. */
+  cuenta: boolean
+  boton: string
+  alIrAlCierre: () => void
+}) {
   return (
     <div className="tarjeta caja-otro-dia" role="alert">
       <p>
         <strong>Esta caja se abrió el {diaLegible(caja.dia).slice(0, 5)}.</strong>{' '}
-        {enElCierre ? 'Contá el efectivo y cerrala acá abajo; después abrí una nueva para vender hoy.' : 'Cerrala (contá el efectivo) y abrí una nueva para vender hoy.'}
+        {enElCierre ? `${cuenta ? 'Contá el efectivo y cerrala' : 'Cerrala'} acá abajo; después abrí una nueva para vender hoy.` : 'Cerrala y abrí una nueva para vender hoy.'}
         {conMesas && ' Las mesas que quedaron abiertas se pueden cobrar o liberar antes de cerrar; no se les puede cargar nada nuevo.'}
       </p>
-      {!enElCierre && <button type="button" className="btn-primario" onClick={alIrAlCierre}>Ir a Caja y cierre</button>}
+      {!enElCierre && <button type="button" className="btn-primario" onClick={alIrAlCierre}>{boton}</button>}
     </div>
+  )
+}
+
+/** La caja con sus importes: la que recibe administración (`caja.arquear`). El vendedor recibe `CajaSinImportes`. */
+const conImportes = (c: TipoCaja | CajaSinImportes): c is TipoCaja => 'totales' in c
+
+/**
+ * Cierre del vendedor (Mati, 20/12): queda la hora y quién cerró. No cuenta el efectivo ni ve cuánto debería haber:
+ * eso lo controla administración.
+ */
+function CerrarSinContar({ caja, alCerrar, alVolver }: { caja: CajaSinImportes; alCerrar: (c: CajaSinImportes) => void; alVolver: () => void }) {
+  const cerrar = useAccion(() => post<CajaSinImportes>(deCaja('/caja/cerrar', caja.punto), {}))
+  return (
+    <Modal titulo="Cerrar caja" alCerrar={() => { if (!cerrar.enviando) alVolver() }} mostrarCerrar={!cerrar.enviando}>
+      <p>Se registra la hora del cierre. Para volver a vender hay que abrir la caja de nuevo.</p>
+      <Aviso>{cerrar.error}</Aviso>
+      <div className="fila-acciones">
+        <button type="button" className="btn-primario" disabled={cerrar.enviando} onClick={() => void cerrar.ejecutar().then((r) => r && alCerrar(r))}>Cerrar caja</button>
+        <button type="button" className="btn-secundario" disabled={cerrar.enviando} onClick={alVolver}>Volver</button>
+      </div>
+    </Modal>
   )
 }
 
@@ -183,7 +227,7 @@ function AbrirCaja({ punto }: { punto: PuntoCaja }) {
   const puntos = usePuntos()
   const comedor = tipoDePunto(punto) === 'comedor'
   const [fondo, setFondo] = useState(0)
-  const abrir = useAccion(() => post<TipoCaja>(deCaja('/caja/abrir', punto), { fondoInicial: fondo }))
+  const abrir = useAccion(() => post<TipoCaja | CajaSinImportes>(deCaja('/caja/abrir', punto), { fondoInicial: fondo }))
   return (
     <div className="tarjeta abrir-caja">
       <p>
@@ -323,8 +367,9 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
     })
     if (v) {
       setHecha(v)
-      // Si cargó los datos del cliente es porque quiere la factura: va directo a imprimirla, sin otro clic.
-      const conFactura = conCliente
+      // Comedor: si cargó los datos del cliente es porque quiere la factura y va directo a imprimirla. Frente (Mati,
+      // 20/12): la impresión no es obligatoria; la venta aparece en «Facturas recientes» y se imprime desde ahí.
+      const conFactura = conCliente && !frente
       limpiar()
       if (conFactura) void factura.imprimir(`/ventas/${v.id}/factura`)
     }
@@ -389,7 +434,7 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
           <button type="button" className="btn-secundario" onClick={limpiar}>Descartar esa venta</button>
         </div>
       )}
-      {hecha && (
+      {hecha && !frente && (
         <div className="tarjeta">
           <Aviso tipo="ok">
             Venta N° {hecha.numero} por {gs(hecha.total)} ({detalleCobro(hecha).toLowerCase()}).
@@ -511,6 +556,7 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
           </>
         )}
       </div>
+      {frente && <RecientesFrente punto={punto} imprimir={(ruta) => void factura.imprimir(ruta)} ocupado={factura.enviando} error={factura.error} />}
       </div>
       {cobroFrente && facturando && (
         <Modal ancho="grande" titulo="Facturación" alCerrar={() => { if (!ocupado) setFacturando(false) }} mostrarCerrar={!ocupado}>
@@ -807,7 +853,6 @@ const textoVentas = (c: TipoCaja) =>
   `${c.cantidadVentas} ${c.cantidadVentas === 1 ? 'venta' : 'ventas'} por ${gs(c.totalVentas)}${c.ventasSinCobro ? ` · ${c.ventasSinCobro} sin cobro (Gs. 0)` : ''}`
 
 function EstadoCaja({ caja, alCerrar }: { caja: TipoCaja; alCerrar: (c: TipoCaja) => void }) {
-  const [mov, setMov] = useState({ tipo: 'retiro' as 'ingreso' | 'retiro', importe: 0, concepto: '', medio: 'efectivo' as MedioPago })
   // El contado arranca vacío (null): un arqueo sin importe no se guarda (I10); 0 escrito a propósito sí.
   const [contado, setContado] = useState<number | null>(null)
   const [nota, setNota] = useState('')
@@ -815,12 +860,9 @@ function EstadoCaja({ caja, alCerrar }: { caja: TipoCaja; alCerrar: (c: TipoCaja
   const [anulandoMov, setAnulandoMov] = useState<MovimientoCaja | null>(null)
   const [motivoMov, setMotivoMov] = useState('')
   const mesas = useConsulta<Mesa[]>(caja.tipo === 'comedor' ? '/mesas' : null)
-  const movimiento = useAccion(() => post<TipoCaja>(deCaja('/caja/movimientos', caja.punto), mov))
   const anularMov = useAccion((id: string) => post<TipoCaja>(`/caja/movimientos/${id}/anular`, { motivo: motivoMov }))
   const arqueo = useAccion((cierre: boolean) => post<TipoCaja>(deCaja(cierre ? '/caja/cerrar' : '/caja/arqueos', caja.punto), { contado, nota }))
   const diferencia = (contado ?? 0) - caja.esperadoEfectivo
-  // No sale más efectivo del que hay (I9).
-  const retiroDeMas = mov.tipo === 'retiro' && mov.medio === 'efectivo' && mov.importe > caja.esperadoEfectivo
   const abiertas = (mesas.datos ?? []).filter((m) => m.cuenta)
   const pagadoEnMesas = abiertas.reduce((s, m) => s + (m.cuenta?.pagado ?? 0), 0)
   const cerrar = async () => {
@@ -842,31 +884,7 @@ function EstadoCaja({ caja, alCerrar }: { caja: TipoCaja; alCerrar: (c: TipoCaja
         </p>
       )}
 
-      <h2>Ingreso o retiro</h2>
-      <div className="tarjeta filtros">
-        <label className="campo">
-          <span>Tipo</span>
-          <select value={mov.tipo} onChange={(e) => setMov({ ...mov, tipo: e.target.value as 'ingreso' | 'retiro' })}>
-            <option value="retiro">Retiro (sale dinero)</option>
-            <option value="ingreso">Ingreso (entra dinero)</option>
-          </select>
-        </label>
-        <CampoImporte etiqueta="Importe (Gs.)" valor={mov.importe} onChange={(n) => setMov({ ...mov, importe: n })} />
-        <label className="campo"><span>Concepto</span><input value={mov.concepto} maxLength={200} placeholder="Depósito en el banco" onChange={(e) => setMov({ ...mov, concepto: e.target.value })} /></label>
-        <label className="campo">
-          <span>Medio</span>
-          <select value={mov.medio} onChange={(e) => setMov({ ...mov, medio: e.target.value as MedioPago })}>
-            {MEDIOS_PAGO.map((m) => <option key={m} value={m}>{NOMBRE_MEDIO_PAGO[m]}</option>)}
-          </select>
-        </label>
-        <button type="button" className="btn-primario" disabled={movimiento.enviando || !mov.importe || !mov.concepto.trim() || retiroDeMas}
-          onClick={() => void movimiento.ejecutar().then((r) => r && setMov({ ...mov, importe: 0, concepto: '' }))}>Guardar</button>
-      </div>
-      {retiroDeMas && (
-        <p className="chico diferencia-negativa">En la caja hay {gs(Math.max(0, caja.esperadoEfectivo))}. No se pueden retirar {gs(mov.importe)}. Revisá el importe.</p>
-      )}
-      <p className="suave chico">Un gasto (por ejemplo, la luz) pagado con efectivo de la caja lo carga el administrador en Ingresos y egresos marcando «sale de la caja»: así aparece en los dos lados sin cargarlo dos veces.</p>
-      <Aviso>{movimiento.error}</Aviso>
+      {/* Mati (20/12): en la caja no se cargan ingresos ni retiros; los pagos van desde y hacia administración. */}
 
       <h2>Arqueo y cierre</h2>
       <div className="tarjeta">
@@ -958,9 +976,18 @@ function EstadoCaja({ caja, alCerrar }: { caja: TipoCaja; alCerrar: (c: TipoCaja
 }
 
 /** Lo que queda en pantalla al cerrar la caja (I11): el comprobante de lo que entregó el cajero, para imprimir. */
-function ResumenCierre({ caja, alAbrirOtra }: { caja: TipoCaja; alAbrirOtra: () => void }) {
+function ResumenCierre({ caja, alAbrirOtra }: { caja: TipoCaja | CajaSinImportes; alAbrirOtra: () => void }) {
   const hora = caja.cerradaEn ? fechaHoraPY(caja.cerradaEn).slice(11) : ''
   const titulo = `Cierre de la caja ${caja.puntoNombre}`
+  // El vendedor cerró marcando la hora: no hay importes que mostrar ni comprobante que imprimir.
+  if (!conImportes(caja)) {
+    return (
+      <div className="tarjeta">
+        <Aviso tipo="ok">Caja cerrada a las {hora}.</Aviso>
+        <button type="button" className="btn-primario" onClick={alAbrirOtra}>Abrir caja</button>
+      </div>
+    )
+  }
   return (
     <div className="resumen-cierre">
       <EncabezadoImpresion titulo={titulo} detalle={`${diaLegible(caja.dia)} · abrió ${caja.abiertaPorNombre} · cerró ${caja.cerradaPorNombre ?? ''}`} />
@@ -1004,7 +1031,7 @@ function Historial() {
                 </span>
                 <span className="suave chico">
                   {c.cantidadVentas} {c.cantidadVentas === 1 ? 'venta' : 'ventas'} · fondo {gs(c.fondoInicial)}
-                  {c.diferencia !== null && <> · <span className={claseDiferencia(c.diferencia)}>{textoDiferencia(c.diferencia)}</span></>}
+                  {c.diferencia !== null ? <> · <span className={claseDiferencia(c.diferencia)}>{textoDiferencia(c.diferencia)}</span></> : !c.abierta && ' · cerrada sin arqueo'}
                 </span>
               </button>
               {abierta === c.id && <TablaTotales caja={c} />}

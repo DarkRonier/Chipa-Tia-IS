@@ -33,7 +33,7 @@ it('producto → producción → caja → venta → factura → cierre: el stock
   const cajero = await p.entrar('cajero')
   const r3 = await p.pedir<Caja>(cajero, 'POST', '/caja/abrir', { fondoInicial: 100_000 })
   expect(r3.status).toBe(200)
-  expect(r3.body).toMatchObject({ abierta: true, fondoInicial: 100_000, esperadoEfectivo: 100_000 })
+  expect(r3.body).toMatchObject({ abierta: true, punto: 'frente' })
 
   // 4. Venta de 12 en efectivo: sale de Venta frente; Frío no se toca.
   const r4 = await p.pedir<Venta>(cajero, 'POST', '/ventas', {
@@ -50,10 +50,10 @@ it('producto → producción → caja → venta → factura → cierre: el stock
   expect(r5.status, JSON.stringify(r5.body)).toBe(200)
   expect(r5.body.venta.items).toEqual([expect.objectContaining({ codigo: 'CP99', cantidad: 12, precioUnitario: 12_000, subtotal: 144_000, iva: 10 })])
 
-  // 6. Cierre: el efectivo esperado es el fondo más la venta; contado igual → diferencia 0.
-  const antes = (await p.pedir<Caja>(cajero, 'GET', '/caja')).body
+  // 6. Cierre de administración: el efectivo esperado es el fondo más la venta; contado igual → diferencia 0.
+  const antes = (await p.pedir<Caja>(admin, 'GET', '/caja')).body
   expect(antes).toMatchObject({ cantidadVentas: 1, totalVentas: 144_000, esperadoEfectivo: 244_000 })
-  const r6 = await p.pedir<Caja>(cajero, 'POST', '/caja/cerrar', { contado: 244_000 })
+  const r6 = await p.pedir<Caja>(admin, 'POST', '/caja/cerrar', { contado: 244_000 })
   expect(r6.status).toBe(200)
   expect(r6.body).toMatchObject({ abierta: false, diferencia: 0, esperadoEfectivo: 244_000, contadoEfectivo: 244_000 })
   expect((await p.pedir<Caja | null>(cajero, 'GET', '/caja')).body).toBeNull()

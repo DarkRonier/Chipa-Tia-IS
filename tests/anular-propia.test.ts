@@ -2,7 +2,7 @@
 // demás las anula el administrador. Y ven el stock del depósito de su caja en solo lectura (GET /stock/caja).
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Mesa, ResultadoPagoMesa } from '../src/shared/mesas'
-import { anulablePropiaHasta, MINUTOS_ANULAR_PROPIA } from '../src/shared/permisos'
+import { anulablePropiaHasta, MINUTOS_ANULAR_FRENTE, MINUTOS_ANULAR_PROPIA } from '../src/shared/permisos'
 import type { Producto, StockCaja, StockFila, Usuario, Venta } from '../src/shared/tipos'
 import { nuevaPrueba, type Prueba } from './ayuda'
 
@@ -13,6 +13,8 @@ afterEach(() => {
 const INICIO = new Date('2026-12-10T14:00:00Z') // 11:00 en Paraguay
 const MINUTO = 60_000
 const MENSAJE = 'Solo podés anular tu última venta durante 15 minutos. Pedile al administrador que la anule.'
+// Mati (20/12): en el frente es la última venta de la caja y son 5 minutos (tests/caja-vendedor.test.ts).
+const MENSAJE_FRENTE = 'Solo podés anular la última venta de la caja durante 5 minutos. Pedile al administrador que la anule.'
 
 const avanzar = (min: number) => vi.setSystemTime(new Date(Date.now() + min * MINUTO))
 
@@ -45,15 +47,15 @@ const stockEn = async (p: Prueba, admin: string, producto: string, deposito: str
 const anular = (p: Prueba, token: string, id: string, motivo = 'Me equivoqué de producto') => p.pedir<any>(token, 'POST', `/ventas/${id}/anular`, { motivo })
 
 describe('anular la última venta propia (Mati, 10/12)', () => {
-  it('dentro de los 15 minutos: devuelve el stock, anula la factura y pide motivo', async () => {
+  it('dentro del plazo: devuelve el stock, anula la factura y pide motivo', async () => {
     const { p, admin, cajero, gaseosa, vender } = await escenario()
     const v = await vender(cajero, 3)
     expect((await p.pedir(cajero, 'POST', `/ventas/${v.id}/factura`)).status).toBe(200)
     expect(await stockEn(p, admin, gaseosa.id, 'venta')).toBe(7)
-    avanzar(14)
+    avanzar(MINUTOS_ANULAR_FRENTE - 1)
     // En la lista, la venta dice hasta cuándo se puede anular.
     const lista = (await p.pedir<Venta[]>(cajero, 'GET', '/ventas')).body
-    expect(lista[0].anulableHasta).toBe(new Date(INICIO.getTime() + 15 * MINUTO).toISOString())
+    expect(lista[0].anulableHasta).toBe(new Date(INICIO.getTime() + MINUTOS_ANULAR_FRENTE * MINUTO).toISOString())
     expect((await p.pedir(cajero, 'POST', `/ventas/${v.id}/anular`, {})).status).toBe(400)
     const r = await anular(p, cajero, v.id)
     expect(r.status, JSON.stringify(r.body)).toBe(200)
@@ -64,15 +66,22 @@ describe('anular la última venta propia (Mati, 10/12)', () => {
     expect(await p.sql("SELECT usuario_id FROM auditoria WHERE tabla = 'ventas' AND accion = 'anular'")).toEqual([{ usuario_id: 'usr-cajero' }])
   })
 
-  it('pasados los 15 minutos: 403 con el mensaje, y el administrador sí la anula', async () => {
-    const { p, admin, cajero, vender } = await escenario()
+  it('pasado el plazo (frente 5 minutos, comedor 15): 403 con el mensaje, y el administrador sí la anula', async () => {
+    const { p, admin, cajero, comedor, vender } = await escenario()
     const v = await vender(cajero)
-    avanzar(MINUTOS_ANULAR_PROPIA + 1)
+    const w = await vender(comedor)
+    avanzar(MINUTOS_ANULAR_FRENTE + 1)
     expect((await p.pedir<Venta[]>(cajero, 'GET', '/ventas')).body[0].anulableHasta).toBeNull()
     const r = await anular(p, cajero, v.id)
     expect(r.status).toBe(403)
-    expect((r.body as any).error.mensaje).toBe(MENSAJE)
+    expect((r.body as any).error.mensaje).toBe(MENSAJE_FRENTE)
     expect((await anular(p, admin, v.id)).status).toBe(200)
+    // La caja del comedor sigue con sus 15 minutos.
+    expect((await p.pedir<Venta[]>(comedor, 'GET', '/ventas')).body[0].anulableHasta).toBeTruthy()
+    avanzar(MINUTOS_ANULAR_PROPIA)
+    const s = await anular(p, comedor, w.id)
+    expect(s.status).toBe(403)
+    expect(s.body.error.mensaje).toBe(MENSAJE)
   })
 
   it('solo la última: la anterior no, ni antes ni después de anular la última (no se encadenan)', async () => {
@@ -86,7 +95,7 @@ describe('anular la última venta propia (Mati, 10/12)', () => {
     expect((await anular(p, cajero, segunda.id)).status).toBe(200)
     // Anulada la última, la anterior sigue sin poder anularse (la anula el administrador).
     expect((await p.pedir<Venta[]>(cajero, 'GET', '/ventas')).body.every((v) => !v.anulableHasta)).toBe(true)
-    expect((await anular(p, cajero, primera.id)).body.error.mensaje).toBe(MENSAJE)
+    expect((await anular(p, cajero, primera.id)).body.error.mensaje).toBe(MENSAJE_FRENTE)
   })
 
   it('la venta de otro usuario no, aunque sea de la misma caja y la última', async () => {
@@ -97,9 +106,9 @@ describe('anular la última venta propia (Mati, 10/12)', () => {
     const mia = await vender(cajero)
     const suya = await vender(cajero2)
     expect((await anular(p, cajero, suya.id)).status).toBe(403)
-    // Mi última venta sigue siendo la mía aunque después vendió otro.
-    expect((await p.pedir<Venta[]>(cajero, 'GET', '/ventas')).body.find((v) => v.id === mia.id)?.anulableHasta).toBeTruthy()
-    expect((await anular(p, cajero, mia.id)).status).toBe(200)
+    // En el frente, una venta nueva en la caja (de quien sea) termina la oportunidad de anular la anterior.
+    expect((await p.pedir<Venta[]>(cajero, 'GET', '/ventas')).body.find((v) => v.id === mia.id)?.anulableHasta).toBeNull()
+    expect((await anular(p, cajero, mia.id)).status).toBe(403)
     expect((await anular(p, cajero2, suya.id)).status).toBe(200)
   })
 

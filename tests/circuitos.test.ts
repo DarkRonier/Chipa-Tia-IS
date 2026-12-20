@@ -83,18 +83,18 @@ describe('circuito compra–pago', () => {
     // 2) Primer pago: 35.000 en efectivo que salen de la caja abierta (un retiro automático, no una segunda carga).
     const pago1 = ok(await p.pedir<Compra>(sup, 'POST', `/compras/${compra.id}/pagos`, { importe: 35_000, medio: 'efectivo', desdeCaja: true }))
     expect(pago1).toMatchObject({ pagado: 35_000, saldo: 400_000, estado: 'parcial' })
-    let caja = ok(await p.pedir<Caja>(cajero, 'GET', '/caja'))
+    let caja = ok(await p.pedir<Caja>(admin, 'GET', '/caja'))
     expect(caja.esperadoEfectivo).toBe(65_000)
     expect(caja.movimientos!.filter((m) => !m.anulado)).toEqual([
       expect.objectContaining({ tipo: 'retiro', medio: 'efectivo', importe: 35_000, origen: 'proveedor', concepto: 'Pago a Lácteos del Sur' }),
     ])
-    // El cajero no lo anula desde la caja: viene de Compras.
-    expect((await p.pedir(cajero, 'POST', `/caja/movimientos/${caja.movimientos![0].id}/anular`, { motivo: 'x' })).status).toBe(409)
+    // Desde la caja no se anula: viene de Compras.
+    expect((await p.pedir(admin, 'POST', `/caja/movimientos/${caja.movimientos![0].id}/anular`, { motivo: 'x' })).status).toBe(409)
 
     // Segundo pago: 150.000 por transferencia (no toca la caja aunque se marque «sale de la caja»).
     const pago2 = ok(await p.pedir<Compra>(sup, 'POST', `/compras/${compra.id}/pagos`, { importe: 150_000, medio: 'transferencia', desdeCaja: true }))
     expect(pago2).toMatchObject({ pagado: 185_000, saldo: 250_000, estado: 'parcial' })
-    expect(ok(await p.pedir<Caja>(cajero, 'GET', '/caja')).esperadoEfectivo).toBe(65_000)
+    expect(ok(await p.pedir<Caja>(admin, 'GET', '/caja')).esperadoEfectivo).toBe(65_000)
 
     // Los mismos 185.000 en el saldo del proveedor, su cuenta, Finanzas (egresos a proveedores) y el reporte de compras.
     expect(await saldoProveedor()).toBe(250_000)
@@ -115,7 +115,7 @@ describe('circuito compra–pago', () => {
     const anulado = ok(await p.pedir<Compra>(sup, 'POST', `/pagos-proveedor/${idPago1}/anular`, { motivo: 'Se pagó con otra plata' }))
     expect(anulado).toMatchObject({ pagado: 150_000, saldo: 285_000, estado: 'parcial' })
     expect((await p.pedir(sup, 'POST', `/pagos-proveedor/${idPago1}/anular`, { motivo: 'otra vez' })).status).toBe(409)
-    caja = ok(await p.pedir<Caja>(cajero, 'GET', '/caja'))
+    caja = ok(await p.pedir<Caja>(admin, 'GET', '/caja'))
     expect(caja.esperadoEfectivo).toBe(100_000)
     expect(caja.movimientos!.map((m) => m.anulado)).toEqual([true])
     expect(await saldoProveedor()).toBe(285_000)
@@ -161,7 +161,7 @@ async function frente() {
 }
 
 describe('circuito venta–cobro–factura–cierre de caja', () => {
-  it('fondo, ventas con descuento y cobro partido, factura única, anulación, retiro, arqueo y cierre: caja, Finanzas, reporte y stock coinciden', async () => {
+  it('fondo, ventas con descuento y cobro partido, factura única, anulación, arqueo y cierre: caja, Finanzas, reporte y stock coinciden', async () => {
     const { p, admin, cajero, gaseosa } = await frente()
 
     // Venta 1: 10 chipas + 2 gaseosas = 44.000 − 4.000 de descuento = 40.000; 20.000 en efectivo (paga con 50.000) y 20.000 con tarjeta.
@@ -203,20 +203,19 @@ describe('circuito venta–cobro–factura–cierre de caja', () => {
     expect(await contar(p, 'SELECT COALESCE(SUM(cantidad), 0) AS n FROM movimientos WHERE venta_id = ?', v3.id)).toBe(0)
     expect((await p.pedir(cajero, 'POST', `/ventas/${v3.id}/factura`)).status).toBe(409)
 
-    // Retiro de 30.000 y arqueo: esperado = 200.000 + 20.000 + 15.000 − 30.000 = 205.000.
-    ok(await p.pedir(cajero, 'POST', '/caja/movimientos', { tipo: 'retiro', importe: 30_000, concepto: 'Depósito al banco' }))
-    let caja = ok(await p.pedir<Caja>(cajero, 'POST', '/caja/arqueos', { contado: 204_000, nota: 'Falta cambio' }))
-    expect(caja.arqueos![0]).toMatchObject({ esperado: 205_000, contado: 204_000, diferencia: -1000, esCierre: false })
-    expect(caja).toMatchObject({ cantidadVentas: 2, totalVentas: 55_000, esperadoEfectivo: 205_000 })
+    // Arqueo de administración: esperado = 200.000 + 20.000 + 15.000 = 235.000.
+    let caja = ok(await p.pedir<Caja>(admin, 'POST', '/caja/arqueos', { contado: 234_000, nota: 'Falta cambio' }))
+    expect(caja.arqueos![0]).toMatchObject({ esperado: 235_000, contado: 234_000, diferencia: -1000, esCierre: false })
+    expect(caja).toMatchObject({ cantidadVentas: 2, totalVentas: 55_000, esperadoEfectivo: 235_000 })
     const medio = (c: Caja, m: string) => c.totales.find((t) => t.medio === m)
-    expect(medio(caja, 'efectivo')).toMatchObject({ ventas: 35_000, retiros: 30_000, esperado: 205_000 })
+    expect(medio(caja, 'efectivo')).toMatchObject({ ventas: 35_000, retiros: 0, esperado: 235_000 })
     expect(medio(caja, 'tarjeta')).toMatchObject({ ventas: 20_000 })
     expect(medio(caja, 'qr')).toBeUndefined()
 
     // Cierre.
-    caja = ok(await p.pedir<Caja>(cajero, 'POST', '/caja/cerrar', { contado: 205_000 }))
-    expect(caja).toMatchObject({ abierta: false, esperadoEfectivo: 205_000, contadoEfectivo: 205_000, diferencia: 0 })
-    expect((await p.pedir(cajero, 'POST', '/caja/cerrar', { contado: 205_000 })).status).toBe(409)
+    caja = ok(await p.pedir<Caja>(admin, 'POST', '/caja/cerrar', { contado: 235_000 }))
+    expect(caja).toMatchObject({ abierta: false, esperadoEfectivo: 235_000, contadoEfectivo: 235_000, diferencia: 0 })
+    expect((await p.pedir(admin, 'POST', '/caja/cerrar', { contado: 235_000 })).status).toBe(409)
     // Con la caja cerrada la venta ya no se anula (se contó).
     expect((await p.pedir(admin, 'POST', `/ventas/${v2.id}/anular`, { motivo: 'tarde' })).status).toBe(409)
 
@@ -227,7 +226,7 @@ describe('circuito venta–cobro–factura–cierre de caja', () => {
     expect(ie.porMedio).toEqual([
       { medio: 'efectivo', ingresos: 35_000, egresos: 0 }, { medio: 'tarjeta', ingresos: 20_000, egresos: 0 },
     ])
-    // El retiro de la caja no es un egreso (la plata sigue siendo del negocio).
+    // No se cargó ningún gasto.
     expect(ie.egresos).toBe(0)
 
     // Reporte detallado: mismos totales, la caja cerrada con su diferencia y la factura vigente.
@@ -240,7 +239,7 @@ describe('circuito venta–cobro–factura–cierre de caja', () => {
       expect.objectContaining({ productoId: CHIPA, cantidad: 15 }), expect.objectContaining({ productoId: gaseosa.id, cantidad: 2, importe: 14_000 }),
     ])
     expect(rep.cajas).toHaveLength(1)
-    expect(rep.cajas[0]).toMatchObject({ totalVentas: 55_000, esperadoEfectivo: 205_000, diferencia: 0 })
+    expect(rep.cajas[0]).toMatchObject({ totalVentas: 55_000, esperadoEfectivo: 235_000, diferencia: 0 })
     expect(rep.ie.ingresos).toBe(ie.ingresos)
 
     // Stock: Venta frente bajó exactamente lo vendido no anulado (15 chipas, 2 gaseosas).
@@ -298,19 +297,19 @@ describe('caja del comedor junto a la del frente', () => {
     expect(await contar(p, 'SELECT COUNT(*) AS n FROM facturas WHERE venta_id = ?', vm.id)).toBe(1)
 
     // Cada caja ve solo lo suyo.
-    const cComedor = ok(await p.pedir<Caja>(comedor, 'GET', '/caja'))
+    const cComedor = ok(await p.pedir<Caja>(admin, 'GET', '/caja?punto=comedor'))
     expect(cComedor).toMatchObject({ cantidadVentas: 1, totalVentas: 70_120, esperadoEfectivo: 50_000 + 27_120 })
-    const cFrente = ok(await p.pedir<Caja>(cajero, 'GET', '/caja'))
+    const cFrente = ok(await p.pedir<Caja>(admin, 'GET', '/caja'))
     expect(cFrente).toMatchObject({ cantidadVentas: 1, totalVentas: 14_000, esperadoEfectivo: 214_000 })
     // El cajero del frente no ve las ventas del comedor.
     expect(ok(await p.pedir<Venta[]>(cajero, 'GET', '/ventas')).map((v) => v.id)).toEqual([vf.id])
 
     // Se cierra el comedor; el frente sigue abierto y vendiendo.
-    expect(ok(await p.pedir<Caja>(comedor, 'POST', '/caja/cerrar', { contado: 77_120 }))).toMatchObject({ abierta: false, diferencia: 0 })
+    expect(ok(await p.pedir<Caja>(admin, 'POST', '/caja/cerrar?punto=comedor', { contado: 77_120 }))).toMatchObject({ abierta: false, diferencia: 0 })
     expect(ok(await p.pedir<Caja>(cajero, 'GET', '/caja')).abierta).toBe(true)
     ok(await p.pedir<Venta>(cajero, 'POST', '/ventas', { items: [{ productoId: CHIPA, cantidad: 2 }], medio: 'qr' }))
     expect((await p.pedir(comedor, 'POST', '/ventas', { items: [{ productoId: gaseosa.id, cantidad: 1 }], medio: 'efectivo' })).status).toBe(409)
-    expect(ok(await p.pedir<Caja>(cajero, 'POST', '/caja/cerrar', { contado: 214_000 }))).toMatchObject({ abierta: false, totalVentas: 20_000, diferencia: 0 })
+    expect(ok(await p.pedir<Caja>(admin, 'POST', '/caja/cerrar', { contado: 214_000 }))).toMatchObject({ abierta: false, totalVentas: 20_000, diferencia: 0 })
 
     // Finanzas suma las dos cajas sin duplicar: 70.120 + 14.000 + 6.000.
     const ie = ok(await p.pedir<ResumenIE>(admin, 'GET', `/ie?desde=${hoy()}&hasta=${hoy()}`))
@@ -362,14 +361,14 @@ const estados = (rs: { status: number }[]) => rs.map((r) => r.status).sort()
 
 describe('pedidos repetidos (doble clic, reintento)', () => {
   it('pagar todo dos veces: un solo pago y un solo retiro de la caja; anular el pago dos veces: la deuda y la caja vuelven una vez', async () => {
-    const { p, sup, cajero, gaseosa, proveedor } = await frente()
+    const { p, admin, sup, gaseosa, proveedor } = await frente()
     const compra = ok(await p.pedir<Compra>(sup, 'POST', '/compras', { proveedorId: proveedor.id, items: [{ productoId: gaseosa.id, cantidad: 6, precioUnitario: 5000 }] }))
     const pagos = await aLaVez(p, () => p.pedir(sup, 'POST', `/compras/${compra.id}/pagos`, { total: true, medio: 'efectivo', desdeCaja: true }))
     expect(estados(pagos)).toEqual([200, 409])
     expect(await contar(p, 'SELECT COUNT(*) AS n FROM pagos_proveedor WHERE compra_id = ?', compra.id)).toBe(1)
     // El retiro va en el mismo batch que el pago: el rechazado no deja un retiro suelto.
     expect(await contar(p, "SELECT COUNT(*) AS n FROM caja_movimientos WHERE origen = 'proveedor'")).toBe(1)
-    expect(ok(await p.pedir<Caja>(cajero, 'GET', '/caja')).esperadoEfectivo).toBe(170_000)
+    expect(ok(await p.pedir<Caja>(admin, 'GET', '/caja')).esperadoEfectivo).toBe(170_000)
 
     const pago = (await p.sql<{ id: string }>('SELECT id FROM pagos_proveedor WHERE compra_id = ?', compra.id))[0].id
     // Las dos vieron el pago vigente, pero solo una lo cambia: la otra responde 409 y no deja otra línea de auditoría.
@@ -378,7 +377,7 @@ describe('pedidos repetidos (doble clic, reintento)', () => {
     expect(anulaciones.find((r) => r.status === 409)!.body.error?.codigo).toBe('pago_anulado')
     expect(await contar(p, "SELECT COUNT(*) AS n FROM auditoria WHERE tabla = 'pagos_proveedor' AND registro_id = ? AND accion = 'anular'", pago)).toBe(1)
     expect(ok(await p.pedir<Compra>(sup, 'GET', `/compras/${compra.id}`))).toMatchObject({ pagado: 0, saldo: 30_000, estado: 'pendiente' })
-    expect(ok(await p.pedir<Caja>(cajero, 'GET', '/caja')).esperadoEfectivo).toBe(200_000)
+    expect(ok(await p.pedir<Caja>(admin, 'GET', '/caja')).esperadoEfectivo).toBe(200_000)
     expect((await p.pedir<ResumenIE>(sup, 'GET', `/ie?desde=${hoy()}&hasta=${hoy()}`)).body.egresos).toBe(0)
   })
 
@@ -399,7 +398,7 @@ describe('pedidos repetidos (doble clic, reintento)', () => {
     expect(await stock(p, admin, CHIPA, 'venta')).toBe(50)
     expect(await stock(p, admin, gaseosa.id, 'venta')).toBe(20)
     expect(await contar(p, 'SELECT COALESCE(SUM(cantidad), 0) AS n FROM movimientos WHERE venta_id = ?', v.id)).toBe(0)
-    expect(ok(await p.pedir<Caja>(cajero, 'GET', '/caja'))).toMatchObject({ cantidadVentas: 0, esperadoEfectivo: 200_000 })
+    expect(ok(await p.pedir<Caja>(admin, 'GET', '/caja'))).toMatchObject({ cantidadVentas: 0, esperadoEfectivo: 200_000 })
   })
 
   it('anular la misma compra dos veces a la vez: el stock baja una sola vez', async () => {
@@ -413,13 +412,18 @@ describe('pedidos repetidos (doble clic, reintento)', () => {
   })
 
   it('abrir y cerrar la caja dos veces a la vez: una apertura y un cierre', async () => {
-    const { p, cajero } = await frente()
-    const cierres = await aLaVez(p, () => p.pedir(cajero, 'POST', '/caja/cerrar', { contado: 200_000 }))
+    const { p, admin, cajero } = await frente()
+    // El vendedor cierra marcando la hora: un solo cierre y una sola línea en el registro.
+    const cierres = await aLaVez(p, () => p.pedir(cajero, 'POST', '/caja/cerrar', {}))
     expect(estados(cierres)).toEqual([200, 409])
-    expect(await contar(p, 'SELECT COUNT(*) AS n FROM arqueos WHERE es_cierre = 1')).toBe(1)
+    expect(await contar(p, "SELECT COUNT(*) AS n FROM auditoria WHERE tabla = 'cajas' AND accion = 'cerrar'")).toBe(1)
     const aperturas = await aLaVez(p, () => p.pedir(cajero, 'POST', '/caja/abrir', { fondoInicial: 0 }))
     expect(estados(aperturas)).toEqual([200, 409])
     expect(await contar(p, "SELECT COUNT(*) AS n FROM cajas WHERE punto = 'frente' AND cerrada_en IS NULL")).toBe(1)
+    // Administración cierra contando el efectivo: también una sola vez.
+    const contados = await aLaVez(p, () => p.pedir(admin, 'POST', '/caja/cerrar', { contado: 0 }))
+    expect(estados(contados)).toEqual([200, 409])
+    expect(await contar(p, 'SELECT COUNT(*) AS n FROM arqueos WHERE es_cierre = 1')).toBe(1)
   })
 
   it('lo que el sistema no puede distinguir: dos ventas o dos compras iguales seguidas son dos (no hay clave de idempotencia)', async () => {
@@ -430,7 +434,7 @@ describe('pedidos repetidos (doble clic, reintento)', () => {
     // Quedan con números distintos y cada una descuenta lo suyo: el stock y la caja siguen cuadrando entre sí.
     expect(new Set(vs.map((r) => r.body.numero)).size).toBe(2)
     expect(await stock(p, admin, CHIPA, 'venta')).toBe(48)
-    expect(ok(await p.pedir<Caja>(cajero, 'GET', '/caja'))).toMatchObject({ cantidadVentas: 2, totalVentas: 6000 })
+    expect(ok(await p.pedir<Caja>(admin, 'GET', '/caja'))).toMatchObject({ cantidadVentas: 2, totalVentas: 6000 })
     const compra = { proveedorId: proveedor.id, items: [{ productoId: gaseosa.id, cantidad: 1, precioUnitario: 5000 }] }
     const cs = await aLaVez(p, () => p.pedir<Compra>(sup, 'POST', '/compras', compra))
     expect(cs.map((r) => r.status)).toEqual([200, 200])
