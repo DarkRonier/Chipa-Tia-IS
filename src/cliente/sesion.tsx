@@ -4,6 +4,14 @@ import { puede, type Permiso } from '../shared/permisos'
 import type { RespuestaLogin, Usuario } from '../shared/tipos'
 import { cuandoSePierdaLaSesion, fijarToken, get, hayToken, post } from './api'
 import { invalidar } from './consultas'
+import { aplicarTema, guardarTema } from './tema'
+
+/** Pone el aspecto guardado en la cuenta y lo deja en este navegador para la próxima carga (Mati, 2026-12-20). */
+function conSuTema(u: Usuario): Usuario {
+  aplicarTema(u.tema)
+  guardarTema(u.tema)
+  return u
+}
 
 interface Sesion {
   usuario: Usuario | null
@@ -35,7 +43,7 @@ export function ProveedorSesion({ children }: { children: ReactNode }) {
     })
     if (hayToken()) {
       get<Usuario>('/auth/yo')
-        .then(setUsuario)
+        .then((u) => setUsuario(conSuTema(u)))
         .catch(() => setUsuario(null))
         .finally(() => setCargando(false))
     }
@@ -46,7 +54,7 @@ export function ProveedorSesion({ children }: { children: ReactNode }) {
     const r = await post<RespuestaLogin>('/auth/login', { usuario: u, clave })
     fijarToken(r.token)
     setMotivoSalida(null)
-    setUsuario(r.usuario)
+    setUsuario(conSuTema(r.usuario))
     return r.usuario
   }, [])
 

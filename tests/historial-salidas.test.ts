@@ -10,7 +10,7 @@ function abrir(rol: Rol) {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-20T12:00:00Z') })
   vi.spyOn(sesion, 'useUsuario').mockReturnValue({
     id: 'prueba', nombre: 'Prueba', usuario: 'prueba', rol, sectores: rol === 'productor' ? ['chiperia'] : [],
-    puntos: [], activo: true, debeCambiarClave: false, creadoEn: '2026-12-01T12:00:00Z',
+    puntos: [], activo: true, debeCambiarClave: false, tema: 'claro', creadoEn: '2026-12-01T12:00:00Z',
   })
   return renderToStaticMarkup(createElement(MemoryRouter, null, createElement(Historial)))
 }

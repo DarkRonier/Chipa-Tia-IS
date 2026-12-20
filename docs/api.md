@@ -97,6 +97,7 @@ La planilla de comprobación del anexo está escrita como prueba en [`tests/anex
 |---|---|---|---|
 | POST | `/auth/login` | `PedidoLogin` | `RespuestaLogin` (`401 credenciales`, `403 usuario_inactivo`) |
 | GET | `/auth/yo` | | `Usuario` |
+| PUT | `/auth/tema` | `{ tema }` (`claro`, `oscuro` o `sistema`) | `{ tema }` (el aspecto queda en la cuenta; viene en `Usuario.tema`) |
 | POST | `/auth/logout` | | `{ ok }` (cierra esta sesión) |
 | POST | `/auth/clave` | `{ actual, nueva }` | `{ token }` |
 

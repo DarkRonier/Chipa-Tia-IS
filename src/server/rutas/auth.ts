@@ -1,13 +1,13 @@
 // A01: entrar con usuario y contraseña; cambiar la propia contraseña.
 import { Hono } from 'hono'
-import type { RespuestaLogin } from '../../shared/tipos'
+import { TEMAS, type RespuestaLogin } from '../../shared/tipos'
 import { CLAVE_MINIMA, HASH_DE_RELLENO, hashClave, verificarClave } from '../clave'
 import { ejecutar, una } from '../db'
 import type { Entorno } from '../entorno'
 import { ErrorApi, invalido, prohibido } from '../errores'
 import { aUsuario, cambiaSuClave, COLUMNAS_USUARIO, type FilaUsuario } from '../mapeo'
 import { cerrarSesion, cerrarSesionesDe, conSesion, crearSesion, tokenDe } from '../sesion'
-import { cuerpo, texto } from '../validar'
+import { cuerpo, opcion, texto } from '../validar'
 
 export const rutasAuth = new Hono<Entorno>()
 
@@ -35,6 +35,14 @@ rutasAuth.use('/yo', conSesion)
 rutasAuth.get('/yo', async (c) => {
   const fila = await una<FilaUsuario>(c.env.DB, `SELECT ${COLUMNAS_USUARIO} FROM usuarios WHERE id = ?`, c.get('usuario').id)
   return c.json(aUsuario(fila!))
+})
+
+// El aspecto se guarda en la cuenta y no solo en el navegador (Mati, 2026-12-20): cualquier usuario cambia el suyo.
+rutasAuth.use('/tema', conSesion)
+rutasAuth.put('/tema', async (c) => {
+  const tema = opcion((await cuerpo(c)).tema, TEMAS, 'el aspecto')
+  await ejecutar(c.env.DB, 'UPDATE usuarios SET tema = ? WHERE id = ?', tema, c.get('usuario').id)
+  return c.json({ tema })
 })
 
 rutasAuth.use('/logout', conSesion)

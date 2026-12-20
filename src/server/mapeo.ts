@@ -1,4 +1,4 @@
-import type { PuntoCaja, Rol, SectorId, Usuario } from '../shared/tipos'
+import type { PuntoCaja, Rol, SectorId, Tema, Usuario } from '../shared/tipos'
 import { ordenarPuntos, SECTOR_IDS } from '../shared/tipos'
 import { todas } from './db'
 import type { BaseD1 } from './entorno'
@@ -10,13 +10,14 @@ export interface FilaUsuario {
   rol: Rol
   activo: number
   debe_cambiar_clave: number
+  tema: Tema
   creado_en: string
   /** Lista separada por comas de usuarios_alcance (sectores o cajas); null si no tiene. */
   alcance: string | null
 }
 
 export const COLUMNAS_USUARIO =
-  "id, nombre, usuario, rol, activo, debe_cambiar_clave, creado_en, (SELECT GROUP_CONCAT(a.alcance) FROM usuarios_alcance a WHERE a.usuario_id = usuarios.id) AS alcance"
+  "id, nombre, usuario, rol, activo, debe_cambiar_clave, tema, creado_en, (SELECT GROUP_CONCAT(a.alcance) FROM usuarios_alcance a WHERE a.usuario_id = usuarios.id) AS alcance"
 
 /** Separa el alcance guardado en sectores (productor) y puntos de venta (vendedor), en el orden de siempre. */
 export function alcanceDe(rol: Rol, alcance: string | null): { sectores: SectorId[]; puntos: PuntoCaja[] } {
@@ -38,6 +39,7 @@ export const aUsuario = (f: FilaUsuario): Usuario => ({
   ...alcanceDe(f.rol, f.alcance),
   activo: !!f.activo,
   debeCambiarClave: !!f.debe_cambiar_clave && cambiaSuClave(f.rol),
+  tema: f.tema,
   creadoEn: f.creado_en,
 })
 

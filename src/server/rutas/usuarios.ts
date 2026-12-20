@@ -114,7 +114,7 @@ rutasUsuarios.post('/usuarios', soloAdmin, async (c) => {
   const hash = await hashClave(clave(b.clave))
   if (await una(c.env.DB, 'SELECT id FROM usuarios WHERE usuario = ?', usuario)) throw repetido(usuario)
   const id = nuevoId()
-  const nuevo: Usuario = { id, nombre, usuario, rol: r, ...a, activo: true, debeCambiarClave: debeCambiar(r), creadoEn: ahora().fecha }
+  const nuevo: Usuario = { id, nombre, usuario, rol: r, ...a, activo: true, debeCambiarClave: debeCambiar(r), tema: 'claro', creadoEn: ahora().fecha }
   try {
     await c.env.DB.batch([
       sentencia(
