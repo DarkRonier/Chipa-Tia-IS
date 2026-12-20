@@ -24,7 +24,7 @@ function leerTema(): Tema {
   }
 }
 
-/** Aplica el tema al documento: «Como el celular» quita el atributo y deja mandar a prefers-color-scheme. */
+/** Aplica el tema al documento: «Seguir el sistema» quita el atributo y deja mandar a prefers-color-scheme. */
 function aplicarTema(tema: Tema) {
   const raiz = document.documentElement
   if (tema === 'claro') raiz.dataset.theme = 'light'
@@ -50,8 +50,9 @@ const OPCIONES: { valor: Tema; nombre: string; icono: ReactNode }[] = [
     icono: icono(<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />),
   },
   {
-    valor: 'sistema', nombre: 'Como el celular',
-    icono: icono(<><rect x="7" y="2" width="10" height="20" rx="2" /><path d="M11 18h2" /></>),
+    // «Seguir el sistema» y no «Como el celular» (Mati, 2026-12-20): se usa sobre todo en Windows; el ícono es un monitor.
+    valor: 'sistema', nombre: 'Seguir el sistema',
+    icono: icono(<><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></>),
   },
 ]
 
