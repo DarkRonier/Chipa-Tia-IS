@@ -18,6 +18,8 @@ export interface BorradorVenta {
   descuento: number
   /** Frente: se vuelve a calcular al cambiar las cantidades. Ausente en borradores de monto fijo. */
   porcentaje?: number
+  /** Personalizado puede coincidir con 0, 10 o 20 sin ser una opción fija. */
+  personalizado?: boolean
   motivoDescuento: string
   cliente: { nombre: string; ruc: string; direccion: string }
   conCliente: boolean
@@ -38,6 +40,7 @@ export function leerBorradorVenta(clave: string): BorradorVenta | null {
     const c = b.cliente
     return {
       carrito, platos,
+      ...(b.personalizado === true ? { personalizado: true } : {}),
       ...(typeof b.porcentaje === 'number' ? { porcentaje: limitarPorcentaje(b.porcentaje) } : {}),
       descuento: typeof b.descuento === 'number' && b.descuento > 0 ? b.descuento : 0,
       motivoDescuento: typeof b.motivoDescuento === 'string' ? b.motivoDescuento : '',

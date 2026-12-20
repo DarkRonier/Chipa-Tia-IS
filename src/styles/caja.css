@@ -54,12 +54,26 @@
 .frente-alta .btn-primario { width: auto; min-height: 40px; padding-block: 0.35rem; }
 .frente-buscar { position: relative; }
 .frente-descuento { grid-template-columns: minmax(0, 1fr) 6rem; align-items: center; }
-.frente-descuento .campo input { text-align: right; }
+.frente-porcentaje { position: relative; }
+.frente-porcentaje input { appearance: textfield; -moz-appearance: textfield; padding-right: 1.9rem; text-align: right; }
+.frente-porcentaje input::-webkit-outer-spin-button, .frente-porcentaje input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.frente-porcentaje .frente-signo { position: absolute; right: 0.65rem; bottom: 0; height: 48px; display: grid; align-items: center; font-size: 1rem; font-weight: 600; pointer-events: none; }
 .frente-pago { font-variant-numeric: tabular-nums; }
-.frente-pago .vuelto { border-top: 1px solid var(--borde); padding-top: 0.75rem; }
-.frente-pago .vuelto strong { font-size: 1.25rem; }
-.frente-pago input[inputmode="numeric"] { text-align: right; }
-.frente-pago .partes-pie { justify-content: flex-end; }
+.frente-medios { display: grid; gap: 0.45rem; min-width: 0; }
+.frente-medio { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; gap: 0.5rem; }
+.frente-medios.varios .frente-medio { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 40px; }
+.frente-medio input, .frente-medio span:last-child { text-align: right; }
+.frente-medio .btn-icono-accion { width: 40px; height: 40px; padding: 0; }
+.frente-medios .btn-discreto { justify-self: start; margin-top: 0.2rem; }
+.frente-medios .btn-discreto svg { width: 18px; height: 18px; }
+.frente-resumen { display: grid; gap: 0.6rem; border-top: 1px solid var(--borde); padding-top: 0.85rem; }
+.frente-pago .vuelto { font-size: 1.25rem; font-weight: 600; }
+.frente-pago .vuelto strong { font-size: 1.6rem; }
+@media (max-width: 420px), (min-width: 700px) and (max-width: 800px) {
+  .frente-medio { gap: 0.3rem; }
+  .frente-medio input, .frente-medio select { padding-inline: 0.35rem; }
+  .frente-pago .vuelto strong { font-size: 1.4rem; }
+}
 .frente-cobro .fila-acciones { flex-direction: row-reverse; }
 .frente-cobro .fila-acciones > button { flex: 1; padding-inline: 0.5rem; }
 .frente-cobro .chip { min-height: 42px; }

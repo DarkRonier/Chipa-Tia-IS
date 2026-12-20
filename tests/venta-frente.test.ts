@@ -79,6 +79,8 @@ describe('Caja del frente', () => {
     const b = { carrito: [[id, 1]], platos: [], descuento: 1000 }
     vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(b) })
     expect(leerBorradorVenta('venta')?.porcentaje).toBeUndefined()
+    Object.assign(b, { porcentaje: 0, personalizado: true, motivoDescuento: 'Precio normal' })
+    expect(leerBorradorVenta('venta')).toMatchObject({ porcentaje: 0, personalizado: true, motivoDescuento: 'Precio normal' })
     Object.assign(b, { porcentaje: 20 })
     expect(leerBorradorVenta('venta')?.porcentaje).toBe(20)
   })
