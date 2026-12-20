@@ -1,33 +1,26 @@
 // E01, E05–E07: lotes de materia prima, lotes de lo producido y trazabilidad.
-// Lote de materia prima = lote del proveedor, PPP-AAMMDD-N (ver lotesProveedor.ts); entra con una compra o, a mano, acá.
+// Lote de materia prima = lote del proveedor, PPP-AAMMDD-N (ver lotesProveedor.ts); entra solo con una compra (Mati, 2026-12-20).
 // Nunca se borra: el administrador lo bloquea (E07). Sin vencimiento (Mati, 2026-12-18).
 // Lote de lo producido: CH (Chipería), CS (Chipitas) o PN (Panadería)-AAMMDD-N. La trazabilidad sigue la cadena lote de
 // materia prima → producciones que lo usaron (lote_mp_usos) → sus lotes → envíos a sucursales, y al revés.
 import { Hono } from 'hono'
-import { DEPOSITO } from '../../shared/tipos'
 import type {
   LoteChipa, LoteMP, LoteParaTrazar, SectorId, Sucursal, TrazabilidadLote, TrazabilidadMP, TrazabilidadSucursal,
 } from '../../shared/tipos'
 import { sentenciaAuditoria } from '../auditoria'
 import { leerLotesChipa, leerLotesMP, leerMovimientos, leerProducciones } from '../consultas'
-import { ahora, nuevoId, sentencia, todas, una } from '../db'
+import { sentencia, todas, una } from '../db'
 import type { BaseD1, Entorno } from '../entorno'
 import { invalido, noEncontrado } from '../errores'
-import { esLoteProveedorRepetido, loteProveedorRepetido, nuevoLoteProveedor, SIN_PROVEEDOR } from '../lotesProveedor'
 import { requiere } from '../sesion'
-import { booleano, cuerpo, diaOpcional, numero, texto } from '../validar'
+import { booleano, cuerpo, diaOpcional } from '../validar'
 
 export const rutasLotes = new Hono<Entorno>()
-
-const MAX_CANTIDAD = 1_000_000
 
 /** El acceso operativo a los lotes no habilita la trazabilidad. */
 const SOLO_CON_LOTES = 'Los lotes son de Chipería, Chipitas y Panadería.'
 const verLotes = requiere('lotes.ver', SOLO_CON_LOTES)
 const trazabilidad = requiere('trazabilidad.ver', 'No tenés permiso para ver la trazabilidad.')
-const cargaLotes = requiere('lotes.cargar', 'Los lotes de materia prima los cargan los sectores con lotes.')
-
-const vacio = (v: unknown) => v === undefined || v === null || v === ''
 
 /** `?disponibles=1` (o `true`). */
 const siFiltro = (v: string | undefined) => v === '1' || v === 'true'
@@ -55,50 +48,8 @@ rutasLotes.get('/lotes-mp', verLotes, async (c) => {
   return c.json<LoteMP[]>(await leerLotesMP(c.env.DB, { disponibles: siFiltro(c.req.query('disponibles')) }))
 })
 
-// A mano (lo que entró sin compra): un producto de materia prima, su proveedor (vacío = VAR) y la cantidad. Recibe el
-// código del día como si fuera una factura más de ese proveedor, y suma al stock de materia prima.
-rutasLotes.post('/lotes-mp', verLotes, cargaLotes, async (c) => {
-  const db = c.env.DB
-  const u = c.get('usuario')
-  const b = await cuerpo(c)
-
-  if (vacio(b.productoId)) throw invalido('Elegí la materia prima.')
-  const producto = await una<{ id: string; nombre: string; sector: string; unidad: string; tipo: string; activo: number }>(db,
-    'SELECT id, nombre, sector, unidad, tipo, activo FROM productos WHERE id = ?', texto(b.productoId, 'la materia prima', { max: 100 }))
-  if (!producto) throw invalido('Esa materia prima no existe. Recargá la página y probá de nuevo.')
-  if (producto.tipo !== 'materia_prima') throw invalido(`${producto.nombre} no es materia prima.`)
-  if (!producto.activo) throw invalido(`${producto.nombre} está desactivado.`)
-  const proveedorId = vacio(b.proveedorId) ? SIN_PROVEEDOR : texto(b.proveedorId, 'el proveedor', { max: 100 })
-  const proveedor = await una<{ id: string; nombre: string; activo: number }>(db, 'SELECT id, nombre, activo FROM proveedores WHERE id = ?', proveedorId)
-  if (!proveedor) throw invalido('Ese proveedor no existe. Recargá la página y probá de nuevo.')
-  if (!proveedor.activo) throw invalido(`El proveedor ${proveedor.nombre} está desactivado.`)
-  if (vacio(b.cantidad)) throw invalido('Cargá la cantidad que ingresó.')
-  if (typeof b.cantidad === 'number' && b.cantidad <= 0) throw invalido('La cantidad tiene que ser mayor que cero.')
-  const cantidad = numero(b.cantidad, 'La cantidad', { min: 0, max: MAX_CANTIDAD })
-
-  const { fecha, dia } = ahora()
-  const lote = await nuevoLoteProveedor(db, proveedor.id, dia)
-  const id = nuevoId()
-  const nombreProveedor = proveedor.id === SIN_PROVEEDOR ? 'Varios' : proveedor.nombre
-  try {
-    await db.batch([
-      ...lote.sentencias,
-      sentencia(db,
-        `INSERT INTO lotes_mp (id, codigo, insumo, proveedor, proveedor_id, numero_lote, fecha_ingreso, cantidad, unidad, vencimiento, bloqueado,
-                               usuario_id, creado_en, producto_id)
-         VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, '', 0, ?, ?, ?)`,
-        id, lote.codigo, producto.nombre, nombreProveedor, proveedor.id, dia, cantidad, producto.unidad, u.id, fecha, producto.id),
-      sentencia(db,
-        `INSERT INTO movimientos (id, sector, producto_id, lote, tipo, cantidad, deposito_id, motivo, usuario_id, fecha, dia)
-         VALUES (?, ?, ?, ?, 'stock_inicial', ?, '${DEPOSITO.materiaPrima}', ?, ?, ?, ?)`,
-        nuevoId(), producto.sector, producto.id, lote.codigo, cantidad, `Lote ${lote.codigo} de ${nombreProveedor}`, u.id, fecha, dia),
-    ])
-  } catch (e) {
-    if (esLoteProveedorRepetido(e)) throw loteProveedorRepetido()
-    throw e
-  }
-  return c.json<LoteMP>(await unLoteMP(db, id))
-})
+// No hay carga a mano (Mati, 2026-12-20): la materia prima entra solo con una factura de compra (POST /compras), que
+// crea el lote del proveedor. Acá solo se listan y se bloquean.
 
 // E07: el administrador bloquea o desbloquea un lote; queda en la auditoría.
 rutasLotes.patch('/lotes-mp/:id', verLotes, requiere('lotes.bloquear', 'Solo el administrador puede hacer esto.'), async (c) => {

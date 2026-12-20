@@ -278,7 +278,6 @@ acepta igual al editar.
 | Método | Ruta | Cuerpo / consulta | Respuesta |
 |---|---|---|---|
 | GET | `/lotes-mp` | `?disponibles` | `LoteMP[]` (el ingreso más nuevo primero) |
-| POST | `/lotes-mp` | `{ insumo, proveedor, numeroLote?, fechaIngreso, cantidad, unidad?, vencimiento }` | `LoteMP` |
 | PATCH | `/lotes-mp/:id` | `{ bloqueado }` · admin | `LoteMP` |
 | GET | `/lotes/alertas` | | `Alerta[]` (E10) |
 | GET | `/lotes-chipa` | `?desde&hasta` | `LoteChipa[]` (horno, congelador, lo que queda y sus lotes de materia prima con la cantidad usada) |
@@ -294,8 +293,9 @@ acepta igual al editar.
   La función `alertasLotes(db)` está en `src/server/alertasLotes.ts`.
 - `disponible = !bloqueado && vencimiento ≥ hoy (Paraguay) && saldo > 0`; `?disponibles=1` trae solo esos (E07).
   `descripcion` = "Harina · Molinos del Sur · lote 123" (o "ingreso 02/10/2026" si no hay número), como en la planilla.
-- `POST /lotes-mp`: `fechaIngreso` no posterior a hoy; `cantidad` > 0 (admite decimales); `unidad` por defecto
-  `kg`; `vencimiento` no anterior al ingreso ni a hoy.
+- No hay `POST /lotes-mp` (2026-12-20): la materia prima entra solo con una factura de compra (`POST /compras`), que
+  crea el lote `PPP-AAMMDD-N` (siglas del proveedor, fecha de carga, número de carga del día; sin proveedor,
+  `VAR-AAMMDD`). `POST /ajustes` tampoco suma materia prima (ni `stock_inicial` ni `ajuste` con `sentido: 1`): solo resta.
 - `PATCH /lotes-mp/:id`: bloquea o desbloquea con auditoría (`bloquear`/`desbloquear`); si no cambia nada,
   devuelve el lote como está.
 - `/trazabilidad/mp/:id` (hacia adelante): los lotes de chipa que usaron ese lote y sus envíos.

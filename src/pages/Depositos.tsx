@@ -31,7 +31,7 @@ import { diaLegible, fechaHoraPY } from '../shared/hora'
 import { limiteEnvios, semanaEnvios, veTodosLosSectores } from '../shared/permisos'
 import { useMiSector } from '../components/Layout'
 import {
-  NOMBRE_ESTADO, NOMBRE_TIPO_DEPOSITO, NOMBRE_TIPO_MOVIMIENTO, TIPOS_MAQUINA_DEPOSITO_FRIO, type Categoria, type Deposito, type EnvioResumen, type Maquina,
+  DEPOSITO, NOMBRE_ESTADO, NOMBRE_TIPO_DEPOSITO, NOMBRE_TIPO_MOVIMIENTO, TIPOS_MAQUINA_DEPOSITO_FRIO, type Categoria, type Deposito, type EnvioResumen, type Maquina,
   type Movimiento, type PedidoAjuste, type PedidoTransferencia, type StockFila, type Sucursal, type TipoAjuste, type TipoDeposito,
   type VendidoFila,
 } from '../shared/tipos'
@@ -801,7 +801,9 @@ function AjusteStock({ deposito, filas, alGuardar }: { deposito: Deposito; filas
   const [aviso, setAviso] = useState<string | null>(null)
   const guardarAjuste = useAccion((p: PedidoAjuste) => post<Movimiento>('/ajustes', p))
 
-  const signo = tipo === 'ajuste' ? sentido : -1
+  // La materia prima entra solo con facturas de compra (Mati, 2026-12-20): acá el ajuste solo resta.
+  const soloResta = deposito.id === DEPOSITO.materiaPrima
+  const signo = tipo === 'ajuste' && !soloResta ? sentido : -1
   const fila = filas.find((f) => f.productoId === productoId)
   const conLotes = !!fila && (sectores.lista.find((s) => s.id === fila.sector)?.conLotes ?? false)
   const hay = (f: { porDeposito: Record<string, number> }) => f.porDeposito[deposito.id] ?? 0
@@ -832,7 +834,7 @@ function AjusteStock({ deposito, filas, alGuardar }: { deposito: Deposito; filas
     const r = await guardarAjuste.ejecutar({
       sector: fila.sector, productoId, tipo, cantidad, depositoId: deposito.id, motivo: motivo.trim(),
       ...(conLotes ? { lote: lote.trim() } : {}),
-      ...(tipo === 'ajuste' ? { sentido } : {}),
+      ...(tipo === 'ajuste' ? { sentido: signo } : {}),
     })
     if (r) alGuardar(`Guardado: ${NOMBRE_TIPO_MOVIMIENTO[r.tipo].toLowerCase()} ${conSigno(r.cantidad)} de ${r.productoNombre}${r.lote ? ` (lote ${r.lote})` : ''} en «${deposito.nombre}».`)
   }
@@ -848,7 +850,10 @@ function AjusteStock({ deposito, filas, alGuardar }: { deposito: Deposito; filas
           ))}
         </div>
         <p className="suave chico stk-ayuda">{AYUDA[tipo]}</p>
-        {tipo === 'ajuste' && (
+        {tipo === 'ajuste' && soloResta && (
+          <p className="suave chico stk-ayuda">La materia prima entra solo con la factura de compra del proveedor (Compras): acá el ajuste solo resta.</p>
+        )}
+        {tipo === 'ajuste' && !soloResta && (
           <div className="segmentado" role="group" aria-label="Sentido del ajuste">
             <button type="button" className={sentido === 1 ? 'activo' : ''} aria-pressed={sentido === 1} onClick={() => { limpiar(); setSentido(1); setLote('') }}>Sumar (+)</button>
             <button type="button" className={sentido === -1 ? 'activo' : ''} aria-pressed={sentido === -1} onClick={() => { limpiar(); setSentido(-1); setLote('') }}>Restar (−)</button>

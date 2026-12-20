@@ -415,9 +415,11 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     expect(molinos.status).toBe(200)
     await p.sql(`INSERT INTO productos (id, sector, nombre, unidad, activo, orden, categoria_id, tipo, subcategoria)
       VALUES ('mp-harina', 'chiperia', 'Harina', 'kg', 1, 900, 'cat-materia-prima', 'materia_prima', '')`)
-    const r = await pedir<LoteMP>(tk.chiperia, 'POST', '/lotes-mp', { productoId: 'mp-harina', proveedorId: molinos.body.id, cantidad: 50 })
-    expect(r.status).toBe(200)
-    harina = r.body
+    // Entra con la factura de compra (Mati, 2026-12-20): no hay carga a mano.
+    expect((await pedir(tk.chiperia, 'POST', '/lotes-mp', { productoId: 'mp-harina', proveedorId: molinos.body.id, cantidad: 50 })).status).toBe(404)
+    const compra = await pedir<{ id: string }>(tk.admin, 'POST', '/compras', { proveedorId: molinos.body.id, items: [{ productoId: 'mp-harina', cantidad: 50, precioUnitario: 4500 }] })
+    expect(compra.status).toBe(200)
+    harina = (await pedir<LoteMP[]>(tk.admin, 'GET', '/lotes-mp')).body.find((l) => l.compraId === compra.body.id)!
     expect(harina).toMatchObject({ codigo: 'MOL-261014-1', cantidad: 50, unidad: 'kg', bloqueado: false, disponible: true, descripcion: 'Harina · MOL-261014-1' })
     const disponibles = await pedir<LoteMP[]>(tk.chiperia, 'GET', '/lotes-mp?disponibles=1')
     expect(disponibles.body.map((l) => l.id)).toContain(harina.id)

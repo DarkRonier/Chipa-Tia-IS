@@ -127,7 +127,6 @@ describe('supervisor', () => {
       ['POST', '/ajustes', { sector: 'cocina', productoId: EMPANADA, tipo: 'stock_inicial', cantidad: 1, motivo: 'x' }],
       ['POST', '/lecturas', { maquinaId: 'maq-cocina-1', momento: 'inicio', estado: 'funciona', temperatura: 3 }],
       ['POST', '/limpiezas', { areaId: 'panaderia', sector: 'panaderia', marcas: [] }],
-      ['POST', '/lotes-mp', { insumo: 'Queso', proveedor: 'X', fechaIngreso: '2026-11-01', cantidad: 1, vencimiento: '2026-12-01' }],
       ['GET', '/usuarios', undefined],
       ['GET', '/config', undefined],
       ['GET', '/exportar', undefined],

@@ -41,8 +41,11 @@ async function datosChiperia(p: Prueba) {
   const t = await p.entrar('chiperia')
   await p.sql(`INSERT OR IGNORE INTO productos (id, sector, nombre, unidad, activo, orden, categoria_id, tipo, subcategoria)
     VALUES ('mp-queso', 'chiperia', 'Queso', 'kg', 1, 900, 'cat-materia-prima', 'materia_prima', '')`)
-  const mp = await p.pedir<LoteMP>(t, 'POST', '/lotes-mp', { productoId: 'mp-queso', proveedorId: null, cantidad: 10 })
-  expect(mp.status, JSON.stringify(mp.body)).toBe(200)
+  // La materia prima entra con una factura de compra (Mati, 2026-12-20).
+  const admin = await p.entrar('admin')
+  const compra = await p.pedir(admin, 'POST', '/compras', { items: [{ productoId: 'mp-queso', cantidad: 10, precioUnitario: 1000 }] })
+  expect(compra.status, JSON.stringify(compra.body)).toBe(200)
+  const mp = { body: (await p.pedir<LoteMP[]>(admin, 'GET', '/lotes-mp')).body.find((l) => l.compraId === compra.body.id)! }
   const prod = await p.pedir<Produccion>(t, 'POST', '/producciones', {
     turno: 'dia', lotesMP: [{ id: mp.body.id, cantidad: 1 }], items: [{ productoId: CHIPA, cocinado: 5, guardado: 40 }],
   })
@@ -148,7 +151,6 @@ describe('aislamiento por sector (A03)', () => {
       const t = await p.entrar(quien)
       const rutas: [string, string, unknown?][] = [
         ['GET', '/lotes-mp'],
-        ['POST', '/lotes-mp', { productoId: 'mp-queso', proveedorId: null, cantidad: 1 }],
         ['PATCH', `/lotes-mp/${ch.mp}`, { bloqueado: true }],
         ['GET', '/lotes-chipa'],
         ['GET', `/trazabilidad/mp/${ch.mp}`],
@@ -396,12 +398,6 @@ describe('validación de entradas', () => {
     }
     for (const temperatura of ['5', [5], 1e308, -1e308]) {
       expect((await p.pedir(t, 'POST', '/lecturas', { maquinaId: 'maq-cocina-1', momento: 'inicio', estado: 'funciona', temperatura })).status).toBe(400)
-    }
-    const ch = await p.entrar('chiperia')
-    for (const cantidad of [-1, 0, 'mucho', [1]]) {
-      expect((await p.pedir(ch, 'POST', '/lotes-mp', {
-        insumo: 'Harina', proveedor: 'X', fechaIngreso: hoy(), cantidad, vencimiento: sumarDias(hoy(), 5),
-      })).status).toBe(400)
     }
     // El stock quedó como estaba: 50 de la carga inicial.
     expect((await p.sql('SELECT SUM(cantidad) AS s FROM movimientos'))[0].s).toBe(50)
