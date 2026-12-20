@@ -33,6 +33,12 @@ describe('Envío a sucursal', () => {
   })
 
   const lotes = [{ lote: 'A', hay: 3 }, { lote: 'B', hay: 7 }, { lote: 'C', hay: 4 }]
+  it('no ofrece lotes agotados ni negativos, aunque el lote seleccionado se agote al refrescar', () => {
+    const r = lotesParaLinea([{ lote: 'A', hay: 0 }, { lote: 'B', hay: -1 }, { lote: 'C', hay: 4 }], [], 'A', 4)
+    expect(r.opciones).toEqual([{ lote: 'C', hay: 4 }])
+    expect(r.max).toBe(0)
+    expect(lotesParaLinea(lotes, [{ lote: 'A', cantidad: 3 }], 'B', 14).opciones.map((l) => l.lote)).toEqual(['B', 'C'])
+  })
   it('descuenta lo reservado en otras líneas del producto, sin repetir el lote elegido', () => {
     const resto = lotesParaLinea(lotes, [{ lote: 'B', cantidad: 5 }], 'A', 14)
     expect(resto.max).toBe(9)

@@ -165,10 +165,13 @@
   filter: grayscale(1); color: var(--suave); background: var(--neutro); opacity: 0.72;
 }
 .salida-tablero .prod-cuadro.marcado:disabled { opacity: 1; }
-.salida-linea, .salida-mov {
+.salida-linea, .salida-mov, .envio-resumen {
   display: grid; align-items: center; gap: 0.4rem; padding: 0.7rem 0; border-bottom: 1px solid var(--borde);
   grid-template-columns: minmax(0, 1fr) auto; overflow-wrap: anywhere;
 }
+.envio-resumen span, .envio-resumen button { grid-column: 1 / -1; }
+.envio-resumen time { font-variant-numeric: tabular-nums; }
+.envio-resumen button { justify-self: start; min-height: 40px; margin-top: 0.15rem; }
 .salida-linea { grid-template-columns: minmax(0, 1fr) 5.5rem auto; }
 .salida-linea input { min-width: 0; width: 100%; text-align: right; min-height: 44px; }
 .salida-linea .campo, .salida-linea > span, .salida-mov span { grid-column: 1 / -1; margin: 0; min-width: 0; }

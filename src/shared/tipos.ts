@@ -705,6 +705,17 @@ export interface EnvioResumen {
   ultimo: string
 }
 
+/** Un envío de hoy y, si ya se imprimió, el número de su factura. */
+export interface EnvioHoy {
+  envioId: string
+  fecha: string
+  sucursal: string
+  deposito: string
+  productos: number
+  unidades: number
+  factura: string | null
+}
+
 export interface PedidoEnvio {
   sector?: SectorId
   sucursalId: string

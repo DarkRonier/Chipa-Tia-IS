@@ -325,6 +325,46 @@ describe('POST /salidas (D02, D04)', () => {
   })
 })
 
+describe('Envíos de hoy', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('agrupa por envío, no por producto, lote, sucursal ni minuto, y refleja la factura al confirmar', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-21T02:55:00Z') })
+    const p = await nuevaPrueba()
+    const t = await p.entrar('chiperia')
+    const ruta = '/envios/hoy?sector=chiperia'
+    const obtener = async () => (await p.pedir(t, 'GET', ruta)).body
+    await loteChipa(p, 'CH-261220-1', diaPY(), 1, 2)
+    await loteChipa(p, 'CH-261220-2', diaPY(), 2, 5)
+    await mov(p, { sector: 'chiperia', producto: QUESU, lote: 'CH-261220-2', cantidad: 8, usuario: 'usr-chiperia' })
+    const guardar = async (cantidad: number) => {
+      const r = await p.pedir(t, 'POST', '/envios', { sucursalId: 'suc-centro', desde: 'frio', items: [
+        { productoId: CHIPA, cantidad, seguir: true }, { productoId: QUESU, lote: 'CH-261220-2', cantidad: 2 },
+      ] })
+      expect(r.status).toBe(200)
+      return r.body.envioId
+    }
+    const a = await guardar(3)
+    const b = await guardar(1)
+    const lista = await obtener()
+    expect(lista).toHaveLength(2)
+    expect(lista[0]).toMatchObject({ envioId: b, productos: 2, unidades: 3, factura: null })
+    expect(lista[1]).toMatchObject({ envioId: a, productos: 2, unidades: 5, sucursal: 'Sucursal Centro', deposito: 'C1', factura: null })
+    const factura = `/envios/${a}/factura`
+    expect((await p.pedir(t, 'GET', factura)).body.venta.factura).toBeNull()
+    expect((await obtener())[1].factura).toBeNull()
+    const numero = (await p.pedir(t, 'POST', factura)).body.venta.factura.numeroCompleto
+    expect((await obtener())[1].factura).toBe(numero)
+    expect((await p.pedir(t, 'POST', factura)).body.venta.factura.numeroCompleto).toBe(numero)
+    expect(await obtener()).toHaveLength(2)
+    expect((await p.pedir(t, 'GET', '/envios/hoy?sector=chipitas')).status).toBe(403)
+    expect((await p.pedir(await p.entrar('cajero'), 'GET', ruta)).status).toBe(403)
+    expect((await p.pedir(await p.entrar('admin'), 'GET', '/envios/hoy?sector=cocina')).body).toEqual([])
+    vi.setSystemTime(new Date('2026-12-21T03:00:00Z'))
+    expect(await obtener()).toEqual([])
+  })
+})
+
 describe('POST /envios (D03, D04, E05)', () => {
   it('registra varias líneas con el mismo envío y sucursal', async () => {
     const p = await nuevaPrueba()

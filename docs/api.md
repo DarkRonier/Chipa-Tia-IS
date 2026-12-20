@@ -451,6 +451,7 @@ comedor no se cierra con mesas abiertas o con pagos parciales (`409 mesas_abiert
 | PUT | `/factura/usos` | `{ frente?, comedor?, chipitas?, envios? }` · admin | `UsosFactura` |
 | GET | `/ventas/:id/factura` | — | `{ venta, config }` para mostrar e imprimir, sin registrar nada (M8: la venta queda «facturada» recién con el POST, al confirmar «Imprimir») |
 | POST | `/ventas/:id/factura` | — | `{ venta, config }`: la primera vez la registra con el talonario de su caja (número solo interno: no se controla la numeración de las hojas); después cuenta reimpresiones (mismo talonario) |
+| GET | `/envios/hoy` | `?sector` · `stock.mover` | `EnvioHoy[]` · una fila por envío del día en Paraguay, con número de factura si ya se emitió |
 | GET | `/envios/:id/factura` | — · quien mueve stock o factura | `{ venta, config }` sin registrar (como `GET /ventas/:id/factura`) |
 | POST | `/envios/:id/factura` | — · quien mueve stock o factura | `{ venta, config }`: factura del envío a sucursal (a nombre de la sucursal, precio de venta de cada producto), de Chipitas con su talonario (ChipaSticks), de los demás con el de envíos (Chipa Tía) |
 
