@@ -4,6 +4,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { post } from '../../cliente/api'
+import { claveCarga, esProduccion, useCarga, type CargaProduccion, type FilaEntra, type FilaSale } from '../../cliente/borrador-carga'
+import { useUsuario } from '../../cliente/sesion'
+import LimpiarCarga from './LimpiarCarga'
 import { useCategorias, useDepositos } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { Aviso, ConDatos } from '../../components/Estado'
@@ -23,21 +26,17 @@ import BotonIcono from '../../components/BotonIcono'
 const NOMBRE_TURNO: Record<Turno, string> = { dia: 'Turno día', noche: 'Turno noche' }
 
 export default function Produccion() {
-  // Al cambiar de sector (administrador) el formulario empieza de cero.
   const sector = useSector()
-  return <Formulario key={sector} />
+  const clave = claveCarga('produccion', useUsuario().id, sector)
+  return <Formulario key={clave} clave={clave} />
 }
 
-/** Una fila de «Entra»: una materia prima (o, en Chipería, un lote de materia prima) y cuánto se usó, tal cual se escribió. */
-interface FilaEntra { id: string; cantidad: string }
-/** Una fila de «Sale»: un producto elaborado, cuánto y adónde va (un depósito de venta o uno frío). */
-interface FilaSale { clave: number; productoId: string; cantidad: string; destino: string }
-type Tabla = 'entra' | 'sale'
+const vacia = (): CargaProduccion => ({ turno: turnoActual(), tabla: 'entra', entra: [], sale: [] })
 
 // Producción en dos tablas (Mati, 2026-12-18): a la izquierda lo que ENTRA (lo usado), en el medio el selector de
 // productos por categoría y a la derecha lo que SALE (el resultado), cada fila con su destino. Se toca una de las dos
 // tablas para elegir dónde se agrega lo que se toca en el medio; lo que no corresponde se bloquea con un aviso.
-function Formulario() {
+function Formulario({ clave }: { clave: string }) {
   const { id: sector, conLotes, nombre: nombreSector, prefijoLote } = useSectorActivo()
   const hoy = diaPY()
   // Lo que el sector elabora y compra, más toda la materia prima (para «Entra»).
@@ -52,12 +51,10 @@ function Formulario() {
   const friosPorDefecto = frios.find((d) => d.id === DEPOSITO.frio)?.id ?? frios[0]?.id ?? DEPOSITO.frio
   const esVenta = (id: string) => depositos.venta.some((d) => d.id === id)
 
-  const [turno, setTurno] = useState<Turno>(() => turnoActual())
-  const [tabla, setTabla] = useState<Tabla>('entra')
-  const [revision, setRevision] = useState(0)
-  const [entra, setEntra] = useState<FilaEntra[]>([])
-  const [sale, setSale] = useState<FilaSale[]>([])
-  const [confirmando, setConfirmando] = useState(false)
+  const carga = useCarga(clave, esProduccion, vacia)
+  const { turno, tabla, entra, sale } = carga.datos
+  const setTabla = (t: CargaProduccion['tabla']) => { if (t !== tabla) carga.cambiar({ tabla: t }) }
+  const [confirmacion, setConfirmacion] = useState<number | null>(null)
   const [listo, setListo] = useState<Registro | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const avisar = useAvisoFlotante()
@@ -81,6 +78,8 @@ function Formulario() {
   /** Si el destino de venta no recibe la categoría del producto, el texto que lo dice; si no, null. */
   const problemaDestino = (f: FilaSale): string | null => {
     const p = porId.get(f.productoId)
+    if (productos.datos && !p) return 'El producto ya no está disponible. Quitá esta fila.'
+    if (depositos.datos && !esVenta(f.destino) && (p?.sinStock || !frios.some((d) => d.id === f.destino))) return 'Elegí otro destino.'
     if (!p || !esVenta(f.destino) || recibe(f.destino, p)) return null
     const otro = depositos.venta.find((d) => d.id !== f.destino && recibe(d.id, p))
     return `${depositos.nombre(f.destino)} no recibe ${categorias.nombre(categoriaDe(p)) || 'Otros'}.${otro ? ` Elegí ${otro.nombre}.` : ''}`
@@ -93,7 +92,7 @@ function Formulario() {
       if (p.tipo !== 'materia_prima') return avisar(`«${p.nombre}» no es materia prima: no va en ENTRA. Para el resultado, tocá la tabla SALE.`)
       if (conLotes) return avisar(`En ${nombreSector || 'este sector'} lo usado se elige por lote: entrá a «Materia prima» y tocá el lote de ${p.nombre}.`)
       if (entra.some((f) => f.id === p.id)) return avisar(`«${p.nombre}» ya está en ENTRA.`)
-      setEntra((x) => [...x, { id: p.id, cantidad: '' }])
+      carga.cambiar({ entra: [...entra, { id: p.id, cantidad: '' }] })
       return
     }
     if (p.tipo !== 'elaborado') {
@@ -104,13 +103,13 @@ function Formulario() {
     const frioLibre = !p.sinStock && !suyas.some((f) => !esVenta(f.destino))
     if (!ventaLibre && !frioLibre) return avisar(`«${p.nombre}» ya está en SALE${p.sinStock ? '' : ' para la venta y para guardar'}.`)
     const venta = depositos.venta.find((d) => recibe(d.id, p))?.id ?? depositos.venta[0]?.id ?? DEPOSITO.venta
-    setSale((x) => [...x, { clave: Date.now() + Math.random(), productoId: p.id, cantidad: '', destino: ventaLibre ? venta : friosPorDefecto }])
+    carga.cambiar({ sale: [...sale, { clave: Date.now() + Math.random(), productoId: p.id, cantidad: '', destino: ventaLibre ? venta : friosPorDefecto }] })
   }
   const agregarLote = (l: LoteMP) => {
     setAviso(null)
     if (tabla === 'sale') return avisar('Un lote de materia prima va en ENTRA (lo usado). Tocá la tabla ENTRA.')
     if (entra.some((f) => f.id === l.id)) return avisar(`El lote ${l.descripcion} ya está en ENTRA.`)
-    setEntra((x) => [...x, { id: l.id, cantidad: '' }])
+    carga.cambiar({ entra: [...entra, { id: l.id, cantidad: '' }] })
   }
   const cambiarDestino = (f: FilaSale, destino: string) => {
     const p = porId.get(f.productoId)
@@ -121,12 +120,14 @@ function Formulario() {
         : `«${p?.nombre}» ya tiene una fila que va a un almacén. Sumá la cantidad en esa fila.`)
     }
     setAviso(null)
-    setSale((x) => x.map((o) => (o.clave === f.clave ? { ...o, destino } : o)))
+    carga.cambiar({ sale: sale.map((o) => (o.clave === f.clave ? { ...o, destino } : o)) })
   }
 
   // ---- Lo que se manda ----
   const cantidadEntra = (f: FilaEntra) => leerCantidad(f.cantidad)
   const problemaEntra = (f: FilaEntra): string | null => {
+    if (conLotes && lotes.datos && !loteDe(f.id)) return 'El lote ya no está disponible. Quitá esta fila.'
+    if (!conLotes && productos.datos && !porId.has(f.id)) return 'La materia prima ya no está disponible. Quitá esta fila.'
     const n = cantidadEntra(f)
     const nombre = conLotes ? loteDe(f.id)?.descripcion ?? 'ese lote' : porId.get(f.id)?.nombre ?? 'esa materia prima'
     if (n === null) return `Cargá cuánto usaste de ${nombre}.`
@@ -172,7 +173,7 @@ function Formulario() {
     setListo(null)
     const mal = revisar()
     setAviso(mal)
-    if (!mal) setConfirmando(true)
+    if (!mal) setConfirmacion(carga.revision)
   }
   const guardar = async () => {
     const usados = entra.map((f) => ({ id: f.id, cantidad: cantidadEntra(f)! }))
@@ -181,12 +182,9 @@ function Formulario() {
       ...(conLotes ? { lotesMP: usados } : { materiaPrima: usados.map((u) => ({ productoId: u.id, cantidad: u.cantidad })) }),
     })
     if (r) {
-      setConfirmando(false)
+      setConfirmacion(null)
       setListo(r)
-      setEntra([])
-      setSale([])
-      setRevision((v) => v + 1)
-      setTabla('entra')
+      carga.limpiar({ ...vacia(), turno })
       stock.recargar()
       deHoy.recargar()
       if (conLotes) lotes.recargar()
@@ -205,7 +203,16 @@ function Formulario() {
 
   return (
     <>
-      <Volver titulo="Registrar producción" icono={<IconoProduccion />} />
+      <Volver titulo="Registrar producción" icono={<IconoProduccion />} accion={
+        <LimpiarCarga key={carga.revision} deshabilitado={guardarProduccion.enviando} alLimpiar={() => {
+          carga.limpiar()
+          setAviso(null)
+          setListo(null)
+          guardarProduccion.limpiarError()
+        }} />
+      } />
+      <Aviso>{carga.error}</Aviso>
+      <Aviso>{depositos.error ?? lotes.error}</Aviso>
       {listo && (
         <div className="ok prod-confirmacion" role="status">
           <div>
@@ -242,7 +249,7 @@ function Formulario() {
       <div className="prod-barra">
         <div className="segmentado" role="group" aria-label="Turno">
           {(['dia', 'noche'] as Turno[]).map((t) => (
-            <button key={t} type="button" className={turno === t ? 'activo' : ''} aria-pressed={turno === t} onClick={() => setTurno(t)}>
+            <button key={t} type="button" className={turno === t ? 'activo' : ''} aria-pressed={turno === t} onClick={() => carga.cambiar({ turno: t })}>
               {NOMBRE_TURNO[t]}
             </button>
           ))}
@@ -282,20 +289,17 @@ function Formulario() {
                         <span className="solo-lector">Cuánto usaste de {nombreFilaEntra(f)}</span>
                         <input
                           type="text" inputMode="decimal" autoComplete="off" placeholder="0" value={f.cantidad} aria-invalid={!!mal}
-                          onChange={(e) => { setAviso(null); setEntra((x) => x.map((o) => (o.id === f.id ? { ...o, cantidad: e.target.value } : o))) }}
+                          onChange={(e) => { setAviso(null); carga.cambiar({ entra: entra.map((o) => o.id === f.id ? { ...o, cantidad: e.target.value } : o) }) }}
                         />
                         <span>{unidadFilaEntra(f)}</span>
                       </label>
-                      <BotonIcono icono="cancelar" texto={`Sacar ${nombreFilaEntra(f)}`} tono="peligro" onClick={() => setEntra((x) => x.filter((o) => o.id !== f.id))} />
+                      <BotonIcono icono="cancelar" texto={`Sacar ${nombreFilaEntra(f)}`} tono="peligro" onClick={() => carga.cambiar({ entra: entra.filter((o) => o.id !== f.id) })} />
                     </li>
                   )
                 })}
               </ul>
             )}
           </div>
-          <p className="suave chico prod-tabla-pie">
-            {entra.length ? `${entra.length} ${entra.length === 1 ? 'fila' : 'filas'} · ` : ''}se descuenta del stock de materia prima
-          </p>
         </section>
 
         {/* El selector: categorías y sus productos */}
@@ -303,7 +307,7 @@ function Formulario() {
           <ConDatos consulta={categorias}>
             {(cats) => (
               <ConDatos consulta={productos}>
-                {() => <SelectorProductos key={revision} categorias={cats} productos={lista} elegir={agregarProducto} marca={marca}
+                {() => <SelectorProductos key={carga.revision} categorias={cats} productos={lista} elegir={agregarProducto} marca={marca}
                   lotes={conLotes ? { categoria: CATEGORIA_MATERIA_PRIMA, cantidad: disponibles.length, mostrar: (buscar) => (
                   <ConDatos consulta={lotes}>
                     {() => {
@@ -336,9 +340,9 @@ function Formulario() {
             )}
           </ConDatos>
           <div className="prod-selector-pie">
-            <p className="suave chico">Lo que toques se agrega en <strong>{tabla === 'entra' ? 'ENTRA' : 'SALE'}</strong> (la tabla marcada).</p>
             <Aviso>{aviso}</Aviso>
-            <button type="button" className="btn-primario prod-guardar" onClick={pedirConfirmacion} disabled={guardarProduccion.enviando}>
+            <button type="button" className="btn-primario prod-guardar" onClick={pedirConfirmacion}
+              disabled={guardarProduccion.enviando || !productos.datos || !depositos.datos || !categorias.datos || (conLotes && !lotes.datos)}>
               Guardar producción
             </button>
           </div>
@@ -371,12 +375,14 @@ function Formulario() {
                         <span className="solo-lector">Cuánto salió de {p?.nombre}</span>
                         <input
                           type="text" inputMode="numeric" autoComplete="off" placeholder="0" value={f.cantidad}
-                          onChange={(e) => { setAviso(null); setSale((x) => x.map((o) => (o.clave === f.clave ? { ...o, cantidad: e.target.value.replace(/\D/g, '') } : o))) }}
+                          onChange={(e) => { setAviso(null); carga.cambiar({ sale: sale.map((o) => o.clave === f.clave ? { ...o, cantidad: e.target.value.replace(/\D/g, '') } : o) }) }}
                         />
                       </label>
                       <label className="prod-destino">
                         <span className="solo-lector">Destino de {p?.nombre}</span>
                         <select value={f.destino} onChange={(e) => cambiarDestino(f, e.target.value)} aria-invalid={!!problemaDestino(f)}>
+                          {!esVenta(f.destino) && (p?.sinStock || !frios.some((d) => d.id === f.destino)) &&
+                            <option disabled value={f.destino}>Elegí otro destino</option>}
                           <optgroup label="Venta">
                             {depositos.venta.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
                           </optgroup>
@@ -387,7 +393,7 @@ function Formulario() {
                           )}
                         </select>
                       </label>
-                      <BotonIcono icono="cancelar" texto={`Sacar ${p?.nombre}`} tono="peligro" onClick={() => setSale((x) => x.filter((o) => o.clave !== f.clave))} />
+                      <BotonIcono icono="cancelar" texto={`Sacar ${p?.nombre}`} tono="peligro" onClick={() => carga.cambiar({ sale: sale.filter((o) => o.clave !== f.clave) })} />
                     </li>
                   )
                 })}
@@ -398,8 +404,8 @@ function Formulario() {
         </section>
       </div>
 
-      {confirmando && (
-        <Modal titulo="¿Guardar esta producción?" alCerrar={() => { if (!guardarProduccion.enviando) setConfirmando(false) }}>
+      {confirmacion === carga.revision && (
+        <Modal titulo="¿Guardar esta producción?" alCerrar={() => { if (!guardarProduccion.enviando) setConfirmacion(null) }}>
           <div className="prod-resumen">
             <p>{NOMBRE_TURNO[turno]}{conLotes && proximoLote ? ` · lote ${proximoLote}` : ''}</p>
             <h3 className="prod-resumen-entra">Entra (se descuenta)</h3>
@@ -416,7 +422,7 @@ function Formulario() {
           </div>
           <Aviso>{guardarProduccion.error}</Aviso>
           <div className="prod-confirmar-botones">
-            <button type="button" className="btn-secundario" onClick={() => setConfirmando(false)} disabled={guardarProduccion.enviando}>Volver</button>
+            <button type="button" className="btn-secundario" onClick={() => setConfirmacion(null)} disabled={guardarProduccion.enviando}>Volver</button>
             <button type="button" className="btn-primario" onClick={() => void guardar()} disabled={guardarProduccion.enviando}>
               {guardarProduccion.enviando ? 'Guardando…' : 'Sí, guardar'}
             </button>

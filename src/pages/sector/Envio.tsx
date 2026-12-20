@@ -1,6 +1,7 @@
 // Los envíos comparten el tablero de venta, pero se confirman y facturan por sucursal.
 import { useState } from 'react'
 import { useConsulta, useRefresco } from '../../cliente/consultas'
+import { useUsuario } from '../../cliente/sesion'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { useSector } from '../../components/Layout'
 import { cifra } from '../../shared/dinero'
@@ -11,7 +12,7 @@ import { TableroSalida } from './Salida'
 
 export default function Envio() {
   const sector = useSector()
-  return <Formulario key={sector} />
+  return <Formulario key={`${useUsuario().id}:${sector}`} />
 }
 
 function Formulario() {

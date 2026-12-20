@@ -1,5 +1,8 @@
 // Un mismo tablero para sacar de un almacén a venta o enviar a una sucursal.
-import { useRef, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { claveCarga, esSalida, useCarga, type CargaSalida, type Linea } from '../../cliente/borrador-carga'
+import { useUsuario } from '../../cliente/sesion'
+import LimpiarCarga from './LimpiarCarga'
 import { post } from '../../cliente/api'
 import { useCategorias, useDepositos } from '../../cliente/catalogo'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
@@ -56,7 +59,7 @@ export function limitarCantidad(n: number, max: number) {
   return Math.max(0, Math.min(Math.floor(n), max))
 }
 
-interface Linea { clave: number; productoId: string; lote: string | null; cantidad: number }
+const vacia = (): CargaSalida => ({ desde: '', hacia: '', lineas: [] })
 
 type ProductoSalida = ProductoSelector & { unidad: string; tipo: Producto['tipo'] | null }
 
@@ -86,7 +89,7 @@ export function lotesParaLinea(lotes: { lote: string; hay: number }[], otras: Pa
 
 export default function Salida() {
   const sector = useSector()
-  return <TableroSalida key={sector} />
+  return <TableroSalida key={`${useUsuario().id}:${sector}`} />
 }
 
 interface EnvioSucursal {
@@ -104,13 +107,12 @@ export function TableroSalida({ envio }: { envio?: EnvioSucursal }) {
   const hoy = diaPY()
   const deHoy = useConsulta<Movimiento[]>(envio ? null : '/movimientos', { sector, desde: hoy, hasta: hoy, tipo: 'salida_venta' })
   const sucursales = useConsulta<Sucursal[]>(envio ? '/sucursales' : null)
-  const [confirmando, setConfirmando] = useState(false)
-  const siguiente = useRef(0)
+  const carga = useCarga(claveCarga(envio ? 'envio' : 'salida', useUsuario().id, sector), esSalida, vacia)
+  const { desde, hacia, lineas } = carga.datos
+  const [confirmacion, setConfirmacion] = useState<number | null>(null)
+  const confirmando = confirmacion === carga.revision
   const depositos = useDepositos()
   const categorias = useCategorias()
-  const [desde, setDesde] = useState('')
-  const [hacia, setHacia] = useState('')
-  const [lineas, setLineas] = useState<Linea[]>([])
   const [listo, setListo] = useState('')
   const [aviso, setAviso] = useState('')
   const saldos = new Map((stock.datos ?? []).map((f) => [f.productoId, f]))
@@ -149,39 +151,41 @@ export function TableroSalida({ envio }: { envio?: EnvioSucursal }) {
   const limpiar = () => {
     setListo('')
     setAviso('')
-    setConfirmando(false)
+    setConfirmacion(null)
     envio?.limpiar()
     registrar.limpiarError()
   }
   const cambiar = (clave: number, cambios: Partial<Linea>) => {
     limpiar()
-    setLineas((ls) => ls.map((l) => l.clave === clave ? { ...l, ...cambios } : l))
+    carga.cambiar({ lineas: lineas.map((l) => l.clave === clave ? { ...l, ...cambios } : l) })
   }
   const agregar = (p: ProductoSalida, otroLote?: string) => {
     if (!hay(p) || (!otroLote && elegidos.has(p.id)) || registrar.enviando) return
     limpiar()
-    if (!envio && destino) setHacia(destino.id)
     const lote = porLote(p) ? otroLote ?? lotesDe(saldos.get(p.id))[0].lote : null
-    const clave = ++siguiente.current
-    setLineas((ls) => [...ls, { clave, productoId: p.id, cantidad: 1, lote }])
+    const clave = Math.max(0, ...lineas.map((l) => l.clave)) + 1
+    carga.cambiar({ hacia: destino?.id ?? hacia, lineas: [...lineas, { clave, productoId: p.id, cantidad: 1, lote }] })
   }
   const puedeGuardar = destino && almacenes.some((d) => d.id === desde) && filas.length > 0 &&
     !stock.error && !sucursales.error && filas.every((f) => f.cantidad > 0 && f.cantidad <= f.max) && !registrar.enviando
   const guardar = async () => {
     if (!puedeGuardar || !destino) return
-    if (envio && !confirmando) { setAviso(''); setConfirmando(true); return }
+    if (envio && !confirmando) { setAviso(''); setConfirmacion(carga.revision); return }
     limpiar()
     const r = await registrar.ejecutar()
     if (!r) { stock.recargar(); return }
     if ('envioId' in r) envio?.alRegistrar(r)
     else setListo(`Se registró la salida de ${depositos.nombre(desde)} a ${destino.nombre}.`)
-    setLineas([])
+    carga.limpiar({ desde, hacia, lineas: [] })
   }
 
   const titulo = envio ? 'Productos a enviar' : 'Productos que salen'
   return (
     <>
-      {envio ? <Volver titulo="Envío a sucursal" icono={<IconoEnvio />} /> : <Volver titulo="Sacar para la venta" icono={<IconoVenta />} />}
+      <Volver titulo={envio ? 'Envío a sucursal' : 'Sacar para la venta'} icono={envio ? <IconoEnvio /> : <IconoVenta />} accion={
+        <LimpiarCarga key={carga.revision} deshabilitado={registrar.enviando} alLimpiar={() => { limpiar(); carga.limpiar() }} />
+      } />
+      <Aviso>{carga.error}</Aviso>
       <div className="prod-tablero salida-tablero">
         <section className="prod-tabla prod-entra salida-hoy">
           <h2 className="prod-tabla-cabeza">{envio ? 'Envíos de hoy' : 'Salidas de hoy'}</h2>
@@ -201,7 +205,7 @@ export function TableroSalida({ envio }: { envio?: EnvioSucursal }) {
         <section className="prod-selector" aria-label="Productos">
           <label className="campo salida-origen">
             <span>Sale de</span>
-            <select value={desde} disabled={!!lineas.length || registrar.enviando} onChange={(e) => { limpiar(); setDesde(e.target.value) }}>
+            <select value={desde} disabled={!!lineas.length || registrar.enviando} onChange={(e) => { limpiar(); carga.cambiar({ desde: e.target.value }) }}>
               <option value="">Elegí un depósito</option>
               {almacenes.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
             </select>
@@ -221,7 +225,7 @@ export function TableroSalida({ envio }: { envio?: EnvioSucursal }) {
           <label className="campo salida-origen">
             <span>{envio ? 'Sucursal' : 'Va a'}</span>
             <select value={destino?.id ?? ''} disabled={registrar.enviando || (!envio && (!!lineas.length || ventas.length < 2))}
-              onChange={(e) => { limpiar(); setHacia(e.target.value) }}>
+              onChange={(e) => { limpiar(); carga.cambiar({ hacia: e.target.value }) }}>
               {envio && <option value="">{sucursales.datos ? 'Elegí la sucursal' : 'Cargando…'}</option>}
               {destinos.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
             </select>
@@ -247,7 +251,7 @@ export function TableroSalida({ envio }: { envio?: EnvioSucursal }) {
                         if (n > max) setAviso(`De ${nombre} solo hay ${max} en ${depositos.nombre(desde)}.`)
                       }} />
                     <BotonIcono icono="cancelar" tono="peligro" texto={`Quitar ${nombre}`} disabled={registrar.enviando}
-                      onClick={() => { limpiar(); setLineas((ls) => ls.filter((l) => l.clave !== clave)) }} />
+                      onClick={() => { limpiar(); carga.cambiar({ lineas: lineas.filter((l) => l.clave !== clave) }) }} />
                     {agotado ? <span className="error chico">El lote se agotó. {opciones.length ? 'Elegí otro lote.' : 'Quitá esta línea.'}</span>
                       : cantidad > max && <span className="error chico">Cambió el stock. Ajustá la cantidad o quitá el producto.</span>}
                     {lote && opciones.length > 0 && <label className="campo"><span>Lote de salida</span>
@@ -265,15 +269,13 @@ export function TableroSalida({ envio }: { envio?: EnvioSucursal }) {
             </ul>
           </div>
           <div className="prod-selector-pie">
-            {!!filas.length && <button type="button" className="btn-discreto chico" disabled={registrar.enviando}
-              onClick={() => { limpiar(); setLineas([]) }}>Vaciar selección</button>}
             <Aviso>{aviso || registrar.error}</Aviso>
             <Aviso tipo="ok">{listo}</Aviso>
             {confirmando && destino ? (
               <div className="stk-confirmar" role="group" aria-label="Confirmar envío">
                 <p>¿Registrar el envío de <strong>{cifra(unidades)}</strong> {unidades === 1 ? 'unidad' : 'unidades'} de {depositos.nombre(desde)} a <strong>{destino.nombre}</strong>?</p>
                 <div className="stk-botones">
-                  <button type="button" className="btn-secundario" onClick={() => setConfirmando(false)}>Volver</button>
+                  <button type="button" className="btn-secundario" onClick={() => setConfirmacion(null)}>Volver</button>
                   <button type="button" className="btn-primario" disabled={!puedeGuardar} onClick={() => void guardar()}>Sí, registrar envío</button>
                 </div>
               </div>
