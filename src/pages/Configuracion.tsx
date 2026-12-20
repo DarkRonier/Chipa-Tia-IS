@@ -6,23 +6,11 @@ import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import Volver from '../components/Volver'
 import { useEsDev, useUsuario } from '../cliente/sesion'
+import { guardarTema, leerTema, type Tema } from '../cliente/tema'
 import { GestionMesas } from './caja/Mesas'
 import { GestionPuntos } from './caja/PuntosVenta'
 
-type Tema = 'claro' | 'oscuro' | 'sistema'
-
-const CLAVE_TEMA = 'chipa-tia-tema'
 const COLOR_BARRA = { light: '#b8001a', dark: '#c8102e' }
-
-/** Sin elección guardada el tema es claro (también lo aplica el script de index.html antes del primer render). */
-function leerTema(): Tema {
-  try {
-    const v = localStorage.getItem(CLAVE_TEMA)
-    return v === 'oscuro' || v === 'sistema' ? v : 'claro'
-  } catch {
-    return 'claro'
-  }
-}
 
 /** Aplica el tema al documento: «Seguir el sistema» quita el atributo y deja mandar a prefers-color-scheme. */
 function aplicarTema(tema: Tema) {
@@ -65,11 +53,7 @@ export default function Configuracion() {
   const elegir = (t: Tema) => {
     setTema(t)
     aplicarTema(t)
-    try {
-      localStorage.setItem(CLAVE_TEMA, t)
-    } catch {
-      // sin almacenamiento: el tema vale hasta que se cierre la pestaña
-    }
+    guardarTema(t)
   }
 
   return (
