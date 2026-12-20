@@ -16,19 +16,20 @@
 //   comedor están en ./mesas.ts y al cobrarse registran una venta con la misma `sentenciasVenta`.
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import type { Alerta } from '../../shared/alertas'
-import { diaLegible } from '../../shared/hora'
+import { diaLegible, diaPY } from '../../shared/hora'
 import { MAX_PESO_PLATO, montoPlato } from '../../shared/mesas'
 import { anulablePropiaHasta, limiteEnvios, MINUTOS_ANULAR_PROPIA, puede } from '../../shared/permisos'
 import {
   DEPOSITO, MEDIO_CON_BANCO, MEDIOS_PAGO, NOMBRE_TIPO_PUNTO, TALONARIOS, USOS_FACTURA, tipoDePunto,
-  type Arqueo, type Caja, type ConfigFactura, type Factura, type Iva, type MedioPago, type MovimientoCaja, type PartePago, type ProductoVenta,
+  type Arqueo, type Caja, type ConfigFactura, type EnvioHoy, type Factura, type Iva, type MedioPago, type MovimientoCaja, type PartePago, type ProductoVenta,
   type PuntoCaja, type PuntoVenta, type SectorId, type TipoPunto, type TalonarioId, type TotalesMedio, type UsoFactura, type UsosFactura, type Venta, type VentaItem,
 } from '../../shared/tipos'
 import { sentenciaAuditoria } from '../auditoria'
 import { ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1, UsuarioSesion, ValorSQL } from '../entorno'
 import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
-import { requiere } from '../sesion'
+import { sqlMovimientoDelSector } from '../productosDelSector'
+import { requiere, sectorPara } from '../sesion'
 import { cuerpo, diaOpcional, texto, textoOpcional } from '../validar'
 import { leerPuntos, puntoDe, soloSuCaja, sqlEsComedor } from './puntos'
 import { repartirPorLotes, sentenciaMovimiento } from './stock'
@@ -1136,6 +1137,26 @@ const facturaEnvios: MiddlewareHandler<Entorno> = async (c, next) => {
   if (!puede(u, 'stock.mover') && !puede(u, 'facturas.generar')) throw prohibido('No tenés permiso para facturar envíos.')
   await next()
 }
+
+/** Un resumen por comprobante, incluso cuando se repartió un producto entre varios lotes. */
+rutasCaja.get('/envios/hoy', requiere('stock.mover'), async (c) => {
+  const sector = sectorPara(c.get('usuario'), c.req.query('sector'), true)
+  const alcance = sqlMovimientoDelSector('p', 'u', sector)
+  const filas = await todas<Omit<EnvioHoy, 'factura'> & { prefijo: string | null; numero: number | null }>(
+    c.env.DB, `SELECT m.envio_id AS envioId, MAX(m.fecha) AS fecha, su.nombre AS sucursal, d.nombre AS deposito,
+        COUNT(DISTINCT m.producto_id) AS productos, -SUM(m.cantidad) AS unidades, f.prefijo, f.numero
+      FROM movimientos m
+      JOIN productos p ON p.id = m.producto_id JOIN usuarios u ON u.id = m.usuario_id
+      JOIN sucursales su ON su.id = m.sucursal_id JOIN depositos d ON d.id = m.deposito_id
+      LEFT JOIN facturas f ON f.envio_id = m.envio_id
+      WHERE m.tipo = 'envio' AND m.dia = ? AND m.envio_id IS NOT NULL AND ${alcance.sql}
+      GROUP BY m.envio_id ORDER BY MAX(m.fecha) DESC, MAX(m.rowid) DESC`,
+    diaPY(), ...alcance.params,
+  )
+  return c.json<EnvioHoy[]>(filas.map(({ prefijo, numero, ...envio }) => ({
+    ...envio, factura: prefijo !== null && numero !== null ? numeroFactura(prefijo, numero) : null,
+  })))
+})
 
 /** Talonario de la factura de un envío: el que ya tiene, el de Chipitas (ChipaSticks) o el de los demás envíos. */
 async function configDeEnvio(db: BaseD1, envioId: string, doc: Venta): Promise<ConfigFactura> {
