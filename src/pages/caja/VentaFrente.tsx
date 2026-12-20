@@ -5,8 +5,11 @@ import { useCategorias } from '../../cliente/catalogo'
 import { mensajeDe } from '../../cliente/consultas'
 import { buscarEnCaja } from '../../cliente/productos'
 import { Aviso, ConDatos } from '../../components/Estado'
-import { miles } from '../../shared/dinero'
-import type { ProductoVenta, PuntoCaja } from '../../shared/tipos'
+import BotonIcono from '../../components/BotonIcono'
+import { Icono } from '../../components/Iconos'
+import { parteNueva, type ParteForm } from '../../components/PartesPago'
+import { leerImporte, miles } from '../../shared/dinero'
+import { MEDIOS_PAGO, NOMBRE_MEDIO_PAGO, type MedioPago, type ProductoVenta, type PuntoCaja } from '../../shared/tipos'
 import SelectorProductos from '../sector/SelectorProductos'
 import '../../styles/produccion.css'
 
@@ -161,8 +164,41 @@ export function ClienteFrente({ punto, cliente, elegir, estado, setEstado }: {
   )
 }
 
-export function DescuentoFrente({ porcentaje, cambiar }: { porcentaje: number; cambiar: (valor: number) => void }) {
-  const [personalizado, setPersonalizado] = useState(![0, 10, 20].includes(porcentaje))
+const mediosFrente = MEDIOS_PAGO.filter((m) => m !== 'cheque')
+
+export function PagosFrente({ partes, cambiar }: { partes: ParteForm[]; cambiar: (partes: ParteForm[]) => void }) {
+  const editar = (i: number, cambio: Partial<ParteForm>) => cambiar(partes.map((p, j) => i === j ? { ...p, ...cambio } : p))
+  const agregar = () => {
+    const medio = mediosFrente.find((m) => !partes.some((p) => p.medio === m)) ?? 'tarjeta'
+    cambiar([...partes, parteNueva(medio)])
+  }
+  return (
+    <div className={`frente-medios${partes.length > 1 ? ' varios' : ''}`}>
+      <div className="frente-medio suave chico" aria-hidden="true"><span>Medio de pago</span><span>Monto</span></div>
+      {partes.map((p, i) => (
+        <div className="frente-medio" key={p.clave}>
+          <select aria-label={`Medio de pago ${i + 1}`} value={p.medio} onChange={(e) => editar(i, { medio: e.target.value as MedioPago })}>
+            {mediosFrente.map((m) => <option key={m} value={m}>{NOMBRE_MEDIO_PAGO[m]}</option>)}
+          </select>
+          <input aria-label={`Monto ${i + 1}`} inputMode="numeric" autoComplete="off" placeholder="0"
+            value={p.importe ? miles(p.importe) : ''} onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => editar(i, { importe: leerImporte(e.target.value) })} />
+          {partes.length > 1 && <BotonIcono icono="cancelar" texto={`Quitar medio de pago ${i + 1}`}
+            onClick={() => cambiar(partes.filter((x) => x.clave !== p.clave))} />}
+        </div>
+      ))}
+      <button type="button" className="btn-discreto" disabled={partes.length >= 10} onClick={agregar}>
+        <Icono nombre="mas" /> Agregar medio de pago
+      </button>
+    </div>
+  )
+}
+
+export function DescuentoFrente({ porcentaje, personalizado, cambiar }: {
+  porcentaje: number
+  personalizado: boolean
+  cambiar: (valor: number, personalizado: boolean) => void
+}) {
   const [vacio, setVacio] = useState(false)
   const campo = useRef<HTMLInputElement>(null)
   useEffect(() => { if (personalizado) campo.current?.select() }, [personalizado])
@@ -175,22 +211,22 @@ export function DescuentoFrente({ porcentaje, cambiar }: { porcentaje: number; c
           return <button key={n ?? 'otro'} type="button" aria-pressed={activo} className={activo ? 'chip activo' : 'chip'}
             onClick={() => {
               if (activo) return
-              setPersonalizado(n === null)
               setVacio(false)
-              cambiar(n ?? 0)
+              cambiar(n ?? 0, n === null)
             }}>
             {n === null ? 'Personalizado' : n === 0 ? 'Sin descuento' : `${n} %`}
           </button>
         })}
       </div>
-      <label className="campo">
+      <label className="campo frente-porcentaje">
         <span>Porcentaje</span>
         <input ref={campo} type="number" inputMode="decimal" min={0} max={100} step="any" disabled={!personalizado}
           value={vacio ? '' : porcentaje} onFocus={(e) => e.currentTarget.select()}
           onChange={(e) => {
             setVacio(!e.target.value)
-            cambiar(limitarPorcentaje(e.target.valueAsNumber))
+            cambiar(limitarPorcentaje(e.target.valueAsNumber), true)
           }} onBlur={() => setVacio(false)} />
+        <span aria-hidden="true" className="frente-signo">%</span>
       </label>
     </div>
   )

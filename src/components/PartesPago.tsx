@@ -6,7 +6,7 @@
 // - modo «compra»: cada parte tiene su importe; se puede pagar menos que el saldo (queda debiendo el resto).
 // - modo «venta»: las partes tienen que sumar justo el total. Con un solo medio no se pide importe (es el total); con
 //   varias, la primera parte cobra sola lo que falta («el resto»), así el cajero solo escribe las otras.
-import { useId, type ReactNode } from 'react'
+import { useId } from 'react'
 import { gs, leerImporte, miles } from '../shared/dinero'
 import { BANCOS_SUGERIDOS, MEDIO_CON_BANCO, MEDIOS_PAGO, NOMBRE_MEDIO_PAGO, type MedioPago, type PartePago } from '../shared/tipos'
 import BotonIcono from './BotonIcono'
@@ -53,20 +53,17 @@ export function faltaEnPartes(partes: ParteForm[], objetivo: number, modo: Modo)
   return null
 }
 
-export default function PartesPago({ partes, onChange, objetivo, modo, campoEfectivo }: {
+export default function PartesPago({ partes, onChange, objetivo, modo }: {
   partes: ParteForm[]
   onChange: (p: ParteForm[]) => void
   /** Compra: lo que falta pagar. Venta: el total a cobrar. */
   objetivo: number
   modo: Modo
-  /** Un único monto entregado para la suma de las partes en efectivo. */
-  campoEfectivo?: ReactNode
 }) {
   const idBancos = useId()
   const finales = importesFinales(partes, objetivo, modo)
   const suma = finales.reduce((s, p) => s + p.importe, 0)
   const varias = partes.length > 1
-  const primerEfectivo = partes.findIndex((p) => p.medio === 'efectivo')
   const cambiar = (i: number, cambio: Partial<ParteForm>) => onChange(partes.map((p, j) => (j === i ? { ...p, ...cambio } : p)))
   const agregar = () => {
     // La nueva parte arranca en 0 (Mati, 2026-11-21): el importe de cada cheque se escribe a mano.
@@ -89,7 +86,6 @@ export default function PartesPago({ partes, onChange, objetivo, modo, campoEfec
                 {MEDIOS_PAGO.map((m) => <option key={m} value={m}>{NOMBRE_MEDIO_PAGO[m]}</option>)}
               </select>
             </label>
-            {i === primerEfectivo && campoEfectivo}
             {modo === 'compra' && (
               <label className="campo">
                 <span>{varias ? 'Importe (Gs.)' : 'Importe a pagar (Gs.)'}</span>
@@ -133,7 +129,7 @@ export default function PartesPago({ partes, onChange, objetivo, modo, campoEfec
       })}
       <div className="partes-pie">
         <button type="button" className="btn-discreto" onClick={agregar} disabled={partes.length >= 10}>
-          <Icono nombre="mas" /> {campoEfectivo ? 'Agregar medio de pago' : 'Pagar con otro medio también'}
+          <Icono nombre="mas" /> Pagar con otro medio también
         </button>
         {(varias || modo === 'compra') && (
           <span className="partes-suma">

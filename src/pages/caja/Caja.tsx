@@ -9,8 +9,9 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ErrorDeApi, post } from '../../cliente/api'
 import { claveBorradorVenta, descuentoFrente, guardarBorradorVenta, leerBorradorVenta, type PlatoVenta } from '../../cliente/borrador-venta'
+import { calcularCobroFrente } from '../../cliente/cobro-frente'
 import Modal from '../../components/Modal'
-import { CantidadFrente, CatalogoFrente, ClienteFrente, DescuentoFrente, varios, type EstadoCliente } from './VentaFrente'
+import { CantidadFrente, CatalogoFrente, ClienteFrente, DescuentoFrente, PagosFrente, varios, type EstadoCliente } from './VentaFrente'
 import { buscarEnCaja } from '../../cliente/productos'
 import { usePuntos } from '../../cliente/catalogo'
 import { nombreArchivoReporte } from '../../cliente/imprimir'
@@ -220,6 +221,7 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
   const [facturando, setFacturando] = useState(false)
   const [estadoCliente, setEstadoCliente] = useState<EstadoCliente>('listo')
   const [porcentaje, setPorcentaje] = useState(borrador?.porcentaje ?? 0)
+  const [personalizado, setPersonalizado] = useState(borrador?.personalizado ?? ![0, 10, 20].includes(porcentaje))
   const [descuentoFijo, setDescuentoFijo] = useState(borrador?.descuento ?? 0)
   const [motivoDescuento, setMotivoDescuento] = useState(borrador?.motivoDescuento ?? '')
   const [partes, setPartes] = useState<ParteForm[]>(() => [parteNueva()])
@@ -237,9 +239,9 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
     const hay = carrito.size > 0 || platos.length > 0
     guardarBorradorVenta(claveBorrador, hay ? {
       carrito: [...carrito.entries()], platos, descuento: frente ? 0 : descuentoFijo,
-      porcentaje: frente ? porcentaje : undefined, motivoDescuento, cliente, conCliente,
+      porcentaje: frente ? porcentaje : undefined, personalizado: frente && personalizado, motivoDescuento, cliente, conCliente,
     } : null)
-  }, [claveBorrador, carrito, platos, frente, descuentoFijo, porcentaje, motivoDescuento, cliente, conCliente])
+  }, [claveBorrador, carrito, platos, frente, descuentoFijo, porcentaje, personalizado, motivoDescuento, cliente, conCliente])
   const factura = useFactura()
   const detalle = useRef<HTMLDivElement>(null)
 
@@ -254,21 +256,22 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
   const descuento = frente ? descuentoFrente(subtotal, porcentaje) : descuentoFijo
   const descuentoDeMas = descuento > subtotal
   const total = Math.max(0, subtotal - descuento)
-  // Pago híbrido: varias partes de distintos medios; la primera cobra lo que falta. El vuelto es sobre el efectivo.
-  const finales = importesFinales(partes, total, 'venta')
+  // Frente: los importes son los que entrega el cliente. Comedor: el primero completa el saldo.
+  const cobroFrente = frente ? calcularCobroFrente(partes, total) : null
+  const finales = cobroFrente?.pagos ?? importesFinales(partes, total, 'venta')
   const efectivo = finales.filter((x) => x.medio === 'efectivo').reduce((s, x) => s + x.importe, 0)
   // El descuento (o una venta de Gs. 0) pide motivo; un descuento mayor que el total no se puede (I12).
   const pideMotivo = cantidad > 0 && (descuento > 0 || total === 0)
+  const permiteMotivo = pideMotivo || (frente && personalizado)
   const ocupado = vender.enviando || estadoCliente === 'guardando'
   const problema = !cantidad ? null
     : frente && conCliente && !cliente.nombre.trim() ? 'Cliente sin nombre.'
     : descuentoDeMas ? 'El descuento no puede ser mayor que el total.'
       : !frente && pideMotivo && !motivoDescuento.trim() ? (total === 0 ? 'Una venta de Gs. 0 necesita un motivo.' : 'Escribí el motivo del descuento.')
-        : total > 0 ? faltaEnPartes(partes, total, 'venta') : null
-  const faltaEfectivo = frente && total > 0 && recibido > 0 && recibido < efectivo
+        : !frente && total > 0 ? faltaEnPartes(partes, total, 'venta') : null
   const vuelto = total > 0 && efectivo > 0 && recibido >= efectivo && recibido > 0 ? recibido - efectivo : null
 
-  const puedeConfirmar = cantidad > 0 && !ocupado && estadoCliente === 'listo' && !problema && !faltaEfectivo && (!pideMotivo || !!motivoDescuento.trim())
+  const puedeConfirmar = cantidad > 0 && !ocupado && estadoCliente === 'listo' && !problema && (cobroFrente?.valido ?? true) && (!pideMotivo || !!motivoDescuento.trim())
   const abrirCobro = () => { vender.limpiarError(); setEstadoCliente('listo'); setFacturando(true) }
   const sumar = (id: string, d: number) => {
     if (frente && d < 0 && cantidad === 1) { limpiar(); return }
@@ -294,6 +297,7 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
     setPlatos([])
     setFacturando(false)
     setPorcentaje(0)
+    setPersonalizado(false)
     setDescuentoFijo(0)
     setMotivoDescuento('')
     setRecibido(0)
@@ -302,15 +306,17 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
     setPartes([parteNueva()])
   }
   const cobrar = async () => {
+    if (!puedeConfirmar) return
     const v = await vender.ejecutar({
       items: [
         ...lineas.map((l) => ({ productoId: l.p.id, cantidad: l.n })),
         ...platos.map((x) => ({ productoId: x.productoId, pesoGramos: x.gramos })),
       ],
       descuento,
-      motivoDescuento: pideMotivo ? motivoDescuento.trim() : undefined,
-      ...(total === 0 && frente ? {} : partes.length > 1 ? { pagos: finales } : { medio: finales[0].medio, pagos: total > 0 ? finales : undefined }),
-      recibido: total > 0 && efectivo > 0 && recibido ? recibido : null,
+      motivoDescuento: permiteMotivo ? motivoDescuento.trim() || undefined : undefined,
+      medio: finales.length === 1 ? finales[0].medio : undefined,
+      pagos: total > 0 ? finales : undefined,
+      recibido: cobroFrente ? cobroFrente.recibido : total > 0 && efectivo > 0 && recibido ? recibido : null,
       clienteNombre: cliente.nombre,
       clienteRuc: cliente.ruc,
       clienteDireccion: cliente.direccion,
@@ -334,7 +340,7 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
   const motivo = frente ? (
     <label className="campo">
       <span>Motivo</span>
-      <input disabled={!pideMotivo} required={pideMotivo} value={pideMotivo ? motivoDescuento : ''} maxLength={200}
+      <input disabled={!permiteMotivo} required={pideMotivo} value={permiteMotivo ? motivoDescuento : ''} maxLength={200}
         onChange={(e) => setMotivoDescuento(e.target.value)} />
     </label>
   ) : pideMotivo && (
@@ -345,9 +351,8 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
   )
   const pago = (
     <>
-      <PartesPago partes={partes} onChange={setPartes} objetivo={total} modo="venta"
-        campoEfectivo={frente && <CampoImporte etiqueta="Monto entregado" valor={recibido} onChange={setRecibido} />} />
-      {!frente && efectivo > 0 && (
+      <PartesPago partes={partes} onChange={setPartes} objetivo={total} modo="venta" />
+      {efectivo > 0 && (
         <div className="filtros pago-datos">
           <CampoImporte etiqueta={efectivo === total ? 'Entregó (para el vuelto)' : `Entregó en efectivo (de ${gs(efectivo)})`} valor={recibido} onChange={setRecibido} />
         </div>
@@ -507,27 +512,27 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
         )}
       </div>
       </div>
-      {frente && facturando && (
+      {cobroFrente && facturando && (
         <Modal ancho="grande" titulo="Facturación" alCerrar={() => { if (!ocupado) setFacturando(false) }} mostrarCerrar={!ocupado}>
           <fieldset className="frente-cobro" disabled={ocupado}>
             <div className="frente-datos">
               <ClienteFrente punto={punto} cliente={cliente} estado={estadoCliente} setEstado={setEstadoCliente}
                 elegir={(c, con) => { setCliente(c); setConCliente(con) }} />
               <strong>Descuento</strong>
-              <DescuentoFrente porcentaje={porcentaje} cambiar={setPorcentaje} />
+              <DescuentoFrente porcentaje={porcentaje} personalizado={personalizado}
+                cambiar={(valor, libre) => { setPorcentaje(valor); setPersonalizado(libre) }} />
               {motivo}
             </div>
             <div className="frente-pago">
               <div className="frente-par suave"><span>Subtotal</span><span>{gs(subtotal)}</span></div>
               <div className="frente-par suave"><span>Descuento</span><span>{descuento > 0 && '−'}{gs(descuento)}</span></div>
               <div className="total-compra" aria-live="polite"><span>Total a cobrar</span><strong>{gs(total)}</strong></div>
-              {total > 0 && pago}
-              {total > 0 && efectivo > 0 && (
-                <div className={`frente-par vuelto${faltaEfectivo ? ' diferencia-negativa' : ''}`} aria-live="polite">
-                  <span>{faltaEfectivo ? 'Falta' : 'Vuelto'}</span>
-                  <strong>{gs(faltaEfectivo ? efectivo - recibido : vuelto ?? 0)}</strong>
-                </div>
-              )}
+              {total > 0 && <PagosFrente partes={partes} cambiar={setPartes} />}
+              <div className="frente-resumen" aria-live="polite">
+                <div className="frente-par frente-abonado"><span>Total abonado</span><strong>{gs(cobroFrente.abonado)}</strong></div>
+                <div className="frente-par vuelto"><span>Vuelto</span><strong>{gs(cobroFrente.vuelto)}</strong></div>
+                {cobroFrente.exceso && <Aviso>El pago sin efectivo supera el total.</Aviso>}
+              </div>
             </div>
             {confirmar}
           </fieldset>
