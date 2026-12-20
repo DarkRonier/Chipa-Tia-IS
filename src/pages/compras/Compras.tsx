@@ -123,6 +123,8 @@ const depositoLibre = (p: ProductoCompra, otros: RenglonForm[]) => {
   return usados.size ? p.depositosVenta?.find((d) => !usados.has(d.id))?.id ?? depositoInicial(p) : depositoInicial(p)
 }
 
+/** La unidad de medida como se muestra al cargar la factura: lo que se cuenta por unidad dice «und» (Mati, 2026-12-20). */
+export const unidadCorta = (unidad: string) => (!unidad || unidad === 'unidades' ? 'und' : unidad)
 const aCantidad = (s: string) => Number(s.replace(',', '.')) || 0
 
 /**
@@ -209,7 +211,8 @@ export function NuevaCompra() {
   const porId = useMemo(() => new Map(lista.map((p) => [p.id, p])), [lista])
   const opciones = useMemo(() => lista.map((p) => ({
     ...p,
-    detalle: [p.categoriaNombre, p.unidad !== 'unidades' ? p.unidad : null].filter(Boolean).join(' · '),
+    // Siempre con su unidad de medida (Mati, 2026-12-20): lo que se cuenta por unidad dice «und».
+    detalle: [p.categoriaNombre, unidadCorta(p.unidad)].filter(Boolean).join(' · '),
   })), [lista])
   const opcionesProveedor = useMemo(() => (proveedores.datos ?? []).map((p) => ({ ...p, codigo: p.ruc, detalle: p.telefono })), [proveedores.datos])
 
@@ -372,7 +375,7 @@ export function NuevaCompra() {
                 </label>
               ) : (
                 <Buscador
-                  className="renglon-producto" inputId={`prod-${r.clave}`} sinEtiqueta etiqueta={`Producto ${i + 1}`} opciones={opciones}
+                  className="renglon-producto" inputId={`prod-${r.clave}`} sinEtiqueta etiqueta={`Producto ${i + 1}`} opciones={opciones} alEscribir
                   elegido={opciones.find((x) => x.id === r.productoId) ?? null}
                   placeholder={ultimo && i > 0 ? 'Agregar otro producto…' : 'Buscá el producto por nombre o código…'}
                   onElegir={(x) => {
@@ -389,7 +392,7 @@ export function NuevaCompra() {
                   <input id={`cant-${r.clave}`} inputMode="decimal" value={r.cantidad} placeholder={r.libre ? '1' : '0'} disabled={!usado(r)}
                     onChange={(e) => cambiar(r.clave, { cantidad: e.target.value })}
                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); enfocar(`precio-${r.clave}`) } }} />
-                  {p && p.unidad !== 'unidades' && <span className="sufijo">{p.unidad}</span>}
+                  {p && <span className="sufijo">{unidadCorta(p.unidad)}</span>}
                 </span>
               </label>
               <label className="campo renglon-precio">
