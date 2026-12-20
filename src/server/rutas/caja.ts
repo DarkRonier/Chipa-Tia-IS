@@ -474,6 +474,8 @@ export interface FilaProductoVenta {
   /** 0 = esta caja no lo vende nunca (la del frente no vende lo que se cobra por kilo). */
   en_esta_caja: number
   categoria: string | null
+  categoria_id: string | null
+  imagen_clave: string | null
   stock: number
 }
 
@@ -489,7 +491,7 @@ const columnaPrecio = (tipo: TipoPunto) => (tipo === 'comedor' ? 'p.precio_comed
 const sqlProductoVenta = (tipo: TipoPunto) => `SELECT p.id, p.codigo, p.nombre, p.sector, s.nombre AS sector_nombre, ${columnaPrecio(tipo)} AS precio_venta, p.iva, p.activo, s.con_lotes, p.sin_stock, p.por_kilo,
     ${depositoDeVenta(tipo)} AS deposito_id,
     ${tipo === 'comedor' ? '1' : 'p.por_kilo = 0'} AS en_esta_caja,
-    (SELECT nombre FROM categorias WHERE id = p.categoria_id) AS categoria,
+    p.categoria_id, p.imagen_clave, (SELECT nombre FROM categorias WHERE id = p.categoria_id) AS categoria,
     COALESCE((SELECT SUM(m.cantidad) FROM movimientos m WHERE m.sector = p.sector AND m.producto_id = p.id AND m.deposito_id = ${depositoDeVenta(tipo)}), 0) AS stock
   FROM productos p JOIN sectores s ON s.id = p.sector`
 
@@ -627,10 +629,39 @@ rutasCaja.get('/ventas/productos', requiere('ventas.registrar'), async (c) => {
   )
   return c.json<ProductoVenta[]>(filas.map((f) => ({
     id: f.id, codigo: f.codigo, nombre: f.nombre, sector: f.sector, sectorNombre: f.sector_nombre, precio: f.precio_venta!, iva: f.iva,
-    stock: f.stock,
+    categoriaId: f.categoria_id, imagen: f.imagen_clave, stock: f.stock,
     sinStock: !!f.sin_stock,
     porKilo: !!f.por_kilo,
   })))
+})
+
+// No hay padrón de clientes: sugerir los datos de la última venta válida de cada RUC en este punto.
+// POST para no dejar nombres ni documentos en la URL. SQLite solo pasa a minúsculas las letras ASCII.
+const nombreBuscable = [...'áéíóúüñÁÉÍÓÚÜÑ'].reduce((sql, letra) =>
+  `replace(${sql}, '${letra}', '${letra.normalize('NFD')[0]}')`, 'v.cliente_nombre')
+
+rutasCaja.post('/ventas/clientes', requiere('ventas.registrar'), async (c) => {
+  const punto = await puntoDelPedido(c)
+  if (punto.tipo !== 'frente') throw prohibido('La búsqueda es para la caja del frente.')
+  const buscar = textoOpcional((await cuerpo(c)).buscar, 'La búsqueda', 150) ?? ''
+  const palabras = buscar.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[.\-]/g, '').split(/\s+/).filter(Boolean)
+  if (palabras.join('').length < 2) return c.json([])
+  const clientes = await todas<ReturnType<typeof leerCliente>>(c.env.DB, `
+    WITH datos AS (
+      SELECT v.cliente_nombre AS nombre, v.cliente_ruc AS ruc, v.cliente_direccion AS direccion,
+        v.numero, lower(${nombreBuscable}) AS nombre_busca,
+        replace(replace(replace(v.cliente_ruc, '-', ''), '.', ''), ' ', '') AS documento
+      FROM ventas v JOIN cajas k ON k.id = v.caja_id
+      WHERE k.punto = ? AND v.anulada_en IS NULL AND v.cliente_nombre <> ''
+        AND (lower(v.cliente_nombre) <> 'varios' OR v.cliente_ruc <> '')
+    ), ultimos AS (
+      SELECT *, row_number() OVER (PARTITION BY coalesce(nullif(documento, ''), 'nombre:' || nombre || direccion) ORDER BY numero DESC) AS fila
+      FROM datos
+    )
+    SELECT nombre, ruc, direccion FROM ultimos WHERE fila = 1
+      AND ${palabras.map(() => "instr(nombre_busca || ' ' || documento, ?) > 0").join(' AND ')}
+    ORDER BY numero DESC LIMIT 12`, punto.id, ...palabras)
+  return c.json(clientes)
 })
 
 interface FilaVenta {

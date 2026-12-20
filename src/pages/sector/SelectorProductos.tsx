@@ -7,13 +7,15 @@ import { normalizar } from '../../components/Buscador'
 
 export type ProductoSelector = Pick<Producto, 'id' | 'nombre' | 'imagen' | 'codigo' | 'categoriaId'>
 
-/** Mismo selector en producción y salidas. Solo ENTRA permite elegir lotes de insumos. */
-export default function SelectorProductos<T extends ProductoSelector>({ categorias, productos, elegir, marca, detalle, bloqueado, lotes }: {
+/** Mismo selector en producción, salidas y caja del frente. Solo ENTRA permite elegir lotes de insumos. */
+export default function SelectorProductos<T extends ProductoSelector>({ categorias, productos, elegir, marca, detalle, bloqueado, lotes, buscarGlobal }: {
   categorias: Categoria[]
   productos: T[]
   elegir: (p: T) => void
   marca: (id: string) => string | null
   detalle?: (p: T) => string
+  /** Caja: permite escanear también antes de entrar en una categoría. */
+  buscarGlobal?: (lista: T[], texto: string) => T[]
   bloqueado?: (p: T) => boolean
   lotes?: { categoria: string; cantidad: number; mostrar: (buscar: string) => ReactNode }
 }) {
@@ -21,9 +23,20 @@ export default function SelectorProductos<T extends ProductoSelector>({ categori
   const [buscar, setBuscar] = useState('')
   const otros = categorias.find((c) => c.sistema)?.id
   const enCategoria = (id: string) => productos.filter((p) => (p.categoriaId ?? otros) === id)
-  if (!categoria) return (
+  const nombre = categorias.find((c) => c.id === categoria)?.nombre
+  const enInicio = !categoria || (buscarGlobal && !nombre)
+  const lupa = (
+    <label className="prod-selector-busqueda">
+      <Icono nombre="buscar" />
+      <input type="search" placeholder={buscarGlobal ? 'Nombre o código…' : 'Buscar por nombre'}
+        aria-label={categoria ? `Buscar en ${nombre}` : 'Buscar por nombre o código'} value={buscar} onChange={(e) => setBuscar(e.target.value)}
+        onKeyDown={(e) => { if (buscarGlobal && e.key === 'Enter') { e.preventDefault(); e.currentTarget.select() } }} />
+    </label>
+  )
+  if (enInicio && !(buscarGlobal && buscar.trim())) return (
     <>
       <h2 className="prod-selector-titulo">Elegí una categoría</h2>
+      {buscarGlobal && lupa}
       <div className="prod-selector-cuerpo">
         <div className="prod-cuadros">
           {categorias.filter((c) => c.activo).map((c) => {
@@ -40,22 +53,19 @@ export default function SelectorProductos<T extends ProductoSelector>({ categori
       </div>
     </>
   )
-  const nombre = categorias.find((c) => c.id === categoria)?.nombre
-  const todos = enCategoria(categoria)
+  const todos = categoria && !enInicio ? enCategoria(categoria) : productos
   const texto = normalizar(buscar)
-  const visibles = todos.filter((p) => normalizar(p.nombre).includes(texto) || normalizar(p.codigo).includes(texto))
+  const visibles = buscarGlobal ? buscarGlobal(todos, buscar)
+    : todos.filter((p) => normalizar(p.nombre).includes(texto) || normalizar(p.codigo).includes(texto))
   return (
     <>
       <div className="prod-selector-titulo">
-        <BotonIcono icono="volver" texto="Volver a las categorías" palabra="Categorías" onClick={() => setCategoria(null)} />
-        <h2>{nombre}</h2>
+        <BotonIcono icono="volver" texto="Volver a las categorías" palabra="Categorías" onClick={() => { setCategoria(null); setBuscar('') }} />
+        <h2>{nombre ?? 'Productos'}</h2>
       </div>
-      <label className="prod-lupa">
-        <Icono nombre="buscar" />
-        <input type="search" placeholder="Buscar por nombre" aria-label={`Buscar en ${nombre}`} value={buscar} onChange={(e) => setBuscar(e.target.value)} />
-      </label>
+      {lupa}
       <div className="prod-selector-cuerpo">
-        {lotes?.categoria === categoria ? lotes.mostrar(buscar) : !todos.length ? (
+        {lotes && lotes.categoria === categoria ? lotes.mostrar(buscar) : !todos.length ? (
           <p className="suave">Esta categoría no tiene productos para este sector.</p>
         ) : !visibles.length ? <p className="suave">Ningún producto coincide con “{buscar.trim()}”.</p> : (
           <div className="prod-cuadros">

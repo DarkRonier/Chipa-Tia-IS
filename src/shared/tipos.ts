@@ -1096,6 +1096,8 @@ export interface Caja {
 // ---------- Ventas (M11) y factura (M12) ----------
 
 export interface ProductoVenta {
+  categoriaId: string | null
+  imagen: string | null
   id: string
   codigo: string
   nombre: string
