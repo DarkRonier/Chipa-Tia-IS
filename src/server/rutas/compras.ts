@@ -18,7 +18,7 @@ import { puede } from '../../shared/permisos'
 import {
   DEPOSITO, MEDIOS_PAGO, NOMBRE_MEDIO_PAGO, describirParte,
   type Compra, type CompraItem, type CuentaProveedor, type DepositoCompra, type EstadoCompra, type MedioPago, type PagoProveedor, type PartePago, type ProductoCompra,
-  type Proveedor, type ReporteCompras, type SectorId, type TipoProducto,
+  type CompraOperativa, type CompraVisible, type Proveedor, type ReporteCompras, type SectorId, type TipoProducto,
 } from '../../shared/tipos'
 import { sentenciaAuditoria, sentenciaAuditoriaSi } from '../auditoria'
 import { ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
@@ -506,11 +506,22 @@ async function leerPagos(base: BaseD1, where: string, ...params: ValorSQL[]): Pr
   return (await todas<FilaPago>(base, `${SQL_PAGO} ${where} ORDER BY g.dia_pago DESC, g.fecha DESC`, ...params)).map(aPago)
 }
 
+/** Lista explícita: un campo financiero nuevo no debe llegar al sector por defecto. */
+function sinPagos(c: Compra): CompraOperativa {
+  return {
+    id: c.id, proveedorId: c.proveedorId, proveedorNombre: c.proveedorNombre, sector: c.sector,
+    comprobante: c.comprobante, diaCompra: c.diaCompra, total: c.total, nota: c.nota,
+    usuarioId: c.usuarioId, usuarioNombre: c.usuarioNombre, fecha: c.fecha, items: c.items,
+    anuladaEn: c.anuladaEn, anuladaPorNombre: c.anuladaPorNombre, motivoAnulacion: c.motivoAnulacion,
+  }
+}
+
 /** Detalle de una compra. Un sector solo ve las que cargó; los pagos, solo quien los marca. */
-async function compraVisible(base: BaseD1, u: UsuarioSesion, id: string): Promise<Compra> {
+async function compraVisible(base: BaseD1, u: UsuarioSesion, id: string): Promise<CompraVisible> {
   const [compra] = await leerCompras(base, { ids: [id] })
   if (!compra || (u.sector && compra.sector !== u.sector)) throw noEncontrado('No se encontró esa compra.')
-  if (puede(u, 'compras.pagar')) compra.pagos = await leerPagos(base, 'WHERE g.compra_id = ?', id)
+  if (!puede(u, 'compras.pagar')) return sinPagos(compra)
+  compra.pagos = await leerPagos(base, 'WHERE g.compra_id = ?', id)
   return compra
 }
 
@@ -523,6 +534,8 @@ rutasCompras.get('/compras', requiere('compras.registrar'), async (c) => {
   const hasta = diaOpcional(q.hasta, 'La fecha hasta')
   if (desde && hasta && desde > hasta) throw invalido('La fecha desde no puede ser posterior a la fecha hasta.')
   const estados = (q.estado ?? '').split(',').map((e) => e.trim()).filter(Boolean)
+  const conPagos = puede(u, 'compras.pagar')
+  if (estados.length && !conPagos) throw prohibido('No podés filtrar compras por estado de pago.')
   if (!estados.every((e) => (ESTADOS as string[]).includes(e))) throw invalido('El estado no es válido.')
   let sector: SectorId | null = null
   if (u.sector) {
@@ -533,11 +546,12 @@ rutasCompras.get('/compras', requiere('compras.registrar'), async (c) => {
     sector = q.sector
   }
   const proveedor = vacio(q.proveedor) ? null : texto(q.proveedor, 'el proveedor', { max: 100 })
-  return c.json<Compra[]>(await leerCompras(db(c), { sector, desde, hasta, proveedor, estados: estados as EstadoCompra[] }))
+  const compras = await leerCompras(db(c), { sector, desde, hasta, proveedor, estados: estados as EstadoCompra[] })
+  return c.json<CompraVisible[]>(conPagos ? compras : compras.map(sinPagos))
 })
 
 rutasCompras.get('/compras/:id', requiere('compras.registrar'), async (c) => {
-  return c.json<Compra>(await compraVisible(db(c), c.get('usuario'), c.req.param('id')))
+  return c.json(await compraVisible(db(c), c.get('usuario'), c.req.param('id')))
 })
 
 // ---------- Cargar una compra ----------
@@ -777,7 +791,7 @@ rutasCompras.post('/compras', requiere('compras.registrar'), async (c) => {
     if (esLoteProveedorRepetido(e)) throw loteProveedorRepetido()
     throw e
   }
-  return c.json<Compra>(await compraVisible(base, u, id))
+  return c.json(await compraVisible(base, u, id))
 })
 
 // ---------- Pagos ----------
@@ -816,7 +830,7 @@ rutasCompras.post('/compras/:id/pagos', requiere('compras.pagar', SOLO_PAGOS), a
     if (esPagoExcedido(e)) throw conflicto('pago_excede_saldo', 'Ese pago supera lo que falta pagar. Recargá la página: puede que otro pago se haya cargado recién.')
     throw e
   }
-  return c.json<Compra>(await compraVisible(base, u, compra.id))
+  return c.json(await compraVisible(base, u, compra.id))
 })
 
 rutasCompras.post('/pagos-proveedor/:id/anular', requiere('compras.pagar', SOLO_PAGOS), async (c) => {
@@ -838,7 +852,7 @@ rutasCompras.post('/pagos-proveedor/:id/anular', requiere('compras.pagar', SOLO_
     ...(await sentenciasAnularMovimientoCaja(base, cajaMov?.caja_movimiento_id ?? null, u.id, fecha)),
   ])
   if (resultados[1].meta.changes === 0) throw conflicto('pago_anulado', 'Ese pago ya está anulado.')
-  return c.json<Compra>(await compraVisible(base, u, pago.compraId))
+  return c.json(await compraVisible(base, u, pago.compraId))
 })
 
 // ---------- Anular una compra ----------
@@ -876,7 +890,7 @@ rutasCompras.post('/compras/:id/anular', requiere('compras.pagar', 'Las compras 
       'No se puede anular: ya se usó parte de lo comprado y el stock quedaría en negativo. Corregí el stock con un ajuste y después anulá la compra.',
     )
   }
-  return c.json<Compra>(await compraVisible(base, u, compra.id))
+  return c.json(await compraVisible(base, u, compra.id))
 })
 
 // ---------- Avisos de vencimiento ----------

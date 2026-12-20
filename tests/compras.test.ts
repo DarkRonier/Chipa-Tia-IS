@@ -101,7 +101,7 @@ describe('proveedores', () => {
 })
 
 describe('compras de un sector', () => {
-  it('Cocina compra gaseosas (Bebidas habilitada): suma al stock de Cocina y queda pendiente', async () => {
+  it('Cocina compra gaseosas (Bebidas habilitada): suma al stock sin revelar el pago', async () => {
     const { p, cocina, gaseosa, proveedor } = await escenario()
     const productos = await p.pedir<ProductoCompra[]>(cocina, 'GET', '/compras/productos')
     expect(productos.body.map((x) => x.id)).toEqual([gaseosa.id])
@@ -109,12 +109,43 @@ describe('compras de un sector', () => {
       proveedorId: proveedor.id, comprobante: '001-001-0000123', items: [{ productoId: gaseosa.id, cantidad: 24, precioUnitario: 5000 }],
     })
     expect(r.status).toBe(200)
-    expect(r.body).toMatchObject({ sector: 'cocina', total: 120_000, pagado: 0, saldo: 120_000, estado: 'pendiente' })
-    expect(r.body.pagos).toBeUndefined()
+    expect(r.body).toMatchObject({ sector: 'cocina', total: 120_000 })
+    for (const campo of ['estado', 'pagado', 'saldo', 'vencida', 'vencimiento', 'pagos']) expect(r.body).not.toHaveProperty(campo)
     expect((await stockDe(p, cocina, 'cocina', gaseosa.id))?.total).toBe(24)
     const movs = await p.pedir<Movimiento[]>(cocina, 'GET', '/movimientos?tipo=compra')
     expect(movs.body).toHaveLength(1)
     expect(movs.body[0]).toMatchObject({ tipo: 'compra', cantidad: 24, productoId: gaseosa.id })
+  })
+
+  it('la misma compra se ve igual en producción antes, durante y después del pago', async () => {
+    const { p, cocina, sup, admin, gaseosa, proveedor } = await escenario()
+    const ayer = sumarDias(diaPY(), -1)
+    const compra = (await p.pedir<Compra>(cocina, 'POST', '/compras', {
+      proveedorId: proveedor.id, diaCompra: ayer, vencimiento: ayer,
+      items: [{ productoId: gaseosa.id, cantidad: 2, precioUnitario: 5000 }],
+    })).body
+    const ruta = `/compras/${compra.id}`
+    const comprobar = async (estado: string, pagado: number) => {
+      expect((await p.pedir(cocina, 'GET', ruta)).body).toEqual(compra)
+      expect((await p.pedir(cocina, 'GET', `/compras?proveedor=${proveedor.id}`)).body).toEqual([compra])
+      for (const usuario of [admin, sup]) {
+        const datos = { id: compra.id, estado, pagado, saldo: 10_000 - pagado, vencida: pagado < 10_000 }
+        expect((await p.pedir(usuario, 'GET', ruta)).body).toMatchObject({ ...datos, pagos: expect.any(Array) })
+        expect((await p.pedir(usuario, 'GET', `/compras?estado=${estado}`)).body).toMatchObject([datos])
+      }
+    }
+    await comprobar('pendiente', 0)
+    expect((await p.pedir(sup, 'POST', `${ruta}/pagos`, { importe: 4000, medio: 'efectivo' })).status).toBe(200)
+    await comprobar('parcial', 4000)
+    expect((await p.pedir(admin, 'POST', `${ruta}/pagos`, { total: true, medio: 'efectivo' })).status).toBe(200)
+    await comprobar('pagada', 10_000)
+  })
+
+  it('no se pueden deducir pagos aplicando filtros de estado desde producción', async () => {
+    const { p, cocina } = await escenario()
+    for (const estado of ['pagada', 'pendiente', 'parcial', 'pendiente,parcial']) {
+      expect((await p.pedir(cocina, 'GET', `/compras?estado=${estado}`)).status).toBe(403)
+    }
   })
 
   it('no puede comprar de categorías no habilitadas, de otro sector, sin categoría ni texto libre, ni marcar pagos', async () => {
@@ -260,7 +291,8 @@ describe('compras del supervisor, pagos parciales y saldos', () => {
     const { p, sup, cocina, gaseosa } = await escenario()
     const c = await p.pedir<Compra>(cocina, 'POST', '/compras', { items: [{ productoId: gaseosa.id, cantidad: 30, precioUnitario: 1000 }] })
     expect(c.status).toBe(200)
-    expect(c.body).toMatchObject({ proveedorId: 'prov-sin-nombre', proveedorNombre: 'Sin nombre', comprobante: '', estado: 'pendiente' })
+    expect(c.body).toMatchObject({ proveedorId: 'prov-sin-nombre', proveedorNombre: 'Sin nombre', comprobante: '' })
+    expect(c.body).not.toHaveProperty('estado')
     const pendientes = (await p.pedir<Compra[]>(sup, 'GET', '/compras?estado=pendiente,parcial')).body
     expect(pendientes.map((x) => x.id)).toContain(c.body.id)
     const pagada = await p.pedir<Compra>(sup, 'POST', `/compras/${c.body.id}/pagos`, { total: true, medio: 'efectivo' })

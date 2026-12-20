@@ -930,6 +930,12 @@ export interface Compra {
   pagos?: PagoProveedor[]
 }
 
+/** Recepción y stock, sin información del pago al proveedor. */
+export type CompraOperativa = Pick<Compra,
+  'id' | 'proveedorId' | 'proveedorNombre' | 'sector' | 'comprobante' | 'diaCompra' | 'total' | 'nota' |
+  'usuarioId' | 'usuarioNombre' | 'fecha' | 'items' | 'anuladaEn' | 'anuladaPorNombre' | 'motivoAnulacion'>
+export type CompraVisible = CompraOperativa | Compra
+
 export interface PedidoCompraItem {
   productoId?: string | null
   detalle?: string | null

@@ -366,6 +366,10 @@ Cada renglón con producto suma a su stock (movimiento `compra`, en el sector de
 depósito; si ya salió de ahí, `409 stock_insuficiente`.
 Lo pagado nunca supera el total (trigger `pagos_proveedor_sin_exceso`). Importes en guaraníes enteros.
 
+Sin `compras.pagar`, la creación, el listado y el detalle devuelven `CompraOperativa`: no incluyen `estado`,
+`pagado`, `saldo`, `vencida`, `vencimiento` del pago ni `pagos`. El filtro `estado` devuelve 403. Se conservan
+los importes de la compra, las anulaciones de stock y los vencimientos de los lotes de cada renglón.
+
 | Método | Ruta | Cuerpo / consulta | Respuesta |
 |---|---|---|---|
 | GET | `/categorias` | `?todos` (admin/supervisor) | `Categoria[]` |
