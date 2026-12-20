@@ -25,7 +25,7 @@ import {
   type PuntoCaja, type PuntoVenta, type SectorId, type TipoPunto, type TalonarioId, type TotalesMedio, type UsoFactura, type UsosFactura, type Venta, type VentaItem,
 } from '../../shared/tipos'
 import { sentenciaAuditoria } from '../auditoria'
-import { ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
+import { ahora, ejecutar, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1, UsuarioSesion, ValorSQL } from '../entorno'
 import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
 import { sqlMovimientoDelSector } from '../productosDelSector'
@@ -635,32 +635,61 @@ rutasCaja.get('/ventas/productos', requiere('ventas.registrar'), async (c) => {
   })))
 })
 
-// No hay padrón de clientes: sugerir los datos de la última venta válida de cada RUC en este punto.
-// POST para no dejar nombres ni documentos en la URL. SQLite solo pasa a minúsculas las letras ASCII.
+async function puntoClientes(c: Context<Entorno>) {
+  const punto = await puntoDelPedido(c)
+  if (punto.tipo !== 'frente' || !punto.activo) throw prohibido('Solo para cajas del frente activas.')
+  return punto.id
+}
+
+const documentoVenta = "replace(replace(replace(v.cliente_ruc, '-', ''), '.', ''), ' ', '')"
+
+rutasCaja.post('/ventas/clientes/nuevo', requiere('ventas.registrar'), async (c) => {
+  const punto = await puntoClientes(c)
+  const b = await cuerpo(c)
+  const nombre = texto(b.nombre, 'el nombre', { max: 120 })
+  const ruc = texto(b.ruc, 'el RUC o CI', { max: 30 })
+  const documento = ruc.replace(/[. -]/g, '')
+  if (!/^\d+$/.test(documento)) throw invalido('RUC o CI inválido.')
+  if (documento === '1') throw conflicto('documento_reservado', 'El RUC 1 está reservado para Varios.')
+  // Una sola operación: también se consideran los clientes anteriores al padrón, sin tocar las ventas.
+  const resultado = await ejecutar(c.env.DB, `
+    INSERT INTO clientes (documento, nombre, ruc, punto, usuario_id, creado_en)
+    SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
+      SELECT 1 FROM ventas v JOIN cajas k ON k.id = v.caja_id
+      JOIN puntos_venta p ON p.id = k.punto
+      WHERE p.tipo = 'frente' AND v.anulada_en IS NULL AND v.cliente_nombre <> '' AND ${documentoVenta} = ?
+    ) ON CONFLICT(documento) DO NOTHING`,
+    documento, nombre, ruc, punto, c.get('usuario').id, ahora().fecha, documento)
+  if (!resultado.meta.changes) throw conflicto('cliente_duplicado', 'El RUC o CI ya está registrado.')
+  return c.json({ nombre, ruc, direccion: '' })
+})
+
+// POST para no dejar documentos en la URL. SQLite solo pasa a minúsculas las letras ASCII.
 const nombreBuscable = [...'áéíóúüñÁÉÍÓÚÜÑ'].reduce((sql, letra) =>
-  `replace(${sql}, '${letra}', '${letra.normalize('NFD')[0]}')`, 'v.cliente_nombre')
+  `replace(${sql}, '${letra}', '${letra.normalize('NFD')[0]}')`, 'nombre')
 
 rutasCaja.post('/ventas/clientes', requiere('ventas.registrar'), async (c) => {
-  const punto = await puntoDelPedido(c)
-  if (punto.tipo !== 'frente') throw prohibido('La búsqueda es para la caja del frente.')
+  const punto = await puntoClientes(c)
   const buscar = textoOpcional((await cuerpo(c)).buscar, 'La búsqueda', 150) ?? ''
   const palabras = buscar.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[.\-]/g, '').split(/\s+/).filter(Boolean)
   if (palabras.join('').length < 2) return c.json([])
   const clientes = await todas<ReturnType<typeof leerCliente>>(c.env.DB, `
     WITH datos AS (
-      SELECT v.cliente_nombre AS nombre, v.cliente_ruc AS ruc, v.cliente_direccion AS direccion,
-        v.numero, lower(${nombreBuscable}) AS nombre_busca,
-        replace(replace(replace(v.cliente_ruc, '-', ''), '.', ''), ' ', '') AS documento
+      SELECT nombre, ruc, '' AS direccion, documento, 1 AS registrado, 0 AS numero FROM clientes WHERE punto = ?
+      UNION ALL
+      SELECT v.cliente_nombre, v.cliente_ruc, v.cliente_direccion, ${documentoVenta}, 0, v.numero
       FROM ventas v JOIN cajas k ON k.id = v.caja_id
       WHERE k.punto = ? AND v.anulada_en IS NULL AND v.cliente_nombre <> ''
         AND (lower(v.cliente_nombre) <> 'varios' OR v.cliente_ruc <> '')
     ), ultimos AS (
-      SELECT *, row_number() OVER (PARTITION BY coalesce(nullif(documento, ''), 'nombre:' || nombre || direccion) ORDER BY numero DESC) AS fila
-      FROM datos
+      SELECT *, lower(${nombreBuscable}) AS nombre_busca, row_number() OVER (
+        PARTITION BY coalesce(nullif(documento, ''), 'nombre:' || nombre || direccion)
+        ORDER BY registrado DESC, numero DESC
+      ) AS fila FROM datos
     )
-    SELECT nombre, ruc, direccion FROM ultimos WHERE fila = 1
+    SELECT nombre, ruc, direccion FROM ultimos WHERE fila = 1 AND documento <> '1'
       AND ${palabras.map(() => "instr(nombre_busca || ' ' || documento, ?) > 0").join(' AND ')}
-    ORDER BY numero DESC LIMIT 12`, punto.id, ...palabras)
+    ORDER BY registrado DESC, numero DESC, nombre LIMIT 12`, punto, punto, ...palabras)
   return c.json(clientes)
 })
 

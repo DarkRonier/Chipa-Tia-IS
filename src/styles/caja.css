@@ -31,36 +31,68 @@
 .pos-frente .pos-carrito { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr auto; gap: 0; box-shadow: none; font-variant-numeric: tabular-nums; }
 .pos-frente h2 { margin: 0; }
 .pos-frente .carrito { align-content: start; gap: 0; min-height: 0; overflow-y: auto; }
-.pos-frente .linea-carrito { grid-template-columns: minmax(0, 1fr) 7.5rem 6rem; padding: 0.65rem 0; border-bottom: 1px solid var(--borde); overflow-wrap: anywhere; }
+.pos-frente .linea-carrito { grid-template-columns: minmax(0, 1fr) 9.75rem 5.5rem; padding: 0.65rem 0; border-bottom: 1px solid var(--borde); overflow-wrap: anywhere; }
 .pos-frente .linea-carrito > :nth-child(2) { justify-content: center; text-align: center; }
 .pos-frente .linea-carrito > :last-child { text-align: right; }
 .pos-frente .cantidad-carrito button { cursor: pointer; }
+.pos-frente .frente-cantidad { min-width: 0; width: 4.25rem; min-height: 40px; padding: 0.25rem; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
 .frente-columnas { margin-top: 0.6rem; }
 .frente-pie { display: grid; gap: 0.65rem; padding-top: 0.8rem; border-top: 2px dashed var(--borde); }
 .frente-pie .btn-primario { margin: 0; width: 100%; font-size: 1.15rem; }
 .frente-cobro, .frente-datos, .frente-pago, .frente-cliente, .frente-descuento { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
 .frente-cobro { margin: 0; padding: 0; min-width: 0; border: 0; gap: 0.85rem; }
 .frente-cobro :is(.chips, .fila-acciones, .vuelto, .filtros, .btn-primario, .btn-secundario) { margin: 0; }
+.modal.modal-grande:has(.frente-cobro) { width: min(850px, calc(100vw - 2rem)); }
+.frente-cobro :is(input, select, .campo) { min-width: 0; }
+.frente-cobro input:disabled { background: var(--discreto-fondo); color: var(--discreto-texto); -webkit-text-fill-color: currentColor; opacity: 1; }
+.frente-cobro input:enabled { background: var(--superficie); }
+.frente-identidad { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0.65rem; }
+.frente-cliente > .frente-par > strong { margin-right: auto; }
+.frente-cliente .btn-discreto { font-size: 0.9rem; min-height: 40px; padding-inline: 0.5rem; }
+.frente-alta { display: flex; align-items: center; gap: 0.5rem; justify-content: flex-end; }
+.frente-alta .error { margin: 0; font-size: 0.9rem; }
+.frente-alta .btn-primario { width: auto; min-height: 40px; padding-block: 0.35rem; }
+.frente-buscar { position: relative; }
+.frente-descuento { grid-template-columns: minmax(0, 1fr) 6rem; align-items: center; }
+.frente-descuento .campo input { text-align: right; }
+.frente-pago { font-variant-numeric: tabular-nums; }
+.frente-pago .vuelto { border-top: 1px solid var(--borde); padding-top: 0.75rem; }
+.frente-pago .vuelto strong { font-size: 1.25rem; }
+.frente-pago input[inputmode="numeric"] { text-align: right; }
+.frente-pago .partes-pie { justify-content: flex-end; }
+.frente-cobro .fila-acciones { flex-direction: row-reverse; }
+.frente-cobro .fila-acciones > button { flex: 1; padding-inline: 0.5rem; }
 .frente-cobro .chip { min-height: 42px; }
 .frente-cobro .total-compra { border-top: 1px dashed var(--borde); padding-top: 0.75rem; flex-wrap: wrap; }
-.frente-cobro .fila-acciones > button { flex: 1 1 auto; width: auto; }
 .frente-cobro .fila-acciones { position: sticky; bottom: -1.25rem; padding: 0.6rem 0 1.25rem; margin-bottom: -1.25rem; border-top: 1px solid var(--borde); background: var(--superficie); }
 .frente-cobro .chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .frente-cobro .chip { padding-inline: 0.2rem; }
 @media (min-width: 700px) {
   .frente-cobro { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 0.75rem 1.5rem; }
   .frente-cobro > :is(p, .fila-acciones) { grid-column: 1 / -1; margin: 0; }
-  .frente-cobro .parte-pago:not(.con-borde) { grid-template-columns: minmax(0, 1fr); }
-  .frente-cobro .total-compra { border: none; padding: 0; }
+  .frente-cobro .frente-pago { border-left: 1px solid var(--borde); padding-left: 1.25rem; gap: 1rem; }
   .frente-cobro .fila-acciones { padding-bottom: 0.6rem; bottom: -0.6rem; }
 }
-.frente-resultados { max-height: 11rem; overflow-y: auto; font-size: 0.95rem; }
+.frente-resultados {
+  position: absolute; top: 100%; left: 0; right: 0; z-index: 2; max-height: 11rem; overflow-y: auto;
+  border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); box-shadow: var(--sombra); padding: 0.4rem; font-size: 0.95rem;
+}
 .frente-resultados button { width: 100%; min-height: 46px; border: none; border-bottom: 1px solid var(--borde); padding: 0.5rem; color: var(--texto); background: var(--fondo); cursor: pointer; }
 .frente-resultados button:hover { background: var(--marca-claro); }
 @media (min-width: 900px) {
   .pos-frente { grid-template-columns: minmax(0, 3fr) minmax(390px, 2fr); align-items: stretch; }
   .pos-frente .pos-carrito, .frente-selector { height: max(460px, calc(100dvh - 10rem)); }
   .frente-selector .prod-selector-cuerpo { max-height: none; }
+}
+@media (max-width: 560px) {
+  .modal.modal-grande:has(.frente-cobro) { width: 100vw; }
+  .frente-cobro .fila-acciones > button { font-size: 0.92rem; }
+  .frente-descuento { grid-template-columns: minmax(0, 1fr) 5.5rem; }
+  .frente-cobro .chip { font-size: 0.83rem; }
+}
+@media (max-width: 365px), (min-width: 700px) and (max-width: 755px) {
+  .frente-descuento { grid-template-columns: minmax(0, 1fr); }
+  .frente-descuento .campo { grid-template-columns: 1fr 5.5rem; align-items: center; }
 }
 @media (max-width: 500px) {
   .pos-frente .linea-carrito { grid-template-columns: minmax(0, 1fr) auto; }

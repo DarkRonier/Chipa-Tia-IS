@@ -10,7 +10,7 @@ import { useSearchParams } from 'react-router-dom'
 import { ErrorDeApi, post } from '../../cliente/api'
 import { claveBorradorVenta, descuentoFrente, guardarBorradorVenta, leerBorradorVenta, type PlatoVenta } from '../../cliente/borrador-venta'
 import Modal from '../../components/Modal'
-import { CatalogoFrente, ClienteFrente, DescuentoFrente, varios } from './VentaFrente'
+import { CantidadFrente, CatalogoFrente, ClienteFrente, DescuentoFrente, varios, type EstadoCliente } from './VentaFrente'
 import { buscarEnCaja } from '../../cliente/productos'
 import { usePuntos } from '../../cliente/catalogo'
 import { nombreArchivoReporte } from '../../cliente/imprimir'
@@ -218,7 +218,7 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
   const frente = tipoDePunto(punto) === 'frente'
   const [revision, setRevision] = useState(0)
   const [facturando, setFacturando] = useState(false)
-  const [buscarCliente, setBuscarCliente] = useState('')
+  const [estadoCliente, setEstadoCliente] = useState<EstadoCliente>('listo')
   const [porcentaje, setPorcentaje] = useState(borrador?.porcentaje ?? 0)
   const [descuentoFijo, setDescuentoFijo] = useState(borrador?.descuento ?? 0)
   const [motivoDescuento, setMotivoDescuento] = useState(borrador?.motivoDescuento ?? '')
@@ -259,15 +259,17 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
   const efectivo = finales.filter((x) => x.medio === 'efectivo').reduce((s, x) => s + x.importe, 0)
   // El descuento (o una venta de Gs. 0) pide motivo; un descuento mayor que el total no se puede (I12).
   const pideMotivo = cantidad > 0 && (descuento > 0 || total === 0)
+  const ocupado = vender.enviando || estadoCliente === 'guardando'
   const problema = !cantidad ? null
-    : frente && buscarCliente.trim() ? 'Elegí un cliente o borrá la búsqueda para continuar.'
-    : frente && conCliente && !cliente.nombre.trim() ? 'Escribí el nombre del cliente o usá Varios.'
+    : frente && conCliente && !cliente.nombre.trim() ? 'Cliente sin nombre.'
     : descuentoDeMas ? 'El descuento no puede ser mayor que el total.'
-      : pideMotivo && !motivoDescuento.trim() ? (total === 0 ? 'Una venta de Gs. 0 necesita un motivo.' : 'Escribí el motivo del descuento.')
+      : !frente && pideMotivo && !motivoDescuento.trim() ? (total === 0 ? 'Una venta de Gs. 0 necesita un motivo.' : 'Escribí el motivo del descuento.')
         : total > 0 ? faltaEnPartes(partes, total, 'venta') : null
+  const faltaEfectivo = frente && total > 0 && recibido > 0 && recibido < efectivo
   const vuelto = total > 0 && efectivo > 0 && recibido >= efectivo && recibido > 0 ? recibido - efectivo : null
 
-  const abrirCobro = () => { vender.limpiarError(); setBuscarCliente(''); setFacturando(true) }
+  const puedeConfirmar = cantidad > 0 && !ocupado && estadoCliente === 'listo' && !problema && !faltaEfectivo && (!pideMotivo || !!motivoDescuento.trim())
+  const abrirCobro = () => { vender.limpiarError(); setEstadoCliente('listo'); setFacturando(true) }
   const sumar = (id: string, d: number) => {
     if (frente && d < 0 && cantidad === 1) { limpiar(); return }
     setHecha(null)
@@ -275,7 +277,7 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
       const m = new Map(c)
       const n = (m.get(id) ?? 0) + d
       if (n <= 0) m.delete(id)
-      else m.set(id, n)
+      else m.set(id, frente ? Math.min(n, 100_000) : n)
       return m
     })
   }
@@ -329,7 +331,13 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
       <label className="campo"><span>Dirección <span className="opcional">(opcional)</span></span><input value={cliente.direccion} maxLength={120} onChange={(e) => setCliente({ ...cliente, direccion: e.target.value })} /></label>
     </div>
   )
-  const motivo = pideMotivo && (
+  const motivo = frente ? (
+    <label className="campo">
+      <span>Motivo</span>
+      <input disabled={!pideMotivo} required={pideMotivo} value={pideMotivo ? motivoDescuento : ''} maxLength={200}
+        onChange={(e) => setMotivoDescuento(e.target.value)} />
+    </label>
+  ) : pideMotivo && (
     <label className="campo">
       <span>{total === 0 ? 'Motivo (venta sin cobro)' : 'Motivo del descuento'}</span>
       <input value={motivoDescuento} maxLength={200} placeholder={total === 0 ? 'Cortesía de la casa' : 'Cliente de siempre'} onChange={(e) => setMotivoDescuento(e.target.value)} />
@@ -337,8 +345,9 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
   )
   const pago = (
     <>
-      <PartesPago partes={partes} onChange={setPartes} objetivo={total} modo="venta" />
-      {efectivo > 0 && (
+      <PartesPago partes={partes} onChange={setPartes} objetivo={total} modo="venta"
+        campoEfectivo={frente && <CampoImporte etiqueta="Monto entregado" valor={recibido} onChange={setRecibido} />} />
+      {!frente && efectivo > 0 && (
         <div className="filtros pago-datos">
           <CampoImporte etiqueta={efectivo === total ? 'Entregó (para el vuelto)' : `Entregó en efectivo (de ${gs(efectivo)})`} valor={recibido} onChange={setRecibido} />
         </div>
@@ -347,12 +356,12 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
   )
   const confirmar = (
     <>
-      {vuelto !== null && <p className="vuelto">Vuelto: <strong>{gs(vuelto)}</strong></p>}
+      {!frente && vuelto !== null && <p className="vuelto">Vuelto: <strong>{gs(vuelto)}</strong></p>}
       {problema && <p className="chico diferencia-negativa">{problema}</p>}
       <Aviso>{vender.error}</Aviso>
       <div className="fila-acciones">
-        <button type="button" className="btn-primario" disabled={vender.enviando || !cantidad || problema !== null} onClick={() => void cobrar()}>
-          {vender.enviando ? 'Cobrando…' : `${frente ? 'Confirmar cobro' : 'Cobrar'} ${gs(total)}${conCliente ? ' e imprimir factura' : ''}`}
+        <button type="button" className="btn-primario" disabled={!puedeConfirmar} onClick={() => void cobrar()}>
+          {frente ? 'Confirmar' : vender.enviando ? 'Cobrando…' : `Cobrar ${gs(total)}${conCliente ? ' e imprimir factura' : ''}`}
         </button>
         {frente ? <button type="button" className="btn-secundario" disabled={vender.enviando} onClick={() => setFacturando(false)}>Volver a la venta</button>
           : cantidad > 0 && <button type="button" className="btn-secundario" onClick={limpiar}>Vaciar la venta</button>}
@@ -459,7 +468,7 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
                 <span>{p.nombre}<br /><span className="suave chico">{gs(p.precio)} c/u</span></span>
                 <span className="cantidad-carrito">
                   <button type="button" aria-label={`Uno menos de ${p.nombre}`} onClick={() => sumar(p.id, -1)}>−</button>
-                  <span>{n}</span>
+                  {frente ? <CantidadFrente nombre={p.nombre} cantidad={n} cambiar={(valor) => sumar(p.id, valor - n)} /> : <span>{n}</span>}
                   <button type="button" aria-label={`Uno más de ${p.nombre}`} onClick={() => sumar(p.id, 1)}>+</button>
                 </span>
                 <strong>{miles(n * p.precio)}</strong>
@@ -499,22 +508,26 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
       </div>
       </div>
       {frente && facturando && (
-        <Modal ancho="grande" titulo="Facturación" alCerrar={() => { if (!vender.enviando) setFacturando(false) }} mostrarCerrar={!vender.enviando}>
-          <fieldset className="frente-cobro" disabled={vender.enviando}>
+        <Modal ancho="grande" titulo="Facturación" alCerrar={() => { if (!ocupado) setFacturando(false) }} mostrarCerrar={!ocupado}>
+          <fieldset className="frente-cobro" disabled={ocupado}>
             <div className="frente-datos">
-              <ClienteFrente punto={punto} cliente={cliente} conCliente={conCliente} buscar={buscarCliente} setBuscar={setBuscarCliente}
+              <ClienteFrente punto={punto} cliente={cliente} estado={estadoCliente} setEstado={setEstadoCliente}
                 elegir={(c, con) => { setCliente(c); setConCliente(con) }} />
-              {conCliente && camposCliente}
+              <strong>Descuento</strong>
               <DescuentoFrente porcentaje={porcentaje} cambiar={setPorcentaje} />
               {motivo}
             </div>
             <div className="frente-pago">
-              {descuento > 0 && <>
-                <div className="frente-par suave"><span>Subtotal</span><span>{gs(subtotal)}</span></div>
-                <div className="frente-par suave"><span>Descuento ({porcentaje} %)</span><span>−{gs(descuento)}</span></div>
-              </>}
+              <div className="frente-par suave"><span>Subtotal</span><span>{gs(subtotal)}</span></div>
+              <div className="frente-par suave"><span>Descuento</span><span>{descuento > 0 && '−'}{gs(descuento)}</span></div>
               <div className="total-compra" aria-live="polite"><span>Total a cobrar</span><strong>{gs(total)}</strong></div>
               {total > 0 && pago}
+              {total > 0 && efectivo > 0 && (
+                <div className={`frente-par vuelto${faltaEfectivo ? ' diferencia-negativa' : ''}`} aria-live="polite">
+                  <span>{faltaEfectivo ? 'Falta' : 'Vuelto'}</span>
+                  <strong>{gs(faltaEfectivo ? efectivo - recibido : vuelto ?? 0)}</strong>
+                </div>
+              )}
             </div>
             {confirmar}
           </fieldset>

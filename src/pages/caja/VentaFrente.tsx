@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { post } from '../../cliente/api'
 import { limitarPorcentaje, type BorradorVenta } from '../../cliente/borrador-venta'
 import { useCategorias } from '../../cliente/catalogo'
@@ -45,18 +45,45 @@ export function CatalogoFrente({ productos, carrito, agregar }: {
   )
 }
 
-type Cliente = BorradorVenta['cliente']
-export const varios: Cliente = { nombre: 'Varios', ruc: '', direccion: '' }
-const nuevo = { nombre: '', ruc: '', direccion: '' }
+export function CantidadFrente({ nombre, cantidad, cambiar }: {
+  nombre: string
+  cantidad: number
+  cambiar: (cantidad: number) => void
+}) {
+  // Al borrar para reescribir, la línea conserva su valor hasta recibir otra cantidad válida.
+  const [vacio, setVacio] = useState(false)
+  return (
+    <input className="frente-cantidad" aria-label={`Cantidad de ${nombre}`} inputMode="numeric" pattern="[0-9]*"
+      value={vacio ? '' : cantidad} onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => {
+        const texto = e.target.value
+        if (!/^\d*$/.test(texto)) return
+        const n = Number(texto)
+        setVacio(!n)
+        if (n) cambiar(Math.min(n, 100_000))
+      }}
+      onBlur={() => setVacio(false)}
+      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} />
+  )
+}
 
-export function ClienteFrente({ punto, cliente, conCliente, elegir, buscar, setBuscar }: {
-  buscar: string
-  setBuscar: (texto: string) => void
+type Cliente = BorradorVenta['cliente']
+export const varios: Cliente = { nombre: 'Varios', ruc: '1', direccion: '' }
+export type EstadoCliente = 'listo' | 'buscando' | 'nuevo' | 'guardando'
+
+export function ClienteFrente({ punto, cliente, elegir, estado, setEstado }: {
   punto: PuntoCaja
   cliente: Cliente
-  conCliente: boolean
   elegir: (cliente: Cliente, conCliente: boolean) => void
+  estado: EstadoCliente
+  setEstado: (estado: EstadoCliente) => void
 }) {
+  const nombre = useRef<HTMLInputElement>(null)
+  const [buscar, setBuscar] = useState('')
+  const [alta, setAlta] = useState({ nombre: '', ruc: '' })
+  const editando = estado === 'nuevo' || estado === 'guardando'
+  const datos = editando ? alta : cliente
+  useEffect(() => { if (editando) nombre.current?.focus() }, [editando])
   const [resultados, setResultados] = useState<Cliente[] | null>(null)
   const [error, setError] = useState('')
   const texto = buscar.trim()
@@ -73,24 +100,62 @@ export function ClienteFrente({ punto, cliente, conCliente, elegir, buscar, setB
   const cambiar = (valor: string) => {
     if (texto !== valor.trim()) { setResultados(null); setError('') }
     setBuscar(valor)
+    setEstado(valor.trim() ? 'buscando' : 'listo')
   }
-  const seleccionar = (c: Cliente, identificado = true) => { cambiar(''); elegir(c, identificado) }
+  const seleccionar = (c: Cliente) => {
+    cambiar('')
+    elegir(c, c !== varios)
+  }
+  const iniciar = () => {
+    cambiar('')
+    setAlta({ nombre: '', ruc: '' })
+    setError('')
+    setEstado('nuevo')
+  }
+  const guardar = async () => {
+    setEstado('guardando')
+    setError('')
+    try {
+      const c = await post<Cliente>(`/ventas/clientes/nuevo?punto=${encodeURIComponent(punto)}`, alta)
+      seleccionar(c)
+    } catch (e) {
+      setError(mensajeDe(e))
+      setEstado('nuevo')
+    }
+  }
   return (
     <div className="frente-cliente">
       <div className="frente-par">
-        <strong>Cliente: {conCliente ? cliente.nombre || 'Nuevo' : varios.nombre}</strong>
-        {conCliente ? <button type="button" className="btn-discreto" onClick={() => seleccionar(varios, false)}>Usar Varios</button>
-          : <button type="button" className="btn-discreto" onClick={() => seleccionar(nuevo)}>Nuevo cliente</button>}
+        <strong>Cliente</strong>
+        {!editando && cliente.ruc !== '1' && <button type="button" className="btn-discreto" onClick={() => seleccionar(varios)}>Usar Varios</button>}
+        {editando ? <button type="button" className="btn-discreto" onClick={() => { setError(''); setEstado('listo') }}>Cancelar</button>
+          : <button type="button" className="btn-discreto" onClick={iniciar}>Nuevo cliente</button>}
       </div>
-      <input type="search" aria-label="Buscar cliente por RUC o nombre" placeholder="Buscar por RUC o nombre…" autoComplete="off"
-        value={buscar} maxLength={150} onChange={(e) => cambiar(e.target.value)} />
-      {texto && <div className="frente-resultados" aria-live="polite">
-        {texto.length < 2 ? 'Escribí al menos dos caracteres.' : error ? <Aviso>{error}</Aviso> : !resultados ? 'Buscando…'
-          : !resultados.length ? 'No hay coincidencias en las ventas de esta caja.' : resultados.map((c, i) => (
-            <button type="button" key={i} className="frente-par" onClick={() => seleccionar(c)}>
-              <strong>{c.nombre}</strong><span>{c.ruc || c.direccion}</span>
-            </button>
-          ))}
+      <div className="frente-buscar">
+        <input type="search" aria-label="Buscar cliente por RUC o nombre" placeholder="Buscar por RUC o nombre" autoComplete="off"
+          disabled={editando} value={buscar} maxLength={150} onChange={(e) => cambiar(e.target.value)} />
+        {texto && <div className="frente-resultados" aria-live="polite">
+          {texto.length < 2 ? 'Mínimo 2 caracteres' : error ? <Aviso>{error}</Aviso> : !resultados ? 'Buscando…'
+            : !resultados.length ? 'Sin coincidencias' : resultados.map((c, i) => (
+              <button type="button" key={i} className="frente-par" onClick={() => seleccionar(c)}>
+                <strong>{c.nombre}</strong><span>{c.ruc || c.direccion}</span>
+              </button>
+            ))}
+        </div>}
+      </div>
+      <div className="frente-identidad">
+        <label className="campo"><span>Nombre</span>
+          <input ref={nombre} value={datos.nombre} maxLength={120} disabled={!editando} autoComplete="off"
+            onChange={(e) => { setError(''); setAlta({ ...alta, nombre: e.target.value }) }} />
+        </label>
+        <label className="campo"><span>RUC / CI</span>
+          <input value={datos.ruc} maxLength={30} disabled={!editando} autoComplete="off"
+            onChange={(e) => { setError(''); setAlta({ ...alta, ruc: e.target.value }) }} />
+        </label>
+      </div>
+      {editando && <div className="frente-alta">
+        <Aviso>{error}</Aviso>
+        <button type="button" className="btn-primario" disabled={!alta.nombre.trim() || !alta.ruc.trim()} onClick={guardar}>Guardar</button>
       </div>}
     </div>
   )
@@ -98,29 +163,35 @@ export function ClienteFrente({ punto, cliente, conCliente, elegir, buscar, setB
 
 export function DescuentoFrente({ porcentaje, cambiar }: { porcentaje: number; cambiar: (valor: number) => void }) {
   const [personalizado, setPersonalizado] = useState(![0, 10, 20].includes(porcentaje))
+  const [vacio, setVacio] = useState(false)
+  const campo = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (personalizado) campo.current?.select() }, [personalizado])
   const opciones = [0, 10, 20, null]
   return (
     <div className="frente-descuento" role="group" aria-label="Descuento">
-      <strong>Descuento</strong>
       <div className="chips">
         {opciones.map((n) => {
           const activo = personalizado ? n === null : n === porcentaje
           return <button key={n ?? 'otro'} type="button" aria-pressed={activo} className={activo ? 'chip activo' : 'chip'}
-            onClick={() => { if (activo) return; setPersonalizado(n === null); cambiar(n ?? 0) }}>
+            onClick={() => {
+              if (activo) return
+              setPersonalizado(n === null)
+              setVacio(false)
+              cambiar(n ?? 0)
+            }}>
             {n === null ? 'Personalizado' : n === 0 ? 'Sin descuento' : `${n} %`}
           </button>
         })}
       </div>
-      {personalizado && <label className="campo">
-        <span>Descuento personalizado (%)</span>
-        <input type="number" inputMode="decimal" min={0} max={100} step="any" autoFocus defaultValue={porcentaje || ''} placeholder="0"
+      <label className="campo">
+        <span>Porcentaje</span>
+        <input ref={campo} type="number" inputMode="decimal" min={0} max={100} step="any" disabled={!personalizado}
+          value={vacio ? '' : porcentaje} onFocus={(e) => e.currentTarget.select()}
           onChange={(e) => {
-            const n = e.currentTarget.valueAsNumber
-            const valor = limitarPorcentaje(n)
-            if (e.currentTarget.value && valor !== n) e.currentTarget.value = String(valor)
-            cambiar(valor)
-          }} onBlur={(e) => { e.currentTarget.value = String(porcentaje) }} />
-      </label>}
+            setVacio(!e.target.value)
+            cambiar(limitarPorcentaje(e.target.valueAsNumber))
+          }} onBlur={() => setVacio(false)} />
+      </label>
     </div>
   )
 }
