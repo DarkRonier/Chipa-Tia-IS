@@ -83,6 +83,8 @@
 .prod-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; margin-bottom: 0.75rem; }
 .prod-barra .segmentado { margin: 0; }
 .prod-barra .segmentado button { white-space: nowrap; }
+.titulo-accion:has(.limpiar-carga) { display: flex; justify-content: flex-end; margin-left: auto; }
+.titulo-accion .limpiar-carga { width: auto; min-height: 44px; margin: 0; white-space: nowrap; }
 /* Solo los tableros usan todo el espacio a la derecha del menú. */
 .contenido:has(.prod-tablero) { max-width: none; padding-bottom: 1rem; }
 .prod-tablero {
