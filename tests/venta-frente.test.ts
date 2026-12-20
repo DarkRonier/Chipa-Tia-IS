@@ -27,10 +27,12 @@ describe('Caja del frente', () => {
     for (const nombre of ['Ana López', 'Ana López', 'Varios']) {
       const r = await p.pedir(vendedor, 'POST', '/ventas', {
         items: [{ productoId: id, cantidad: 1 }], medio: 'efectivo', clienteNombre: nombre,
-        clienteRuc: nombre === 'Varios' ? '' : '001234-5', clienteDireccion: 'Centro',
+        clienteRuc: nombre === 'Varios' ? '1' : '001234-5', clienteDireccion: 'Centro',
       })
       expect(r.status).toBe(200)
     }
+    const duplicado = await p.pedir(vendedor, 'POST', '/ventas/clientes/nuevo', { nombre: 'Ana', ruc: '0012345' })
+    expect(duplicado.status).toBe(409)
     const ruta = '/ventas/clientes?punto=frente'
     for (const buscar of ['lopez', '0012345', 'Ana 1234-5']) {
       expect((await p.pedir(vendedor, 'POST', ruta, { buscar })).body).toEqual([
@@ -40,6 +42,30 @@ describe('Caja del frente', () => {
     for (const buscar of ['varios', '', '%_']) expect((await p.pedir(vendedor, 'POST', ruta, { buscar })).body).toEqual([])
     expect((await p.pedir(admin, 'POST', ruta, { buscar: 'Ana' })).status).toBe(403)
     expect((await p.pedir(vendedor, 'POST', '/ventas/clientes?punto=comedor', { buscar: 'Ana' })).status).toBe(403)
+  })
+
+  it('guarda antes de cobrar, busca por nombre o RUC y evita altas simultáneas del mismo documento', async () => {
+    const p = await nuevaPrueba()
+    const vendedor = await p.entrar('cajero')
+    const ruta = '/ventas/clientes?punto=frente'
+    const alta = (ruc: string) => p.pedir(vendedor, 'POST', '/ventas/clientes/nuevo?punto=frente', { nombre: '  María Díaz ', ruc })
+    const altas = await Promise.all([alta('001.234-5'), alta('0012345')])
+    expect(altas.map((r) => r.status).sort()).toEqual([200, 409])
+    const cliente = altas.find((r) => r.status === 200)!.body
+    expect(cliente).toMatchObject({ nombre: 'María Díaz', direccion: '' })
+    for (const buscar of ['diaz', '0012345', 'Maria 234-5']) {
+      expect((await p.pedir(vendedor, 'POST', ruta, { buscar })).body).toEqual([cliente])
+    }
+    expect((await alta('001 234-5')).status).toBe(409)
+    expect((await alta('1')).status).toBe(409)
+    for (const ruc of ['', '   ', '--', 'a/b']) expect((await alta(ruc)).status).toBe(400)
+    expect((await p.pedir(vendedor, 'POST', '/ventas/clientes/nuevo', { nombre: ' ', ruc: '23456' })).status).toBe(400)
+    for (const usuario of ['comedor', 'admin']) {
+      const r = await p.pedir(await p.entrar(usuario), 'POST', '/ventas/clientes/nuevo', { nombre: 'Otra', ruc: '987' })
+      expect(r.status).toBe(403)
+    }
+    expect(await p.sql('SELECT nombre FROM clientes')).toEqual([{ nombre: 'María Díaz' }])
+    expect(await p.sql('SELECT id FROM ventas')).toEqual([])
   })
 
   it('limita el porcentaje y redondea una sola vez sobre toda la venta', () => {

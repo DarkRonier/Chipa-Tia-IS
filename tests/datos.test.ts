@@ -92,6 +92,7 @@ describe('descargar todos los datos (I03)', () => {
     const p = await nuevaPrueba()
     const admin = await p.entrar('admin')
     await produccionDePrueba(p)
+    await p.pedir(await p.entrar('cajero'), 'POST', '/ventas/clientes/nuevo', { nombre: 'Cliente', ruc: '1010-1' })
     await p.sql("INSERT INTO archivos (clave, tipo, datos, bytes, creado_en) VALUES ('fotos/x.jpg', 'image/jpeg', 'QUJD', 3, '2026-10-10T10:00:00.000Z')")
     const r = await p.pedir<Exportacion>(admin, 'GET', '/exportar')
     expect(r.status).toBe(200)
@@ -102,13 +103,14 @@ describe('descargar todos los datos (I03)', () => {
       'lotes_mp', 'producciones', 'produccion_items', 'lotes_chipa', 'lote_mp_usos', 'movimientos', 'lecturas', 'incidencias',
       'limpiezas', 'limpieza_marcas', 'proveedores', 'lotes_proveedor', 'compras', 'compra_items', 'pagos_proveedor',
       'cajas', 'caja_movimientos', 'arqueos', 'ventas', 'venta_items', 'venta_pagos', 'facturas', 'gastos_fijos', 'ie_movimientos', 'auditoria', 'copias', 'configuracion', 'archivos',
-      // Las de las mesas del comedor (migración 0028) salen al final, en orden alfabético.
-      'mesa_cuentas', 'mesa_items', 'mesa_pagos', 'mesas', 'puntos_venta', 'usuarios_alcance',
+      // Las tablas adicionales salen al final, en orden alfabético.
+      'clientes', 'mesa_cuentas', 'mesa_items', 'mesa_pagos', 'mesas', 'puntos_venta', 'usuarios_alcance',
     ])
     expect(tablas.sesiones).toBeUndefined()
     // Los registros de la prueba.
     expect(tablas.producciones).toEqual([expect.objectContaining({ id: 'prod-prueba', sector: 'cocina', usuario_id: 'usr-cocina' })])
     expect(tablas.produccion_items).toEqual([{ produccion_id: 'prod-prueba', producto_id: 'prod-cocina-10', cocinado: 30, guardado: 8, deposito_id: 'frio', deposito_venta_id: null }])
+    expect(tablas.clientes).toEqual([expect.objectContaining({ nombre: 'Cliente', ruc: '1010-1', punto: 'frente' })])
     expect(tablas.movimientos).toHaveLength(1)
     expect(tablas.productos.length).toBeGreaterThan(40)
     // Usuarios sin el hash de la contraseña.
