@@ -16,10 +16,15 @@ export interface BorradorVenta {
   carrito: [string, number][]
   platos: PlatoVenta[]
   descuento: number
+  /** Frente: se vuelve a calcular al cambiar las cantidades. Ausente en borradores de monto fijo. */
+  porcentaje?: number
   motivoDescuento: string
   cliente: { nombre: string; ruc: string; direccion: string }
   conCliente: boolean
 }
+export const limitarPorcentaje = (n: number) => Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0
+export const descuentoFrente = (subtotal: number, porcentaje: number) => Math.round(subtotal * limitarPorcentaje(porcentaje) / 100)
+
 export const claveBorradorVenta = (usuarioId: string, punto: PuntoCaja) => `chipa-tia-venta:${usuarioId}:${punto}`
 
 export function leerBorradorVenta(clave: string): BorradorVenta | null {
@@ -33,6 +38,7 @@ export function leerBorradorVenta(clave: string): BorradorVenta | null {
     const c = b.cliente
     return {
       carrito, platos,
+      ...(typeof b.porcentaje === 'number' ? { porcentaje: limitarPorcentaje(b.porcentaje) } : {}),
       descuento: typeof b.descuento === 'number' && b.descuento > 0 ? b.descuento : 0,
       motivoDescuento: typeof b.motivoDescuento === 'string' ? b.motivoDescuento : '',
       cliente: { nombre: String(c?.nombre ?? ''), ruc: String(c?.ruc ?? ''), direccion: String(c?.direccion ?? '') },
