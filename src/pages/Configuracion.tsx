@@ -1,4 +1,4 @@
-// Configuración de este aparato: tema claro / oscuro y, para el administrador, el acceso a cambiar su contraseña.
+// Configuración: tema claro / oscuro (se guarda en la cuenta del usuario) y, para el administrador, el acceso a cambiar su contraseña.
 // Herramientas de Dev (lo que antes era el modo super-administrador: lo que se hace cada varios meses): solo las ve el
 // usuario Dev (Mati, 2026-12-18).
 // La app no explica en ningún lado cómo llegar (revisión 2026-11-30, I8; Mati pidió no cambiar la contraseña).
@@ -6,21 +6,10 @@ import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import Volver from '../components/Volver'
 import { useEsDev, useUsuario } from '../cliente/sesion'
-import { guardarTema, leerTema, type Tema } from '../cliente/tema'
+import { put } from '../cliente/api'
+import { aplicarTema, guardarTema, leerTema, type Tema } from '../cliente/tema'
 import { GestionMesas } from './caja/Mesas'
 import { GestionPuntos } from './caja/PuntosVenta'
-
-const COLOR_BARRA = { light: '#b8001a', dark: '#c8102e' }
-
-/** Aplica el tema al documento: «Seguir el sistema» quita el atributo y deja mandar a prefers-color-scheme. */
-function aplicarTema(tema: Tema) {
-  const raiz = document.documentElement
-  if (tema === 'claro') raiz.dataset.theme = 'light'
-  else if (tema === 'oscuro') raiz.dataset.theme = 'dark'
-  else delete raiz.dataset.theme
-  const oscuro = tema === 'oscuro' || (tema === 'sistema' && matchMedia('(prefers-color-scheme: dark)').matches)
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', oscuro ? COLOR_BARRA.dark : COLOR_BARRA.light)
-}
 
 const icono = (trazo: ReactNode) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -49,11 +38,14 @@ export default function Configuracion() {
   const esDev = useEsDev()
   const administra = usuario.rol === 'admin' || esDev
   const [tema, setTema] = useState<Tema>(leerTema)
+  const [sinGuardar, setSinGuardar] = useState(false)
 
   const elegir = (t: Tema) => {
     setTema(t)
     aplicarTema(t)
     guardarTema(t)
+    // En la cuenta, para que lo siga a cualquier aparato (Mati, 2026-12-20).
+    put('/auth/tema', { tema: t }).then(() => setSinGuardar(false), () => setSinGuardar(true))
   }
 
   return (
@@ -70,6 +62,7 @@ export default function Configuracion() {
             </label>
           ))}
         </fieldset>
+        {sinGuardar && <p className="error" role="alert">No se pudo guardar en tu cuenta: el aspecto queda solo en este aparato. Probá de nuevo.</p>}
       </form>
       {administra && (
         <div className="tarjeta">

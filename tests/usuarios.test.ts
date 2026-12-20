@@ -15,7 +15,7 @@ describe('usuarios', () => {
     expect(new Set(r.body.map((u: any) => u.rol))).toEqual(new Set(['productor', 'vendedor', 'supervisor', 'admin']))
     expect(r.body[0]).toEqual({
       id: expect.any(String), nombre: expect.any(String), usuario: expect.any(String), rol: 'productor', sectores: ['chiperia'], puntos: [],
-      activo: true, debeCambiarClave: false, creadoEn: expect.any(String),
+      activo: true, debeCambiarClave: false, tema: 'claro', creadoEn: expect.any(String),
     })
     const deDev = await p.pedir(await p.entrar('dev'), 'GET', '/usuarios')
     expect(deDev.body).toHaveLength(10)

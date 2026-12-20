@@ -179,6 +179,10 @@ export interface Sector {
   prefijoLote: string | null
 }
 
+/** Aspecto de la app que eligió el usuario en Configuración. «sistema» sigue el tema claro u oscuro del equipo. */
+export type Tema = 'claro' | 'oscuro' | 'sistema'
+export const TEMAS: readonly Tema[] = ['claro', 'oscuro', 'sistema']
+
 export interface Usuario {
   id: string
   nombre: string
@@ -190,6 +194,8 @@ export interface Usuario {
   puntos: PuntoCaja[]
   activo: boolean
   debeCambiarClave: boolean
+  /** El aspecto guardado en su cuenta: lo sigue a cualquier aparato en el que entre (Mati, 2026-12-20). */
+  tema: Tema
   creadoEn: string
 }
 
