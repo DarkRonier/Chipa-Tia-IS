@@ -658,6 +658,13 @@ rutasStock.post('/ajustes', async (c, next) => {
   } else {
     signo = tipo === 'stock_inicial' ? 1 : -1
   }
+  // La materia prima entra solo con una factura de compra, que le pone el lote del proveedor (Mati, 2026-12-20): acá
+  // se puede restar (merma, vencimiento, ajuste), no sumar.
+  if (signo > 0 && (producto.tipo === 'materia_prima' || deposito.id === DEPOSITO.materiaPrima)) {
+    throw invalido(producto.tipo === 'materia_prima'
+      ? `${producto.nombre} es materia prima: solo entra al stock con la factura de compra del proveedor. Cargala en Compras.`
+      : 'Al depósito de materia prima solo se entra con la factura de compra del proveedor. Cargala en Compras.')
+  }
   if (vacio(b.motivo) || (typeof b.motivo === 'string' && !b.motivo.trim())) throw invalido('Escribí el motivo.')
   const motivo = texto(b.motivo, 'El motivo', { max: 300 })
 

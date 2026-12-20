@@ -241,7 +241,8 @@ describe('planilla de comprobación H01–H02 (encadenada desde C01)', () => {
     const hoy = diaPY()
     await p.sql(`INSERT INTO productos (id, sector, nombre, unidad, activo, orden, categoria_id, tipo, subcategoria)
       VALUES ('mp-harina', 'chiperia', 'Harina', 'kg', 1, 900, 'cat-materia-prima', 'materia_prima', '')`)
-    const harina = ok(await p.pedir<{ id: string }>(chiperia, 'POST', '/lotes-mp', { productoId: 'mp-harina', proveedorId: null, cantidad: 50 }))
+    const compraHarina = ok(await p.pedir<{ id: string }>(admin, 'POST', '/compras', { items: [{ productoId: 'mp-harina', cantidad: 50, precioUnitario: 1000 }] }))
+    const harina = ok(await p.pedir<{ id: string; compraId: string | null }[]>(admin, 'GET', '/lotes-mp')).find((l) => l.compraId === compraHarina.id)!
     const chipas = ok(await p.pedir<Produccion>(chiperia, 'POST', '/producciones', {
       turno: 'dia', lotesMP: [{ id: harina.id, cantidad: 1 }], items: [{ productoId: CHIPA, cocinado: 200, guardado: 300 }],
     }))

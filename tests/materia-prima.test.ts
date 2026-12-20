@@ -48,14 +48,13 @@ describe('C1: compra de materia prima con decimales', () => {
 })
 
 describe('C2: un solo número para la materia prima', () => {
-  it('compra + lote cargado a mano − amasada: Lotes, Depósitos y Reportes coinciden', async () => {
+  it('dos compras − amasada: Lotes, Depósitos y Reportes coinciden', async () => {
     const { p, admin, queso } = await escenario()
+    await p.pedir(admin, 'PATCH', '/categorias/cat-materia-prima', { sectores: ['chiperia'] })
     const chiperia = await p.entrar('chiperia')
     expect((await comprar(p, chiperia, [{ productoId: queso.id, cantidad: 40.5, precioUnitario: 30000, }])).status).toBe(200)
-    // Lote cargado a mano: siempre es de un producto de materia prima y suma a su stock.
-    const aMano = await p.pedir<LoteMP>(chiperia, 'POST', '/lotes-mp', { productoId: queso.id, proveedorId: null, cantidad: 20 })
-    expect(aMano.status).toBe(200)
-    expect(aMano.body).toMatchObject({ insumo: 'Queso Paraguay', productoId: queso.id, unidad: 'kg' })
+    // Otra factura: otro lote del mismo producto, que suma al mismo stock.
+    expect((await comprar(p, admin, [{ productoId: queso.id, cantidad: 20, precioUnitario: 30000 }])).status).toBe(200)
     expect(await tresNumeros(p, admin, queso.id)).toEqual({ deposito: 60.5, enReporte: 60.5, enLotes: 60.5 })
 
     // La amasada usa de los dos lotes.
@@ -67,11 +66,11 @@ describe('C2: un solo número para la materia prima', () => {
     expect(await tresNumeros(p, admin, queso.id)).toEqual({ deposito: 55.5, enReporte: 55.5, enLotes: 55.5 })
   })
 
-  it('un lote a mano siempre es de un producto de materia prima', async () => {
-    const { p } = await escenario()
+  it('no hay lotes a mano: sin factura de compra no entra materia prima (Mati, 2026-12-20)', async () => {
+    const { p, queso } = await escenario()
     const chiperia = await p.entrar('chiperia')
-    const r = await p.pedir(chiperia, 'POST', '/lotes-mp', { productoId: '', proveedorId: null, cantidad: 5 })
-    expect(r.status).toBe(400)
+    const r = await p.pedir(chiperia, 'POST', '/lotes-mp', { productoId: queso.id, proveedorId: null, cantidad: 5 })
+    expect(r.status).toBe(404)
     expect(await p.sql("SELECT COUNT(*) AS n FROM movimientos WHERE deposito_id = 'materia_prima'")).toEqual([{ n: 0 }])
   })
 })

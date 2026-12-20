@@ -6,7 +6,7 @@ import { diaPY, sumarDias } from '../src/shared/hora'
 import type {
   LoteChipa, LoteMP, Produccion, TrazabilidadLote, TrazabilidadMP, TrazabilidadSucursal,
 } from '../src/shared/tipos'
-import { nuevaPrueba, type Prueba } from './ayuda'
+import { nuevaPrueba, type Prueba, type Respuesta } from './ayuda'
 
 const CHIPA = 'prod-chiperia-01' // Chipa tradicional
 const QUESU = 'prod-chiperia-03' // Chipa quesú
@@ -33,13 +33,20 @@ async function proveedor(p: Prueba, nombre: string) {
   return id
 }
 
-/** Lote de materia prima cargado a mano por la API, con valores válidos por defecto (Harina de Molinos del Sur, 25 kg). */
+/**
+ * Lote de materia prima como entra desde 2026-12-20: con una factura de compra (Harina de Molinos del Sur, 25 kg por
+ * defecto). Compra `token` (a Chipería se le habilita la categoría) y devuelve el lote que creó la compra.
+ */
 async function loteMP(p: Prueba, token: string, o: { insumo?: string; proveedor?: string | null; cantidad?: unknown; unidad?: string } = {}) {
-  return p.pedir<LoteMP>(token, 'POST', '/lotes-mp', {
-    productoId: await materiaPrima(p, o.insumo ?? 'Harina', o.unidad),
+  const admin = await p.entrar('admin')
+  await p.pedir(admin, 'PATCH', '/categorias/cat-materia-prima', { sectores: ['chiperia'] })
+  const compra = await p.pedir(token, 'POST', '/compras', {
     proveedorId: o.proveedor === null ? null : await proveedor(p, o.proveedor ?? 'Molinos del Sur'),
-    cantidad: 'cantidad' in o ? o.cantidad : 25,
+    items: [{ productoId: await materiaPrima(p, o.insumo ?? 'Harina', o.unidad), cantidad: 'cantidad' in o ? o.cantidad : 25, precioUnitario: 1000 }],
   })
+  if (compra.status !== 200) return compra as Respuesta<LoteMP>
+  const lotes = await p.pedir<LoteMP[]>(admin, 'GET', '/lotes-mp')
+  return { status: 200, body: lotes.body.find((l) => l.compraId === compra.body.id)! }
 }
 
 let n = 0
@@ -182,34 +189,33 @@ describe('lotes de materia prima (E01)', () => {
     expect(r.body).toMatchObject({ unidad: 'bolsas', disponible: true, codigo: cod('COD', 1) })
   })
 
-  it('valida los datos con mensajes claros', async () => {
+  it('no hay carga a mano: la materia prima entra solo con la factura de compra (Mati, 2026-12-20)', async () => {
     const p = await nuevaPrueba()
-    const t = await p.entrar('chiperia')
+    const admin = await p.entrar('admin')
     const harina = await materiaPrima(p, 'Harina')
     const molinos = await proveedor(p, 'Molinos del Sur')
-    const casos: [Record<string, unknown>, RegExp][] = [
-      [{ productoId: '' }, /Elegí la materia prima/],
-      [{ productoId: CHIPA }, /no es materia prima/],
-      [{ productoId: 'no-existe' }, /no existe/],
-      [{ proveedorId: 'no-existe' }, /no existe/],
-      [{ cantidad: 0 }, /mayor que cero/],
-      [{ cantidad: -3 }, /mayor que cero/],
-      [{ cantidad: '5' }, /número/],
-      [{ cantidad: undefined }, /Cargá la cantidad/],
-    ]
-    for (const [cambio, mensaje] of casos) {
-      const r = await p.pedir(t, 'POST', '/lotes-mp', { productoId: harina, proveedorId: molinos, cantidad: 10, ...cambio })
-      expect(r.status, JSON.stringify(cambio)).toBe(400)
-      expect(r.body.error.codigo).toBe('datos_invalidos')
-      expect(r.body.error.mensaje).toMatch(mensaje)
+    for (const t of [admin, await p.entrar('chiperia'), await p.entrar('supervisor')]) {
+      expect((await p.pedir(t, 'POST', '/lotes-mp', { productoId: harina, proveedorId: molinos, cantidad: 10 })).status).toBe(404)
     }
-    expect((await p.pedir(t, 'POST', '/lotes-mp', 'no es json')).status).toBe(400)
+    // Tampoco por ajuste: ni stock inicial ni ajuste que suma, en ningún depósito.
+    for (const cuerpo of [
+      { tipo: 'stock_inicial', depositoId: 'materia_prima' },
+      { tipo: 'ajuste', sentido: 1, depositoId: 'materia_prima' },
+      { tipo: 'stock_inicial' },
+    ]) {
+      const r = await p.pedir(admin, 'POST', '/ajustes', { sector: 'chiperia', productoId: harina, cantidad: 10, motivo: 'Inicial', ...cuerpo })
+      expect(r.status, JSON.stringify(cuerpo)).toBe(400)
+      expect(r.body.error.mensaje).toMatch(/factura de compra/)
+    }
     expect(await p.sql('SELECT id FROM lotes_mp')).toHaveLength(0)
-    // Un proveedor sin código no puede dar lotes.
-    await p.sql("UPDATE proveedores SET codigo = NULL WHERE id = ?", molinos)
-    const sinCodigo = await p.pedir(t, 'POST', '/lotes-mp', { productoId: harina, proveedorId: molinos, cantidad: 10 })
-    expect(sinCodigo.status).toBe(400)
-    expect(sinCodigo.body.error.mensaje).toMatch(/código de lote/)
+    expect(await p.sql('SELECT id FROM movimientos')).toHaveLength(0)
+    // Con la compra entra, y después sí se puede restar (merma, vencimiento, ajuste).
+    expect((await loteMP(p, admin, { cantidad: 10 })).body.codigo).toBe(cod('MOL', 1))
+    for (const cuerpo of [{ tipo: 'merma' }, { tipo: 'ajuste', sentido: -1 }]) {
+      const r = await p.pedir(admin, 'POST', '/ajustes', { sector: 'chiperia', productoId: harina, cantidad: 2, motivo: 'Se rompió la bolsa', depositoId: 'materia_prima', ...cuerpo })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+    }
+    expect(await p.sql('SELECT SUM(cantidad) AS s FROM movimientos WHERE producto_id = ?', harina)).toEqual([{ s: 6 }])
   })
 })
 
@@ -419,7 +425,6 @@ describe('acceso (A03): sectores con lotes y el administrador', () => {
     const rutas: [string, string, unknown?][] = [
       ['GET', '/lotes-mp'],
       ['GET', '/lotes-mp?disponibles=1'],
-      ['POST', '/lotes-mp', { productoId: 'mp-harina', cantidad: 1 }],
       ['PATCH', `/lotes-mp/${lote.id}`, { bloqueado: true }],
       ['GET', '/lotes-chipa'],
       ['GET', `/trazabilidad/mp/${lote.id}`],

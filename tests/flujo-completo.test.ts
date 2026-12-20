@@ -18,7 +18,7 @@ it('producto → producción → caja → venta → factura → cierre: el stock
   const prod = r1.body
   expect(await porDeposito(p, admin, 'chipitas', prod.id)).toEqual({})
   const mp = (await p.pedir<Producto>(admin, 'POST', '/productos', { sector: 'chipitas', nombre: 'Almidón de prueba', tipo: 'materia_prima', unidad: 'kg' })).body
-  expect((await p.pedir(admin, 'POST', '/ajustes', { sector: 'chipitas', tipo: 'stock_inicial', productoId: mp.id, cantidad: 50, motivo: 'Inicial', depositoId: 'materia_prima' })).status).toBe(200)
+  expect((await p.pedir(admin, 'POST', '/compras', { items: [{ productoId: mp.id, cantidad: 50, precioUnitario: 1000 }] })).status).toBe(200)
 
   // 2. Producción: 30 al horno (van a Venta frente) y 20 guardados (van a Frío); usan 4 kg de almidón.
   const chipitas = await p.entrar('chipitas')

@@ -254,9 +254,7 @@ describe('stock de la venta: todo sale de «Directo a Venta»', () => {
       sector: 'cocina', nombre: 'Leche entera 1 L', tipo: 'materia_prima', precioVenta: 9000,
     })).body
     const harina = (await p.pedir<Producto>(admin, 'POST', '/productos', { sector: 'cocina', nombre: 'Harina 000', tipo: 'materia_prima', unidad: 'kg' })).body
-    expect((await p.pedir(admin, 'POST', '/ajustes', {
-      sector: 'cocina', tipo: 'stock_inicial', productoId: leche.id, cantidad: 10, motivo: 'Inicial', depositoId: 'materia_prima',
-    })).status).toBe(200)
+    expect((await p.pedir(admin, 'POST', '/compras', { items: [{ productoId: leche.id, cantidad: 10, precioUnitario: 6000 }] })).status).toBe(200)
     const lista = (await p.pedir<ProductoVenta[]>(cajero, 'GET', '/ventas/productos')).body
     expect(lista.find((x) => x.id === leche.id)).toMatchObject({ precio: 9000, stock: 10 })
     expect(lista.some((x) => x.id === harina.id)).toBe(false)

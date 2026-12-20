@@ -31,8 +31,8 @@ describe('historial de la demo', () => {
     expect(negativos).toEqual([])
     expect((await p.sql('SELECT COUNT(*) AS n FROM lecturas WHERE fuera_de_rango = 1'))[0].n).toBeGreaterThan(0)
     // Compras con proveedores: el queso de Chipería entró con su lote de materia prima, las amasadas lo usaron y lo
-    // usado salió del stock de materia prima, que es la suma de los saldos de todos los lotes de queso (los de compra y
-    // los cargados a mano); hay compras pagadas, con pago parcial y pendientes.
+    // usado salió del stock de materia prima, que es la suma de los saldos de todos los lotes de queso (todos
+    // de compras); hay compras pagadas, con pago parcial y pendientes.
     expect(await cuenta('proveedores')).toBeGreaterThanOrEqual(4)
     const [queso] = await p.sql(`SELECT mp.producto_id,
         (SELECT SUM(cantidad) FROM lote_mp_usos WHERE lote_mp_id = mp.id) AS usado,

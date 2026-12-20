@@ -303,7 +303,7 @@ export interface LoteMP {
   creadoEn: string
   /** Producto de materia prima (si entró con una compra): lo que usan las amasadas sale del depósito Materia prima. */
   productoId: string | null
-  /** Compra con la que entró; null si se cargó a mano en «Materia prima y lotes». */
+  /** Compra con la que entró; null solo en lotes anteriores al 2026-12-20, cuando todavía se cargaban a mano. */
   compraId: string | null
 }
 

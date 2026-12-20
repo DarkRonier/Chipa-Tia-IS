@@ -73,7 +73,6 @@ export type Permiso =
   | 'limpieza.controlar'
   // Lotes y trazabilidad
   | 'lotes.ver'
-  | 'lotes.cargar'
   | 'lotes.bloquear'
   | 'trazabilidad.ver'
   // Reportes
@@ -123,7 +122,7 @@ export const PERMISOS: readonly Permiso[] = [
   'stock.ver', 'stock.ver_caja', 'stock.mover', 'stock.merma', 'stock.ajustar', 'historial.ver',
   'maquinas.ver', 'maquinas.lectura', 'maquinas.reportar', 'maquinas.incidencia',
   'limpieza.ver', 'limpieza.cargar', 'limpieza.controlar',
-  'lotes.ver', 'lotes.cargar', 'lotes.bloquear', 'trazabilidad.ver',
+  'lotes.ver', 'lotes.bloquear', 'trazabilidad.ver',
   'reportes.ver', 'reportes.correo',
   'catalogos.editar', 'productos.editar', 'usuarios.gestionar', 'datos.gestionar',
   'compras.registrar', 'compras.pagar', 'proveedores.gestionar', 'reportes.compras',
@@ -187,7 +186,7 @@ export const SECTORES_CON_LOTES: readonly SectorId[] = ['chiperia', 'chipitas', 
 export function permisosDe(q: Quien): readonly Permiso[] {
   if (q.rol === 'vendedor') return q.puntos?.some((p) => tipoDePunto(p) === 'comedor') ? [...DE_CAJA, 'mesas.operar'] : DE_CAJA
   if (q.rol === 'productor') {
-    return q.sectores?.some((s) => SECTORES_CON_LOTES.includes(s)) ? [...DE_SECTOR, 'lotes.ver', 'lotes.cargar'] : DE_SECTOR
+    return q.sectores?.some((s) => SECTORES_CON_LOTES.includes(s)) ? [...DE_SECTOR, 'lotes.ver'] : DE_SECTOR
   }
   return TABLA[q.rol] ?? []
 }

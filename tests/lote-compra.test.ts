@@ -87,7 +87,7 @@ describe('materia prima comprada', () => {
     expect(await stockMP(p, admin, queso.id)).toBe(0)
   })
 
-  it('Chipería compra su materia prima si tiene la categoría habilitada, y también puede cargar un lote a mano', async () => {
+  it('Chipería compra su materia prima si tiene la categoría habilitada, pero no puede cargar un lote a mano', async () => {
     const { p, admin, queso } = await escenario()
     await p.pedir(admin, 'PATCH', '/categorias/cat-materia-prima', { sectores: ['chiperia'] })
     const chiperia = await p.entrar('chiperia')
@@ -95,8 +95,8 @@ describe('materia prima comprada', () => {
     expect(r.status).toBe(200)
     expect((await p.pedir<LoteMP[]>(chiperia, 'GET', '/lotes-mp')).body.filter((l) => l.compraId === r.body.id)).toHaveLength(1)
     const aMano = await p.pedir<LoteMP>(chiperia, 'POST', '/lotes-mp', { productoId: queso.id, proveedorId: null, cantidad: 3 })
-    expect(aMano.status).toBe(200)
-    expect(aMano.body).toMatchObject({ productoId: queso.id, compraId: null, codigo: r.body.items[0].lote })
+    expect(aMano.status).toBe(404)
+    expect((await p.pedir<LoteMP[]>(chiperia, 'GET', '/lotes-mp')).body).toHaveLength(1)
   })
 })
 

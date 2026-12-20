@@ -4,6 +4,7 @@
 // sucursales que solo registran lo enviado y productos agrupados por categoría.
 import initSqlJs from 'sql.js'
 import { describe, expect, it } from 'vitest'
+import { diaPY } from '../src/shared/hora'
 import type { Compra, Deposito, Movimiento, Producto, Proveedor, StockFila } from '../src/shared/tipos'
 import { nuevaPrueba, type Prueba } from './ayuda'
 
@@ -225,7 +226,9 @@ describe('sacar para la venta y envíos', () => {
     let admin = await p.entrar('admin')
     const cocina = await p.entrar('cocina')
     await cargar(p, admin, EMPANADA, 10, 'frio')
-    await cargar(p, admin, EMPANADA, 5, 'materia_prima')
+    // A Materia prima solo se entra con una compra (Mati, 2026-12-20): este resto viejo se pone directo en la base.
+    await p.sql(`INSERT INTO movimientos (id, sector, producto_id, deposito_id, tipo, cantidad, usuario_id, fecha, dia)
+      VALUES ('m-mp', 'cocina', ?, 'materia_prima', 'stock_inicial', 5, 'usr-admin', ?, ?)`, EMPANADA, new Date().toISOString(), diaPY())
     const r = await p.pedir<Movimiento>(cocina, 'POST', '/salidas', { productoId: EMPANADA, cantidad: 3 })
     expect(r.body).toMatchObject({ tipo: 'salida_venta', depositoId: 'frio', cantidad: -3, motivo: 'De «C1» a «Venta frente»' })
     // Venta comedor no recibe «Cocina» hasta que el administrador suma esa categoría.
