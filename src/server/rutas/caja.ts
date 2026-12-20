@@ -18,7 +18,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import type { Alerta } from '../../shared/alertas'
 import { diaLegible } from '../../shared/hora'
 import { MAX_PESO_PLATO, montoPlato } from '../../shared/mesas'
-import { anulablePropiaHasta, MINUTOS_ANULAR_PROPIA, puede } from '../../shared/permisos'
+import { anulablePropiaHasta, limiteEnvios, MINUTOS_ANULAR_PROPIA, puede } from '../../shared/permisos'
 import {
   DEPOSITO, MEDIO_CON_BANCO, MEDIOS_PAGO, NOMBRE_TIPO_PUNTO, TALONARIOS, USOS_FACTURA, tipoDePunto,
   type Arqueo, type Caja, type ConfigFactura, type Factura, type Iva, type MedioPago, type MovimientoCaja, type PartePago, type ProductoVenta,
@@ -1147,7 +1147,7 @@ async function configDeEnvio(db: BaseD1, envioId: string, doc: Venta): Promise<C
 
 /** La factura de un envío lista para imprimir, sin registrarla (M8). */
 rutasCaja.get('/envios/:id/factura', facturaEnvios, async (c) => {
-  const doc = await documentoEnvio(c.env.DB, c.req.param('id'))
+  const doc = await documentoEnvio(c.env.DB, c.req.param('id'), c.get('usuario'))
   return c.json<{ venta: Venta; config: ConfigFactura }>({ venta: doc, config: await configDeEnvio(c.env.DB, c.req.param('id'), doc) })
 })
 
@@ -1155,11 +1155,11 @@ rutasCaja.post('/envios/:id/factura', facturaEnvios, async (c) => {
   const db = c.env.DB
   const u = c.get('usuario')
   const envioId = c.req.param('id')
-  let doc = await documentoEnvio(db, envioId)
+  let doc = await documentoEnvio(db, envioId, u)
   const config = await configDeEnvio(db, envioId, doc)
   if (doc.factura) await db.batch([sentencia(db, 'UPDATE facturas SET impresiones = impresiones + 1 WHERE id = ?', doc.factura.id)])
   else await emitirFactura(db, config, { envioId }, u.id)
-  doc = await documentoEnvio(db, envioId)
+  doc = await documentoEnvio(db, envioId, u)
   return c.json<{ venta: Venta; config: ConfigFactura }>({ venta: doc, config })
 })
 
@@ -1171,7 +1171,7 @@ const aFactura = (fac: FilaFactura): Factura => ({
 })
 
 /** Un envío a sucursal visto como una venta (para la factura): un renglón por producto, con su precio de venta. */
-async function documentoEnvio(db: BaseD1, envioId: string): Promise<Venta> {
+async function documentoEnvio(db: BaseD1, envioId: string, u: UsuarioSesion): Promise<Venta> {
   const filas = await todas<{ producto_id: string; nombre: string; codigo: string | null; precio_venta: number | null; iva: Iva; cantidad: number; sucursal: string; usuario: string; fecha: string; dia: string }>(
     db,
     `SELECT m.producto_id, p.nombre, p.codigo, p.precio_venta, p.iva, -SUM(m.cantidad) AS cantidad, su.nombre AS sucursal, us.nombre AS usuario, MIN(m.fecha) AS fecha, MIN(m.dia) AS dia
@@ -1181,6 +1181,10 @@ async function documentoEnvio(db: BaseD1, envioId: string): Promise<Venta> {
     envioId,
   )
   if (!filas.length) throw noEncontrado('No se encontró ese envío.')
+  const limite = limiteEnvios(u)
+  if (limite && filas.some((f) => f.dia < limite.desde || f.dia > limite.hasta)) {
+    throw prohibido('Solo podés consultar los envíos de los últimos 7 días.')
+  }
   const items: VentaItem[] = filas.map((f) => {
     const precio = f.precio_venta ?? 0
     return { productoId: f.producto_id, nombre: f.nombre, codigo: f.codigo ?? '', cantidad: f.cantidad, precioUnitario: precio, subtotal: Math.round(precio * f.cantidad), iva: f.iva }

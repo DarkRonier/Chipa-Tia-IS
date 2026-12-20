@@ -1,6 +1,6 @@
 // Lecturas que comparten varios módulos (producción, stock, lotes, trazabilidad, reportes).
 // Cada una arma el objeto de src/shared/tipos.ts listo para devolver por la API.
-import type { Deposito, EstadoMaquina, LoteChipa, LoteMP, Movimiento, PaginaProducciones, Produccion, SectorId, TipoDeposito, TipoMovimiento, Turno } from '../shared/tipos'
+import type { Deposito, EstadoMaquina, LoteChipa, LoteMP, Movimiento, PaginaMovimientos, PaginaProducciones, Produccion, SectorId, TipoDeposito, TipoMovimiento, Turno } from '../shared/tipos'
 import { todas, todasPorTrozos, una } from './db'
 import { sqlMovimientoDelSector } from './productosDelSector'
 import type { BaseD1, ValorSQL } from './entorno'
@@ -297,6 +297,7 @@ export interface FiltroMovimientos {
   sector?: SectorId | null
   desde?: string | null
   hasta?: string | null
+  limiteEnvios?: { desde: string; hasta: string } | null
   sucursal?: string | null
   producto?: string | null
   tipos?: TipoMovimiento[]
@@ -309,6 +310,7 @@ export interface FiltroMovimientos {
   envioId?: string | null
   produccionId?: string | null
   limite?: number
+  offset?: number
 }
 
 const aMovimiento = (f: FilaMovimiento): Movimiento => ({
@@ -332,30 +334,24 @@ const aMovimiento = (f: FilaMovimiento): Movimiento => ({
   dia: f.dia,
 })
 
-/** Movimientos del libro de stock con nombres de producto, sucursal y usuario. El más nuevo primero. */
-export async function leerMovimientos(db: BaseD1, filtro: FiltroMovimientos = {}): Promise<Movimiento[]> {
-  const columnas = `SELECT m.id, m.sector, m.producto_id, p.nombre AS producto_nombre, m.lote, m.tipo, m.cantidad, m.deposito_id, d.nombre AS deposito_nombre, m.motivo,
-      m.sucursal_id, s.nombre AS sucursal_nombre, m.envio_id, m.produccion_id, m.usuario_id, u.nombre AS usuario_nombre,
-      m.fecha, m.dia
-    FROM movimientos m
+const TABLAS_MOVIMIENTOS = `FROM movimientos m
     JOIN productos p ON p.id = m.producto_id
     JOIN usuarios u ON u.id = m.usuario_id
     JOIN depositos d ON d.id = m.deposito_id
     LEFT JOIN sucursales s ON s.id = m.sucursal_id`
-  if (filtro.ids || filtro.lotes) {
-    const [col, ids] = filtro.ids ? ['m.id', filtro.ids] : ['m.lote', filtro.lotes!]
-    if (!ids.length) return []
-    const filas = await todasPorTrozos<FilaMovimiento>(db, ids, (m) => `${columnas} WHERE ${col} IN (${m})`)
-    return filas.sort((a, b) => b.fecha.localeCompare(a.fecha)).map(aMovimiento)
-  }
+
+function condicionesMovimientos(filtro: FiltroMovimientos) {
   const tipos = filtro.tipos ?? []
   // Con sector: los movimientos de lo que elabora y, de lo comprado que usa (la harina comprada por Chipitas, aunque
   // figure en otro), solo lo que hizo el mismo sector (M9, ver productosDelSector.ts).
   const delSector = filtro.sector ? sqlMovimientoDelSector('p', 'u', filtro.sector) : { sql: '', params: [] }
-  const w = new Filtro()
+  return new Filtro()
     .si(lleno(filtro.sector), delSector.sql, ...delSector.params)
     .si(lleno(filtro.desde), 'm.dia >= ?', filtro.desde ?? null)
     .si(lleno(filtro.hasta), 'm.dia <= ?', filtro.hasta ?? null)
+    // Un historial mixto debe seguir mostrando, por ejemplo, salidas a venta de cualquier fecha.
+    .si(!!filtro.limiteEnvios, "(m.tipo <> 'envio' OR m.dia BETWEEN ? AND ?)",
+      filtro.limiteEnvios?.desde ?? null, filtro.limiteEnvios?.hasta ?? null)
     .si(lleno(filtro.sucursal), 'm.sucursal_id = ?', filtro.sucursal ?? null)
     .si(lleno(filtro.producto), 'm.producto_id = ?', filtro.producto ?? null)
     .si(tipos.length > 0, `m.tipo IN (${tipos.map(() => '?').join(', ')})`, ...tipos)
@@ -364,8 +360,36 @@ export async function leerMovimientos(db: BaseD1, filtro: FiltroMovimientos = {}
     .si(!!filtro.sinEntradasDePares, "NOT (m.tipo IN ('salida_venta', 'transferencia') AND m.cantidad > 0)")
     .si(lleno(filtro.envioId), 'm.envio_id = ?', filtro.envioId ?? null)
     .si(lleno(filtro.produccionId), 'm.produccion_id = ?', filtro.produccionId ?? null)
+}
+
+/** Se totaliza sobre el mismo conjunto visible que se pagina, no solo sobre la página en pantalla. */
+export async function paginaMovimientos(db: BaseD1, filtro: FiltroMovimientos, pagina: number): Promise<PaginaMovimientos> {
+  const limite = 50
+  const w = condicionesMovimientos(filtro)
+  const totales = await una<{ total: number; salieron: number; entraron: number }>(db, `SELECT COUNT(*) AS total,
+    COALESCE(SUM(CASE WHEN m.tipo <> 'transferencia' AND m.cantidad < 0 THEN -m.cantidad ELSE 0 END), 0) AS salieron,
+    COALESCE(SUM(CASE WHEN m.tipo <> 'transferencia' AND m.cantidad > 0 THEN m.cantidad ELSE 0 END), 0) AS entraron
+    ${TABLAS_MOVIMIENTOS} ${w.where}`, ...w.params)
+  const registros = await leerMovimientos(db, { ...filtro, limite, offset: (pagina - 1) * limite })
+  const { total, salieron, entraron } = totales ?? { total: 0, salieron: 0, entraron: 0 }
+  return { registros, total, salieron, entraron, paginas: Math.ceil(total / limite) }
+}
+
+/** Movimientos del libro de stock con nombres de producto, sucursal y usuario. El más nuevo primero. */
+export async function leerMovimientos(db: BaseD1, filtro: FiltroMovimientos = {}): Promise<Movimiento[]> {
+  const columnas = `SELECT m.id, m.sector, m.producto_id, p.nombre AS producto_nombre, m.lote, m.tipo, m.cantidad, m.deposito_id, d.nombre AS deposito_nombre, m.motivo,
+      m.sucursal_id, s.nombre AS sucursal_nombre, m.envio_id, m.produccion_id, m.usuario_id, u.nombre AS usuario_nombre,
+      m.fecha, m.dia
+    ${TABLAS_MOVIMIENTOS}`
+  if (filtro.ids || filtro.lotes) {
+    const [col, ids] = filtro.ids ? ['m.id', filtro.ids] : ['m.lote', filtro.lotes!]
+    if (!ids.length) return []
+    const filas = await todasPorTrozos<FilaMovimiento>(db, ids, (m) => `${columnas} WHERE ${col} IN (${m})`)
+    return filas.sort((a, b) => b.fecha.localeCompare(a.fecha)).map(aMovimiento)
+  }
+  const w = condicionesMovimientos(filtro)
   const filas = await todas<FilaMovimiento>(
-    db, `${columnas} ${w.where} ORDER BY m.fecha DESC, m.id LIMIT ?`, ...w.params, filtro.limite ?? 2000,
+    db, `${columnas} ${w.where} ORDER BY m.fecha DESC, m.id LIMIT ? OFFSET ?`, ...w.params, filtro.limite ?? 2000, filtro.offset ?? 0,
   )
   return filas.map(aMovimiento)
 }

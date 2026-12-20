@@ -11,6 +11,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { api, patch, post } from '../cliente/api'
 import { useCategorias, useDepositos, useSectores } from '../cliente/catalogo'
 import { useAccion, useConsulta } from '../cliente/consultas'
+import { useDiaPY } from '../cliente/useDiaPY'
 import { useEsDev, usePuede, useUsuario } from '../cliente/sesion'
 import { RangoFechas } from '../components/Fecha'
 import { normalizar } from '../components/Buscador'
@@ -26,8 +27,8 @@ import { paginar } from '../cliente/productos'
 import Numero from '../components/Numero'
 import { Flecha } from '../components/Volver'
 import { cifra } from '../shared/dinero'
-import { diaLegible, diaPY, fechaHoraPY, sumarDias } from '../shared/hora'
-import { veTodosLosSectores } from '../shared/permisos'
+import { diaLegible, fechaHoraPY } from '../shared/hora'
+import { limiteEnvios, semanaEnvios, veTodosLosSectores } from '../shared/permisos'
 import { useMiSector } from '../components/Layout'
 import {
   NOMBRE_ESTADO, NOMBRE_TIPO_DEPOSITO, NOMBRE_TIPO_MOVIMIENTO, TIPOS_MAQUINA_DEPOSITO_FRIO, type Categoria, type Deposito, type EnvioResumen, type Maquina,
@@ -99,6 +100,7 @@ function admite(d: Deposito, categoriaId: string | null, otros: string | undefin
 export default function Depositos() {
   const [params, setParams] = useSearchParams()
   const depositos = useDepositos()
+  const hoy = useDiaPY()
   const sucursales = useConsulta<Sucursal[]>('/sucursales')
   const stock = useConsulta<StockFila[]>('/stock', { todos: 1 })
   const esDev = useEsDev()
@@ -130,7 +132,7 @@ export default function Depositos() {
             return (
               <>
                 <VolverALista tipo={tipo} alVolver={() => ir(tipo)} />
-                {s ? <SucursalElegida key={s.id} sucursal={s} alBorrar={() => ir(tipo)} /> : sucursales.datos && <p className="suave">Esa sucursal ya no existe.</p>}
+                {s ? <SucursalElegida key={`${s.id}-${hoy}`} hoy={hoy} sucursal={s} alBorrar={() => ir(tipo)} /> : sucursales.datos && <p className="suave">Esa sucursal ya no existe.</p>}
               </>
             )
           }
@@ -157,7 +159,7 @@ export default function Depositos() {
             <>
               <p className="suave chico stk-explica">{EXPLICACION[tipo]}</p>
               {tipo === 'sucursal' ? (
-                <ListaSucursales sucursales={sucursales.datos ?? []} alElegir={(id) => ir('sucursal', id)} alCrear={esDev ? () => setCreando(true) : null} />
+                <ListaSucursales hoy={hoy} sucursales={sucursales.datos ?? []} alElegir={(id) => ir('sucursal', id)} alCrear={esDev ? () => setCreando(true) : null} />
               ) : (
                 <ListaDepositos
                   depositos={lista.filter((d) => d.tipo === tipo)} stock={stock.datos ?? []}
@@ -324,9 +326,8 @@ function ChipTemperatura({ deposito }: { deposito: Deposito }) {
   )
 }
 
-function ListaSucursales({ sucursales, alElegir, alCrear }: { sucursales: Sucursal[]; alElegir: (id: string) => void; alCrear: (() => void) | null }) {
-  const hoy = diaPY()
-  const envios = useConsulta<EnvioResumen[]>('/envios', { desde: sumarDias(hoy, -6), hasta: hoy })
+function ListaSucursales({ hoy, sucursales, alElegir, alCrear }: { hoy: string; sucursales: Sucursal[]; alElegir: (id: string) => void; alCrear: (() => void) | null }) {
+  const envios = useConsulta<EnvioResumen[]>('/envios', semanaEnvios(hoy))
   return (
     <ul className="stk-lista" aria-label="Sucursales">
       {sucursales.map((s) => {
@@ -915,9 +916,9 @@ function UltimosAjustes({ deposito }: { deposito: Deposito }) {
 }
 
 /** Una sucursal: lo que se le envió en el período (no tiene stock en el sistema). */
-function SucursalElegida({ sucursal, alBorrar }: { sucursal: Sucursal; alBorrar: () => void }) {
-  const hoy = diaPY()
-  const [desde, setDesde] = useState(sumarDias(hoy, -6))
+function SucursalElegida({ sucursal, alBorrar, hoy }: { sucursal: Sucursal; alBorrar: () => void; hoy: string }) {
+  const limite = limiteEnvios(useUsuario(), hoy)
+  const [desde, setDesde] = useState(semanaEnvios(hoy).desde)
   const [hasta, setHasta] = useState(hoy)
   const puede = usePuede()
   const esDev = useEsDev()
@@ -937,13 +938,15 @@ function SucursalElegida({ sucursal, alBorrar }: { sucursal: Sucursal; alBorrar:
           {esDev && <button type="button" className="btn-discreto rojo" onClick={() => setBorrando(true)}>Borrar sucursal</button>}
         </div>
       </div>
+      {limite && <p className="suave chico">Envíos de los últimos 7 días, incluido hoy.</p>}
       <div className="filtros stk-filtros">
-        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} obligatorio />
+        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} minimo={limite?.desde} obligatorio={!!limite} />
+        {!limite && <button type="button" className="btn-discreto" disabled={!desde && !hasta} onClick={() => { setDesde(''); setHasta('') }}>Todo el historial</button>}
       </div>
       <ConDatos consulta={envios}>
         {(lista) => {
           const filas = lista.filter((e) => e.sucursalId === sucursal.id)
-          if (!filas.length) return <p className="suave">No hubo envíos a {sucursal.nombre} entre el {diaLegible(desde)} y el {diaLegible(hasta)}.</p>
+          if (!filas.length) return <p className="suave">No hubo envíos a {sucursal.nombre}{desde && ` desde el ${diaLegible(desde)}`}{hasta && ` hasta el ${diaLegible(hasta)}`}.</p>
           return (
             <table className="tabla stk-tabla">
               <thead><tr><th>Producto</th><th className="num">Enviado</th><th className="num">Último envío</th></tr></thead>

@@ -78,7 +78,7 @@ La planilla de comprobación del anexo está escrita como prueba en [`tests/anex
 - **Fechas.** `fecha` es ISO en UTC y la pone el servidor (el cliente nunca la manda); `dia` es el día
   calendario en Paraguay (`AAAA-MM-DD`), calculado al guardar. Los filtros `desde`/`hasta` son días inclusivos
   que comparan contra `dia`. Listados: el más nuevo primero, con tope (producciones y limpiezas 1000,
-  movimientos y lecturas 2000, auditoría 500).
+  movimientos sin paginar y lecturas 2000, auditoría 500).
 - **Consultas.** Los filtros sí/no aceptan `1` o `true` (`?disponibles=1`, `?todos=true`).
 - **Cantidades.** Enteros: producción ≥ 0, stock > 0 (el servidor pone el signo), hasta 1.000.000.
 - **Nada se borra.** Productos, máquinas, áreas, tareas, sucursales, usuarios y lotes de materia prima se
@@ -230,7 +230,7 @@ acepta igual al editar.
 | POST | `/envios` | `PedidoEnvio` (`desde?` almacén, por defecto Frío) | `RespuestaEnvio` (una línea por ítem, mismo `envioId`, todo o nada) |
 | POST | `/ajustes` | `PedidoAjuste` (`depositoId?`, por defecto `frio`) · `merma` y `vencimiento`: admin y supervisor (`stock.merma`); `ajuste` y `stock_inicial`: solo admin (`stock.ajustar`; el supervisor recibe `403`) | `Movimiento` |
 | POST | `/transferencias` | `PedidoTransferencia`: `{ sector?, productoId, lote?, cantidad, desde, hacia }` | `Movimiento[]` (par `transferencia`: −N en `desde`, +N en `hacia`) |
-| GET | `/movimientos` | `?sector&desde&hasta&sucursal&producto&tipo&lote&deposito&todos` · admin, supervisor y sectores (las cajas no: `403`) | `Movimiento[]` |
+| GET | `/movimientos` | `?sector&desde&hasta&sucursal&producto&tipo&lote&deposito&todos&pagina` · admin, supervisor, dev y sectores (las cajas no: `403`) | `Movimiento[]` o `PaginaMovimientos` si se indica `pagina` |
 
 - **Depósitos.** Cada movimiento lleva `depositoId` (y `depositoNombre` al leerlo). `StockFila` trae `total` (todos
   los depósitos), `porDeposito` (`{ venta: 3, frio: 8 }`, sin los que están en 0) y, en Chipería, `lotes` con
@@ -263,6 +263,11 @@ acepta igual al editar.
 - `/ajustes`: `sector` obligatorio; `tipo` `merma` o `vencimiento` (restan), `stock_inicial` (suma) o `ajuste`
   (suma o resta según `sentido`, obligatorio: `1` o `-1`); `motivo` obligatorio (hasta 300 caracteres). Deja una
   fila de `auditoria` (`ajustar`) con el stock antes y después.
+- Envíos a sucursal: producción solo puede consultar hoy y los seis días anteriores (hora de Paraguay).
+  Se aplica en `/envios` antes de sumar, en `/movimientos` solo a `envio` (incluso en consultas mixtas) y al
+  consultar o imprimir su factura. Admin, supervisor y dev no tienen límite de fechas para consultar el historial.
+- `/movimientos?pagina=1` devuelve 50 filas por página con total, páginas, entradas y salidas de toda la selección
+  autorizada. Sin `pagina` se mantiene el contrato anterior.
 - `/movimientos`: `tipo` acepta varios separados por coma (`?tipo=salida_venta,envio`); `lote` es el código
   exacto. Con `sector`: de lo que el sector elabora, todo; de lo comprado (materia prima y venta directa), solo lo
   que movió el mismo sector (sus compras, lo usado en producción…), no las ventas en caja ni las mermas del

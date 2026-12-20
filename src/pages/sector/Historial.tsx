@@ -6,15 +6,17 @@ import { useState } from 'react'
 import { useDepositos } from '../../cliente/catalogo'
 import { useConsulta } from '../../cliente/consultas'
 import { RangoFechas } from '../../components/Fecha'
+import Paginacion from '../../components/Paginacion'
 import { ConDatos } from '../../components/Estado'
 import { SelectorSector, useSectorActivo } from '../../components/Layout'
 import { IconoHistorial } from '../../components/Iconos'
 import Volver from '../../components/Volver'
 import { useUsuario } from '../../cliente/sesion'
-import { inicioDe } from '../../shared/permisos'
+import { useDiaPY } from '../../cliente/useDiaPY'
+import { inicioDe, limiteEnvios, veTodosLosSectores } from '../../shared/permisos'
 import { cifra } from '../../shared/dinero'
 import { fechaHoraPY } from '../../shared/hora'
-import { NOMBRE_TIPO_MOVIMIENTO, type Movimiento, type Producto, type Sucursal, type TipoMovimiento } from '../../shared/tipos'
+import { NOMBRE_TIPO_MOVIMIENTO, type Movimiento, type PaginaMovimientos, type Producto, type Sucursal, type TipoMovimiento } from '../../shared/tipos'
 import { useStock } from './Stock'
 import '../../styles/stock.css'
 import BotonIcono from '../../components/BotonIcono'
@@ -82,14 +84,17 @@ export function TablaMovimientos({ movimientos }: { movimientos: Movimiento[] })
 export default function Historial() {
   const { id: sector } = useSectorActivo()
   // Al cambiar de sector (administrador) los filtros de producto vuelven a cero.
-  return <Pantalla key={sector} />
+  const hoy = useDiaPY()
+  return <Pantalla key={`${sector}-${hoy}`} hoy={hoy} />
 }
 
-function Pantalla() {
+function Pantalla({ hoy }: { hoy: string }) {
   const usuario = useUsuario()
   // Administrador y supervisor (sin sector propio) ven todos los sectores, también lo desactivado.
-  const esAdmin = usuario.rol === 'admin' || usuario.rol === 'supervisor'
+  const esAdmin = veTodosLosSectores(usuario)
+  const limite = limiteEnvios(usuario, hoy)
   const { id: sector, nombre: nombreSector } = useSectorActivo()
+  const [pagina, setPagina] = useState(1)
   const [desde, setDesde] = useState('')
   const [hasta, setHasta] = useState('')
   const [sucursal, setSucursal] = useState('')
@@ -104,9 +109,18 @@ function Pantalla() {
   const sucursales = useConsulta<Sucursal[]>('/sucursales', { todos: esAdmin })
   const productos = useConsulta<Producto[]>('/productos', { sector, todos: esAdmin })
   const stock = useStock(sector)
+  const minimo = tipo === 'envio' || sucursal ? limite?.desde : undefined
+  // Entrar en «solo envíos» con fechas antiguas no debe dejar un intervalo invertido al volver a otros tipos.
+  const ajustarFechas = (nuevoTipo: string, nuevaSucursal: string) => {
+    if (limite && (nuevoTipo === 'envio' || nuevaSucursal)) {
+      if (desde < limite.desde) setDesde(limite.desde)
+      if (hasta < limite.desde) setHasta(limite.hasta)
+    }
+    setPagina(1)
+  }
   const fechasAlReves = !!desde && !!hasta && desde > hasta
-  const movimientos = useConsulta<Movimiento[]>(fechasAlReves ? null : '/movimientos', {
-    ...(esAdmin && todosSectores ? { todos: 1 } : { sector }), desde, hasta, sucursal, producto, tipo, deposito,
+  const movimientos = useConsulta<PaginaMovimientos>(fechasAlReves ? null : '/movimientos', {
+    ...(esAdmin && todosSectores ? { todos: 1 } : { sector }), desde, hasta, sucursal, producto, tipo, deposito, pagina,
   })
 
   // Productos para filtrar: lo que elabora el sector (también lo desactivado que todavía tiene stock) y lo comprado que
@@ -116,11 +130,12 @@ function Pantalla() {
     if (!opcionesProducto.some((p) => p.id === id)) opcionesProducto.push({ id, nombre })
   }
   for (const f of stock.datos ?? []) if (f.sector === sector) sumar(f.productoId, f.productoNombre)
-  for (const m of movimientos.datos ?? []) sumar(m.productoId, m.productoNombre)
+  for (const m of movimientos.datos?.registros ?? []) sumar(m.productoId, m.productoNombre)
   const elegido = (productos.datos ?? []).find((p) => p.id === producto)
   if (elegido) sumar(elegido.id, elegido.nombre)
   const hayFiltros = !!(desde || hasta || sucursal || deposito || producto || tipo !== OPCIONES_TIPO[0].valor)
   const limpiar = () => {
+    setPagina(1)
     setDesde('')
     setHasta('')
     setSucursal('')
@@ -132,33 +147,37 @@ function Pantalla() {
   return (
     <>
       <Volver titulo={esAdmin ? `Historial de salidas · ${todosSectores ? 'todos los sectores' : nombreSector}` : 'Historial de salidas'} a={inicioDe(usuario.rol)} icono={<IconoHistorial />} />
-      <SelectorSector todos={{ activo: todosSectores, cambiar: setTodosSectores }} />
+      <SelectorSector todos={{ activo: todosSectores, cambiar: (v) => { setTodosSectores(v); setPagina(1) } }} />
+      {limite && (sucursal || !tipo || tipo.split(',').includes('envio')) && (
+        <p className="suave chico">Los envíos a sucursales solo se muestran para los últimos 7 días, incluido hoy.</p>
+      )}
       <div className="tarjeta filtros stk-filtros">
-        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} />
+        <RangoFechas desde={desde} hasta={hasta} minimo={minimo} obligatorio={!!minimo}
+          setDesde={(v) => { setDesde(v); setPagina(1) }} setHasta={(v) => { setHasta(v); setPagina(1) }} />
         <label className="campo">
           <span>Depósito</span>
-          <select value={deposito} onChange={(e) => setDeposito(e.target.value)}>
+          <select value={deposito} onChange={(e) => { setDeposito(e.target.value); setPagina(1) }}>
             <option value="">Todos</option>
             {depositos.lista.map((d) => <option key={d.id} value={d.id}>{d.nombre}{d.activo ? '' : ' (desactivado)'}</option>)}
           </select>
         </label>
         <label className="campo">
           <span>Sucursal</span>
-          <select value={sucursal} onChange={(e) => setSucursal(e.target.value)}>
+          <select value={sucursal} onChange={(e) => { setSucursal(e.target.value); ajustarFechas(tipo, e.target.value) }}>
             <option value="">Todas</option>
             {(sucursales.datos ?? []).map((s) => <option key={s.id} value={s.id}>{s.nombre}{s.activo ? '' : ' (desactivada)'}</option>)}
           </select>
         </label>
         <label className="campo">
           <span>Producto</span>
-          <select value={producto} onChange={(e) => setProducto(e.target.value)}>
+          <select value={producto} onChange={(e) => { setProducto(e.target.value); setPagina(1) }}>
             <option value="">Todos</option>
             {opcionesProducto.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
           </select>
         </label>
         <label className="campo">
           <span>Tipo</span>
-          <select value={tipo} onChange={(e) => setTipo(e.target.value)}>
+          <select value={tipo} onChange={(e) => { setTipo(e.target.value); ajustarFechas(e.target.value, sucursal) }}>
             {OPCIONES_TIPO.map((o) => <option key={o.texto} value={o.valor}>{o.texto}</option>)}
           </select>
         </label>
@@ -168,19 +187,18 @@ function Pantalla() {
         <p className="error" role="alert">La fecha desde no puede ser posterior a la fecha hasta.</p>
       ) : (
         <ConDatos consulta={movimientos}>
-          {(lista) => {
-            if (lista.length === 0) return <p className="suave">{hayFiltros ? 'No hay movimientos con esos filtros.' : 'Todavía no hay salidas registradas.'}</p>
-            const reales = lista.filter((m) => m.tipo !== 'transferencia') // pasar de un depósito a otro no es entrar ni salir
-            const salieron = reales.filter((m) => m.cantidad < 0).reduce((s, m) => s - m.cantidad, 0)
-            const entraron = reales.filter((m) => m.cantidad > 0).reduce((s, m) => s + m.cantidad, 0)
+          {({ registros, total, paginas, salieron, entraron }) => {
+            if (total === 0) return <p className="suave">{hayFiltros ? 'No hay movimientos con esos filtros.' : 'Todavía no hay salidas registradas.'}</p>
             return (
               <>
                 <p className="suave stk-resumen" role="status">
-                  {lista.length === 1 ? '1 movimiento' : `${cifra(lista.length)} movimientos`}
+                  {total === 1 ? '1 movimiento' : `${cifra(total)} movimientos`}
                   {salieron > 0 && <> · salieron <strong>{cifra(salieron)}</strong></>}
                   {entraron > 0 && <> · entraron <strong>{cifra(entraron)}</strong></>}
                 </p>
-                <TablaMovimientos movimientos={lista} />
+                <Paginacion actual={pagina} paginas={paginas} ir={setPagina} />
+                <TablaMovimientos movimientos={registros} />
+                <Paginacion actual={pagina} paginas={paginas} ir={setPagina} />
               </>
             )
           }}
