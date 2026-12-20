@@ -55,11 +55,13 @@
 .frente-recientes li:first-child { padding-top: 0; }
 .frente-reciente { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
 .frente-reciente-pie { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.35rem 0.75rem; }
-.frente-reciente-pie > :first-child { flex: 1 1 9rem; min-width: 0; overflow-wrap: anywhere; }
+.frente-reciente-pie > :first-child { flex: 1 1 6.5rem; min-width: 0; overflow-wrap: anywhere; }
 .frente-reciente-pie > :last-child { margin-left: auto; }
 .frente-reciente .acciones-icono { justify-content: flex-end; }
-.frente-anular { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0.4rem; margin-top: 0.5rem; }
-.frente-anular :is(.btn-primario, .btn-secundario) { width: auto; min-height: 48px; margin: 0; padding-inline: 0.8rem; }
+/* El motivo a todo el ancho y los botones debajo: la columna es angosta. */
+.frente-anular { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.4rem; margin-top: 0.5rem; }
+.frente-anular input { grid-column: 1 / -1; min-width: 0; }
+.frente-anular :is(.btn-primario, .btn-secundario) { width: 100%; min-height: 44px; margin: 0; padding-inline: 0.5rem; }
 .frente-cobro, .frente-datos, .frente-pago, .frente-cliente, .frente-descuento { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
 .frente-cobro { margin: 0; padding: 0; min-width: 0; border: 0; gap: 0.85rem; }
 .frente-cobro :is(.chips, .fila-acciones, .vuelto, .filtros, .btn-primario, .btn-secundario) { margin: 0; }
@@ -120,10 +122,11 @@
   .pos-frente .frente-recientes { grid-column: 1 / -1; }
   .frente-selector .prod-selector-cuerpo { max-height: none; }
 }
-/* Tres columnas: productos 25 %, venta en curso 40 %, facturas recientes 35 % (las proporciones se toman después de los espacios). */
+/* Tres columnas: facturas recientes 25 %, productos 40 %, detalle de la venta 35 % (las proporciones se toman después de los
+   espacios). Las recientes van primero solo acá: apiladas, quedan debajo de la venta. */
 @media (min-width: 1100px) {
   .pos-frente { grid-template-columns: minmax(0, 25fr) minmax(0, 40fr) minmax(0, 35fr); }
-  .pos-frente .frente-recientes { grid-column: auto; height: max(460px, calc(100dvh - 8.5rem)); overflow-y: auto; }
+  .pos-frente .frente-recientes { order: -1; grid-column: auto; height: max(460px, calc(100dvh - 8.5rem)); overflow-y: auto; }
 }
 @media (max-width: 560px) {
   .modal.modal-grande:has(.frente-cobro) { width: 100vw; }
