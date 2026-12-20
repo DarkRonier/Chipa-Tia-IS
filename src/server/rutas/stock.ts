@@ -18,16 +18,16 @@ import {
   type EnvioResumen, type Movimiento, type ParteLote, type RespuestaSalida, type VendidoFila, type RespuestaEnvio, type SectorId, type StockCaja, type StockFila, type TipoAjuste, type TipoProducto, type TipoDeposito, type TipoMovimiento,
 } from '../../shared/tipos'
 import { cifra } from '../../shared/dinero'
-import { puede } from '../../shared/permisos'
+import { limiteEnvios, puede } from '../../shared/permisos'
 import { puntoDe, sqlEsComedor } from './puntos'
 import { sentenciaAuditoria } from '../auditoria'
-import { leerMovimientos } from '../consultas'
+import { leerMovimientos, paginaMovimientos } from '../consultas'
 import { ahora, nuevoId, sentencia, todas, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1, UsuarioSesion } from '../entorno'
 import { conflicto, esStockInsuficiente, invalido, prohibido } from '../errores'
 import { requiere, sectorPara } from '../sesion'
 import { sqlDelSector } from '../productosDelSector'
-import { cuerpo, diaOpcional, texto } from '../validar'
+import { cuerpo, diaOpcional, entero, texto } from '../validar'
 
 export const rutasStock = new Hono<Entorno>()
 
@@ -497,15 +497,17 @@ rutasStock.get('/envios', requiere('stock.ver'), async (c) => {
   const desde = diaOpcional(q.desde, 'La fecha desde')
   const hasta = diaOpcional(q.hasta, 'La fecha hasta')
   if (desde && hasta && desde > hasta) throw invalido('La fecha desde no puede ser posterior a la fecha hasta.')
+  const limite = limiteEnvios(c.get('usuario'))
   const filas = await todas<{ sucursal_id: string; sucursal_nombre: string; producto_id: string; producto_nombre: string; cantidad: number; envios: number; ultimo: string }>(
     c.env.DB,
     `SELECT m.sucursal_id, su.nombre AS sucursal_nombre, m.producto_id, p.nombre AS producto_nombre, -SUM(m.cantidad) AS cantidad,
             COUNT(DISTINCT m.envio_id) AS envios, MAX(m.dia) AS ultimo
        FROM movimientos m JOIN sucursales su ON su.id = m.sucursal_id JOIN productos p ON p.id = m.producto_id
       WHERE m.tipo = 'envio' ${desde ? 'AND m.dia >= ?' : ''} ${hasta ? 'AND m.dia <= ?' : ''}
+        ${limite ? 'AND m.dia BETWEEN ? AND ?' : ''}
       GROUP BY m.sucursal_id, m.producto_id
       ORDER BY su.nombre, p.nombre`,
-    ...(desde ? [desde] : []), ...(hasta ? [hasta] : []),
+    ...(desde ? [desde] : []), ...(hasta ? [hasta] : []), ...(limite ? [limite.desde, limite.hasta] : []),
   )
   return c.json<EnvioResumen[]>(filas.map((f) => ({
     sucursalId: f.sucursal_id, sucursalNombre: f.sucursal_nombre, productoId: f.producto_id, productoNombre: f.producto_nombre,
@@ -746,10 +748,11 @@ rutasStock.get('/movimientos', requiere('historial.ver', 'El historial de salida
     if (v!.length > 100) throw invalido(`${campo} no es válido.`)
     return v!
   }
-  return c.json<Movimiento[]>(await leerMovimientos(c.env.DB, {
+  const filtro = {
     sector,
     desde,
     hasta,
+    limiteEnvios: limiteEnvios(u),
     sucursal: corto(q.sucursal, 'La sucursal'),
     producto: corto(q.producto, 'El producto'),
     tipos: tipos as TipoMovimiento[],
@@ -757,6 +760,11 @@ rutasStock.get('/movimientos', requiere('historial.ver', 'El historial de salida
     deposito: corto(q.deposito, 'El depósito'),
     // De cada par (sacar para la venta, transferencia) se muestra la salida: su motivo dice de dónde a dónde.
     sinEntradasDePares: true,
-  }))
+  }
+  if (q.pagina !== undefined) {
+    const pagina = entero(Number(q.pagina), 'La página', { min: 1 })
+    return c.json(await paginaMovimientos(c.env.DB, filtro, pagina))
+  }
+  return c.json<Movimiento[]>(await leerMovimientos(c.env.DB, filtro))
 })
 

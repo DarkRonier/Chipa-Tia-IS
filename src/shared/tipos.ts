@@ -374,6 +374,14 @@ export interface Produccion {
   corregidoEn: string | null
 }
 
+export interface PaginaMovimientos {
+  registros: Movimiento[]
+  total: number
+  paginas: number
+  salieron: number
+  entraron: number
+}
+
 export interface Movimiento {
   id: string
   sector: SectorId

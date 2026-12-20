@@ -52,15 +52,15 @@ export function SelectorFecha({ titulo, deshabilitado, opcional, ...fecha }: Fec
 }
 
 /** Los dos extremos son inclusivos. Limpiar un filtro quita solo su límite. */
-export function RangoFechas({ desde, hasta, setDesde, setHasta, hoy = diaPY(), obligatorio, deshabilitado }: {
+export function RangoFechas({ desde, hasta, setDesde, setHasta, hoy = diaPY(), minimo, obligatorio, deshabilitado }: {
   desde: string; hasta: string; setDesde: (dia: string) => void; setHasta: (dia: string) => void
-  hoy?: string; obligatorio?: boolean; deshabilitado?: boolean
+  hoy?: string; minimo?: string; obligatorio?: boolean; deshabilitado?: boolean
 }) {
   const comunes = { hoy, obligatorio, deshabilitado }
   return (
     <>
-      <SelectorFecha {...comunes} titulo="Desde" valor={desde} maximo={hasta} elegir={setDesde} />
-      <SelectorFecha {...comunes} titulo="Hasta" valor={hasta} minimo={desde} elegir={setHasta} />
+      <SelectorFecha {...comunes} titulo="Desde" valor={desde} minimo={minimo} maximo={hasta} elegir={setDesde} />
+      <SelectorFecha {...comunes} titulo="Hasta" valor={hasta} minimo={desde || minimo} elegir={setHasta} />
     </>
   )
 }

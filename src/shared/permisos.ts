@@ -36,7 +36,7 @@
 //   simples de compras y pagos. El reporte detallado (cajas, ingresos y egresos, sueldos) es solo del administrador.
 // - Pantallas de administración (/admin/registros, /admin/controles, /admin/historial): solo administrador y
 //   supervisor (`veAdministracion`). El botón «Controlar» de la limpieza, solo con `limpieza.controlar`.
-import { diaPY } from './hora'
+import { diaPY, sumarDias } from './hora'
 import { tipoDePunto, type PuntoCaja, type Rol, type SectorId } from './tipos'
 
 export type Permiso =
@@ -216,6 +216,16 @@ export const veTodosLosSectores = (q: Quien) => esGlobal(q.rol)
  * ve lo suyo por las pantallas de sector; el vendedor, solo la caja.
  */
 export const veAdministracion = veTodosLosSectores
+
+/** Hoy y los seis días calendario anteriores en Paraguay. No modifica el saldo del stock. */
+export function semanaEnvios(hoy = diaPY()) {
+  return { desde: sumarDias(hoy, -6), hasta: hoy }
+}
+
+/** Solo limita a quienes mueven stock sin alcance global. No concede permisos de lectura ni de factura. */
+export function limiteEnvios(q: Quien, hoy = diaPY()) {
+  return puede(q, 'stock.mover') && !veTodosLosSectores(q) ? semanaEnvios(hoy) : null
+}
 
 /** Minutos que tiene un sector para corregir una carga propia de producción (además, tiene que ser del mismo día). */
 export const MINUTOS_CORRECCION_PROPIA = 30

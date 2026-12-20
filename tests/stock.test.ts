@@ -1,5 +1,5 @@
 // D01–D07 y E05: stock por depósito, sacar para la venta, envíos a sucursales, mermas, ajustes e historial.
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { diaPY } from '../src/shared/hora'
 import type { Movimiento, RespuestaSalida, StockFila } from '../src/shared/tipos'
 import { nuevaPrueba, type Prueba } from './ayuda'
@@ -499,8 +499,90 @@ describe('POST /ajustes (D06, D07) · solo admin', () => {
   })
 })
 
+describe('Envíos a sucursales: últimos siete días para producción', () => {
+  // Fin del 2 de enero en Paraguay, aunque en UTC ya es 3.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-03T02:59:00Z') }) })
+  afterEach(() => { vi.useRealTimers() })
+
+  async function historial() {
+    const p = await nuevaPrueba()
+    await mov(p, { cantidad: 30, dia: '2026-12-25' })
+    for (const [dia, cantidad] of [['2026-12-26', -10], ['2026-12-27', -3], ['2027-01-02', -2]] as const) {
+      const id = await mov(p, { tipo: 'envio', sucursal: 'suc-centro', dia, cantidad })
+      await p.sql('UPDATE movimientos SET envio_id = ? WHERE id = ?', dia, id)
+    }
+    await mov(p, { tipo: 'salida_venta', cantidad: -4, dia: '2026-12-26' })
+    return p
+  }
+
+  it('recorta el resumen antes de agrupar, incluso sin fechas o con un rango más amplio', async () => {
+    const p = await historial()
+    const t = await p.entrar('cocina')
+    for (const filtro of ['', '?desde=2026-01-01&hasta=2027-02-01']) {
+      expect((await p.pedir(t, 'GET', `/envios${filtro}`)).body).toMatchObject([{ cantidad: 5, envios: 2, ultimo: '2027-01-02' }])
+    }
+    expect((await p.pedir(t, 'GET', '/envios?hasta=2026-12-26')).body).toEqual([])
+    expect((await p.pedir(t, 'GET', '/envios?desde=2026-12-27&hasta=2026-12-27')).body).toMatchObject([{ cantidad: 3 }])
+    vi.setSystemTime(new Date('2027-01-03T03:00:00Z'))
+    expect((await p.pedir(t, 'GET', '/envios')).body).toMatchObject([{ cantidad: 2 }])
+  })
+
+  it('limita solo envíos en consultas mixtas, por tipo, por sucursal y sin filtros', async () => {
+    const p = await historial()
+    const t = await p.entrar('cocina')
+    for (const filtro of ['', '?todos=1&tipo=envio,salida_venta', '?sucursal=suc-centro', '?tipo=envio&desde=2026-01-01']) {
+      const r = await p.pedir<Movimiento[]>(t, 'GET', `/movimientos${filtro}`)
+      expect(r.body.filter((m) => m.tipo === 'envio').map((m) => m.dia)).toEqual(['2027-01-02', '2026-12-27'])
+    }
+    const viejos = await p.pedir(t, 'GET', '/movimientos?desde=2026-12-26&hasta=2026-12-26')
+    expect(viejos.body).toMatchObject([{ tipo: 'salida_venta', cantidad: -4 }])
+  })
+
+  it('admin, supervisor y dev pueden consultar todo el período y filtrar envíos antiguos', async () => {
+    const p = await historial()
+    for (const perfil of ['admin', 'supervisor', 'dev']) {
+      const t = await p.entrar(perfil)
+      expect((await p.pedir(t, 'GET', '/envios')).body).toMatchObject([{ cantidad: 15, envios: 3 }])
+      expect((await p.pedir(t, 'GET', '/movimientos?tipo=envio&hasta=2026-12-26')).body).toMatchObject([{ cantidad: -10 }])
+    }
+  })
+
+  it('pagina el historial sin perder envíos después de 2000 filas ni contar los ocultos', async () => {
+    const p = await historial()
+    await mov(p, { cantidad: 2100, dia: '2026-12-25' })
+    await p.sql(`WITH RECURSIVE numeros(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numeros WHERE n < 1998)
+      INSERT INTO movimientos (id, sector, producto_id, tipo, cantidad, deposito_id, sucursal_id, envio_id, usuario_id, fecha, dia)
+      SELECT 'm-' || n, 'cocina', ?, 'envio', -1, 'frio', 'suc-centro', 'e-' || n, 'usr-cocina',
+             '2027-01-02T14:00:00.000Z', '2027-01-02' FROM numeros`, EMPANADA)
+    const ruta = '/movimientos?tipo=envio&sucursal=suc-centro&pagina='
+    for (const perfil of ['admin', 'supervisor', 'dev']) {
+      const t = await p.entrar(perfil)
+      const ultima = await p.pedir(t, 'GET', ruta + '41')
+      expect(ultima.body.total).toBe(2001)
+      expect(ultima.body).toMatchObject({ paginas: 41, salieron: 2013, entraron: 0, registros: [{ cantidad: -10 }] })
+    }
+    const t = await p.entrar('cocina')
+    const r = await p.pedir(t, 'GET', ruta + '40')
+    expect(r.body).toMatchObject({ total: 2000, paginas: 40, salieron: 2003 })
+    expect(r.body.registros).toHaveLength(50)
+    expect((await p.pedir(t, 'GET', ruta + '0')).status).toBe(400)
+  })
+
+  it('impide consultar o facturar un envío anterior, sin bloquear el primer día permitido', async () => {
+    const p = await historial()
+    const t = await p.entrar('cocina')
+    const ruta = '/envios/2026-12-26/factura'
+    for (const metodo of ['GET', 'POST']) expect((await p.pedir(t, metodo, ruta)).status).toBe(403)
+    expect((await p.pedir(t, 'GET', '/envios/2026-12-27/factura')).status).toBe(200)
+    expect((await p.pedir(await p.entrar('admin'), 'GET', ruta)).body.venta.factura).toBeNull()
+  })
+})
+
 describe('GET /movimientos (D05)', () => {
+  afterEach(() => { vi.useRealTimers() })
+
   async function conHistorial() {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-05T16:00:00Z') })
     const p = await nuevaPrueba()
     await mov(p, { cantidad: 50, dia: '2026-10-01' })
     await mov(p, { producto: MARINERA, cantidad: 50, dia: '2026-10-01' })
