@@ -9,11 +9,13 @@ export default function LimpiarCarga({ deshabilitado, alLimpiar }: { deshabilita
         Limpiar carga
       </button>
       {abierto && (
-        <Modal titulo="¿Limpiar la carga?" alCerrar={() => setAbierto(false)}>
+        <Modal titulo="¿Limpiar la carga?" mostrarCerrar={false} alCerrar={() => setAbierto(false)}>
           <p>Se descartarán los datos sin registrar y su respaldo. No se puede deshacer.</p>
-          <div className="prod-confirmar-botones">
+          <div className="limpiar-carga-botones">
             <button type="button" className="btn-secundario" onClick={() => setAbierto(false)}>Cancelar</button>
-            <button type="button" className="btn-secundario peligro" disabled={deshabilitado}
+            {/* showModal toma el atributo nativo al abrir, después del montaje de React. */}
+            <button type="button" className="btn-primario" disabled={deshabilitado}
+              ref={(boton) => { if (boton) boton.autofocus = true }}
               onClick={() => { setAbierto(false); alLimpiar() }}>Sí, limpiar</button>
           </div>
         </Modal>
