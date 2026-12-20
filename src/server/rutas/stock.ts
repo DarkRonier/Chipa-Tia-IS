@@ -2,29 +2,32 @@
 // por producto, depósito y (en Chipería) lote. Los depósitos no se separan por sector: el sector es de quién produce
 // (y quién puede mover) cada producto. Depósitos (migraciones 0014 y 0015):
 // - Venta frente (`venta`) y Venta comedor (`comedor`): lo listo para vender. Las ventas de caja descuentan de acá.
-// - Depósitos fríos (el super-administrador crea y borra): lo guardado.
+// - Depósitos fríos (el usuario Dev crea y borra): lo guardado.
 // - La materia prima comprada no es un depósito (Mati, 2026-11-23): su stock vive en `materia_prima`, que no se lista
 //   ni se elige; solo lo mueven las compras (suman) y la producción (consume).
 // - Las sucursales no son un depósito: un envío sale de un almacén y solo queda registrado lo que se mandó.
-// Los productos «sin stock» (el buffet por kilo) no tienen movimientos: solo se registran sus ventas.
+// Los productos «sin stock» (los productos por kilo del buffet) no tienen movimientos: solo se registran sus ventas.
 // «Sacar para la venta» (`POST /salidas`) pasa unidades de un frío a un depósito de venta, y
-// `POST /transferencias` las pasa de un frío a otro. De la venta solo se vende o se da de baja (ajuste del admin). Los dos son un par de movimientos que no cambia el total.
+// `POST /transferencias` las pasa de un frío a otro. De la venta solo se vende o se da de baja (merma, del admin o el supervisor). Los dos son un par de movimientos que no cambia el total.
 // El trigger `movimientos_sin_stock_negativo` (D04) rechaza cualquier salida que deje negativo un producto o un lote en
 // un depósito (menos las ventas de caja), y un envío de varias líneas va en un solo `batch`: si una línea no alcanza,
 // no se registra ninguna.
 import { Hono } from 'hono'
 import {
   DEPOSITO,
-  type EnvioResumen, type Movimiento, type VendidoFila, type RespuestaEnvio, type SectorId, type StockFila, type TipoAjuste, type TipoProducto, type TipoDeposito, type TipoMovimiento,
+  type EnvioResumen, type Movimiento, type ParteLote, type RespuestaSalida, type VendidoFila, type RespuestaEnvio, type SectorId, type StockCaja, type StockFila, type TipoAjuste, type TipoProducto, type TipoDeposito, type TipoMovimiento,
 } from '../../shared/tipos'
+import { cifra } from '../../shared/dinero'
+import { limiteEnvios, puede } from '../../shared/permisos'
+import { puntoDe, sqlEsComedor } from './puntos'
 import { sentenciaAuditoria } from '../auditoria'
-import { leerMovimientos } from '../consultas'
+import { leerMovimientos, paginaMovimientos } from '../consultas'
 import { ahora, nuevoId, sentencia, todas, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1, UsuarioSesion } from '../entorno'
 import { conflicto, esStockInsuficiente, invalido, prohibido } from '../errores'
 import { requiere, sectorPara } from '../sesion'
 import { sqlDelSector } from '../productosDelSector'
-import { cuerpo, diaOpcional, texto } from '../validar'
+import { cuerpo, diaOpcional, entero, texto } from '../validar'
 
 export const rutasStock = new Hono<Entorno>()
 
@@ -68,20 +71,16 @@ export async function leerDeposito(
  * Un depósito de venta directa admite solo los productos de sus categorías (Mati, 2026-11-21): por ejemplo, el buffet
  * va a Venta comedor y no a Venta frente. Los productos sin categoría cuentan como «Otros». Los fríos admiten todo.
  */
-export async function controlarCategoria(db: BaseD1, deposito: DepositoElegido, producto: { id: string; nombre: string }) {
-  const f = await una<{ tipo: TipoDeposito; admite: number; categoria: string | null }>(
-    db,
-    `SELECT d.tipo,
-            EXISTS (SELECT 1 FROM deposito_categorias dc WHERE dc.deposito_id = d.id
-                       AND dc.categoria_id = COALESCE(p.categoria_id, (SELECT id FROM categorias WHERE sistema = 1 ORDER BY orden LIMIT 1))) AS admite,
-            c.nombre AS categoria
-       FROM depositos d, productos p LEFT JOIN categorias c ON c.id = p.categoria_id
-      WHERE d.id = ? AND p.id = ?`,
-    deposito.id, producto.id,
-  )
-  if (f && f.tipo === 'venta' && !f.admite) {
+async function controlarCategorias(db: BaseD1, deposito: DepositoElegido, ids: string[]) {
+  const f = await una<{ nombre: string; categoria: string | null }>(db,
+    `SELECT p.nombre, c.nombre AS categoria FROM productos p LEFT JOIN categorias c ON c.id = p.categoria_id
+      WHERE p.id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (
+        SELECT 1 FROM deposito_categorias dc WHERE dc.deposito_id = ?
+          AND dc.categoria_id = COALESCE(p.categoria_id, (SELECT id FROM categorias WHERE sistema = 1 ORDER BY orden LIMIT 1))
+      ) LIMIT 1`, JSON.stringify(ids), deposito.id)
+  if (f) {
     throw invalido(
-      `«${deposito.nombre}» no recibe productos de la categoría ${f.categoria ?? 'Otros'}, así que ${producto.nombre} no va ahí. ` +
+      `«${deposito.nombre}» no recibe productos de la categoría ${f.categoria ?? 'Otros'}, así que ${f.nombre} no va ahí. ` +
       'Elegí otro depósito, o pedile al administrador que sume esa categoría al depósito.',
     )
   }
@@ -210,21 +209,26 @@ async function conControlDeStock(
         .reduce((s, o) => s + o.sale, 0)
       const hay = Math.max(0, await stockActual(db, l.sector, l.productoId, l.lote, l.deposito.id))
       if (pedido > hay) {
-        const otros = await todas<{ nombre: string; total: number }>(
+        // Solo se sugieren los depósitos fríos (I6, ronda 2): lo que está en un depósito de venta no se transfiere, y la
+        // materia prima no se mueve a mano. Desde un frío se pasa con «Transferir»; a la venta, con «Sacar para la venta».
+        const origen = await una<{ tipo: TipoDeposito }>(db, 'SELECT tipo FROM depositos WHERE id = ?', l.deposito.id)
+        const otros = l.deposito.id === DEPOSITO.materiaPrima ? [] : await todas<{ nombre: string; total: number }>(
           db,
           `SELECT d.nombre, SUM(m.cantidad) AS total FROM movimientos m JOIN depositos d ON d.id = m.deposito_id
             WHERE m.sector = ? AND m.producto_id = ? ${l.lote === null ? '' : 'AND m.lote = ?'} AND m.deposito_id <> ?
+              AND d.tipo = 'almacen' AND d.id <> '${DEPOSITO.materiaPrima}'
             GROUP BY d.id HAVING SUM(m.cantidad) > 0 ORDER BY d.orden`,
           l.sector, l.productoId, ...(l.lote === null ? [] : [l.lote]), l.deposito.id,
         )
+        const como = origen?.tipo === 'venta' ? 'pasalo a la venta con «Sacar para la venta»' : 'pasalo con «Transferir» en Depósitos'
         const aclaracion = otros.length
-          ? ` En ${otros.map((o) => `«${o.nombre}» hay ${o.total}`).join(' y en ')}: pasalo con «Transferir» en Depósitos si querés usarlo.`
+          ? ` En ${otros.map((o) => `«${o.nombre}» hay ${cifra(o.total)}`).join(' y en ')}: ${como} si querés usarlo.`
           : ''
         throw conflicto(
           'stock_insuficiente',
           (hay === 0
             ? `No hay stock de ${l.nombre}${enLote(l.lote)} en «${l.deposito.nombre}».`
-            : `No hay stock suficiente en «${l.deposito.nombre}»: de ${l.nombre}${enLote(l.lote)} hay ${hay} y querés sacar ${pedido}.`) + aclaracion,
+            : `No hay stock suficiente en «${l.deposito.nombre}»: de ${l.nombre}${enLote(l.lote)} hay ${cifra(hay)} y querés sacar ${cifra(pedido)}.`) + aclaracion,
         )
       }
     }
@@ -266,12 +270,12 @@ async function movimientosEnOrden(db: BaseD1, ids: string[]): Promise<Movimiento
   return ids.map((id) => leidos.get(id)!).filter(Boolean)
 }
 
-/** Orden de los lotes, el más viejo primero: día y amasada del lote (o de su código CH-AAMMDD-N). */
+/** Orden de los lotes, el más viejo primero: día y número del lote (o de su código CH/CS/PN-AAMMDD-N). */
 function claveLote(f: { lote: string; lote_dia: string | null; amasada: number | null; primera_dia: string; primera: string }) {
   let dia = f.lote_dia
   let amasada = f.amasada
   if (!dia) {
-    const m = /^CH-(\d{2})(\d{2})(\d{2})-(\d+)$/i.exec(f.lote)
+    const m = /^[A-Z]{2}-(\d{2})(\d{2})(\d{2})-(\d+)$/i.exec(f.lote)
     if (m) {
       dia = `20${m[1]}-${m[2]}-${m[3]}`
       amasada = Number(m[4])
@@ -342,6 +346,41 @@ export async function repartirPorLotes(db: BaseD1, sector: SectorId, productoId:
 }
 
 /**
+ * M1: de qué lotes sale `cantidad` de un almacén cuando el lote elegido no alcanza: primero `primero` (si viene) y después
+ * los demás, el más viejo primero. `tomado` (producto|lote → cantidad) es lo que ya se lleva otra línea del mismo pedido.
+ * Si entre todos no alcanza, responde 409 diciendo cuánto hay.
+ */
+async function repartirSiguiendo(
+  db: BaseD1, l: { sector: SectorId; productoId: string; nombre: string; deposito: DepositoElegido; cantidad: number; primero: string | null },
+  tomado = new Map<string, number>(),
+): Promise<ParteLote[]> {
+  const lotes = (await lotesConStock(db, l.sector, l.productoId))
+    .map((x) => ({ lote: x.lote, hay: (x.porDeposito[l.deposito.id] ?? 0) - (tomado.get(`${l.productoId}|${x.lote}`) ?? 0) }))
+    .filter((x) => x.hay > 0)
+  if (l.primero) {
+    const i = lotes.findIndex((x) => x.lote === l.primero)
+    if (i < 0) throw conflicto('stock_insuficiente', `No hay stock de ${l.nombre} del lote ${l.primero} en «${l.deposito.nombre}».`)
+    lotes.unshift(...lotes.splice(i, 1))
+  }
+  const partes: ParteLote[] = []
+  let falta = l.cantidad
+  for (const x of lotes) {
+    if (falta <= 0) break
+    const sale = Math.min(x.hay, falta)
+    partes.push({ lote: x.lote, cantidad: sale })
+    falta -= sale
+  }
+  if (falta > 0) {
+    const hay = l.cantidad - falta
+    throw conflicto('stock_insuficiente', hay === 0
+      ? `No hay stock de ${l.nombre} en «${l.deposito.nombre}».`
+      : `No hay stock suficiente en «${l.deposito.nombre}»: de ${l.nombre} hay ${cifra(hay)} sumando todos los lotes y querés sacar ${cifra(l.cantidad)}.`)
+  }
+  for (const p of partes) tomado.set(`${l.productoId}|${p.lote}`, (tomado.get(`${l.productoId}|${p.lote}`) ?? 0) + p.cantidad)
+  return partes
+}
+
+/**
  * Stock por producto y depósito. Sin `sector` (o con `todos=1`), el de todos los productos: los depósitos no se separan
  * por sector. Con `sector`, solo los que usa ese sector (lo que un operador puede mover). Los «sin stock» no van.
  */
@@ -396,8 +435,40 @@ rutasStock.get('/stock', requiere('stock.ver'), async (c) => {
 })
 
 /**
- * Lo vendido por producto y depósito de venta en un período (por defecto, hoy). Por ahora todas las ventas son de la
- * caja del frente (Venta frente). Incluye los productos «sin stock» (el buffet), que solo registran ventas.
+ * Stock del depósito de la caja, en solo lectura (Mati, 10/12): el cajero ve Venta frente y la caja del comedor, Venta
+ * comedor; nada más (ni otros depósitos, ni lotes, ni movimientos). El administrador elige con ?punto=<id> (cada tipo, su depósito).
+ * Van los productos que tienen algo (o deben algo) en ese depósito y los activos de las categorías que recibe, en cero.
+ * Los «sin stock» (buffet por kilo) no van.
+ */
+rutasStock.get('/stock/caja', requiere('stock.ver_caja'), async (c) => {
+  const db = c.env.DB
+  const deposito = (await puntoDe(db, c.get('usuario'), c.req.query('punto'))).tipo === 'comedor' ? DEPOSITO.comedor : DEPOSITO.venta
+  const [dep, filas] = await Promise.all([
+    una<{ id: string; nombre: string }>(db, 'SELECT id, nombre FROM depositos WHERE id = ?', deposito),
+    todas<{ id: string; nombre: string; categoria: string | null; unidad: string; cantidad: number }>(
+      db,
+      `SELECT * FROM (
+         SELECT p.id, p.nombre, c.nombre AS categoria, p.unidad, s.orden AS so, p.orden AS po, p.activo,
+                COALESCE((SELECT SUM(m.cantidad) FROM movimientos m WHERE m.producto_id = p.id AND m.deposito_id = ?), 0) AS cantidad,
+                EXISTS (SELECT 1 FROM deposito_categorias dc WHERE dc.deposito_id = ?
+                  AND dc.categoria_id = COALESCE(p.categoria_id, (SELECT id FROM categorias WHERE sistema = 1 ORDER BY orden LIMIT 1))) AS recibe
+           FROM productos p JOIN sectores s ON s.id = p.sector LEFT JOIN categorias c ON c.id = p.categoria_id
+          WHERE p.sin_stock = 0 AND p.tipo <> 'materia_prima'
+       ) WHERE cantidad <> 0 OR (activo = 1 AND recibe)
+       ORDER BY so, po, nombre`,
+      deposito, deposito,
+    ),
+  ])
+  return c.json<StockCaja>({
+    deposito: { id: deposito, nombre: dep?.nombre ?? deposito },
+    filas: filas.map((f) => ({ productoId: f.id, productoNombre: f.nombre, categoria: f.categoria, unidad: f.unidad, cantidad: f.cantidad })),
+  })
+})
+
+/**
+ * Lo vendido por producto y depósito de venta en un período (por defecto, hoy). Cada caja descuenta de su depósito: la
+ * del frente de Venta frente y la del comedor de Venta comedor (I2, ronda 2). Incluye los productos «sin stock» (el
+ * buffet), que solo registran ventas.
  */
 rutasStock.get('/stock/vendido', requiere('stock.ver'), async (c) => {
   const q = c.req.query()
@@ -405,16 +476,18 @@ rutasStock.get('/stock/vendido', requiere('stock.ver'), async (c) => {
   const desde = diaOpcional(q.desde, 'La fecha desde') ?? hoy
   const hasta = diaOpcional(q.hasta, 'La fecha hasta') ?? hoy
   if (desde > hasta) throw invalido('La fecha desde no puede ser posterior a la fecha hasta.')
-  const filas = await todas<{ producto_id: string; producto_nombre: string; cantidad: number }>(
+  const filas = await todas<{ producto_id: string; producto_nombre: string; deposito_id: string; cantidad: number }>(
     c.env.DB,
-    `SELECT i.producto_id, p.nombre AS producto_nombre, SUM(i.cantidad) AS cantidad
-       FROM venta_items i JOIN ventas v ON v.id = i.venta_id JOIN productos p ON p.id = i.producto_id
+    `SELECT i.producto_id, p.nombre AS producto_nombre,
+            CASE WHEN ${sqlEsComedor('k.punto')} THEN '${DEPOSITO.comedor}' ELSE '${DEPOSITO.venta}' END AS deposito_id,
+            SUM(i.cantidad) AS cantidad
+       FROM venta_items i JOIN ventas v ON v.id = i.venta_id JOIN cajas k ON k.id = v.caja_id JOIN productos p ON p.id = i.producto_id
       WHERE v.anulada_en IS NULL AND v.dia >= ? AND v.dia <= ?
-      GROUP BY i.producto_id`,
+      GROUP BY i.producto_id, deposito_id`,
     desde, hasta,
   )
   return c.json<VendidoFila[]>(filas.map((f) => ({
-    productoId: f.producto_id, productoNombre: f.producto_nombre, depositoId: DEPOSITO.venta, cantidad: f.cantidad,
+    productoId: f.producto_id, productoNombre: f.producto_nombre, depositoId: f.deposito_id, cantidad: f.cantidad,
   })))
 })
 
@@ -424,15 +497,17 @@ rutasStock.get('/envios', requiere('stock.ver'), async (c) => {
   const desde = diaOpcional(q.desde, 'La fecha desde')
   const hasta = diaOpcional(q.hasta, 'La fecha hasta')
   if (desde && hasta && desde > hasta) throw invalido('La fecha desde no puede ser posterior a la fecha hasta.')
+  const limite = limiteEnvios(c.get('usuario'))
   const filas = await todas<{ sucursal_id: string; sucursal_nombre: string; producto_id: string; producto_nombre: string; cantidad: number; envios: number; ultimo: string }>(
     c.env.DB,
     `SELECT m.sucursal_id, su.nombre AS sucursal_nombre, m.producto_id, p.nombre AS producto_nombre, -SUM(m.cantidad) AS cantidad,
             COUNT(DISTINCT m.envio_id) AS envios, MAX(m.dia) AS ultimo
        FROM movimientos m JOIN sucursales su ON su.id = m.sucursal_id JOIN productos p ON p.id = m.producto_id
       WHERE m.tipo = 'envio' ${desde ? 'AND m.dia >= ?' : ''} ${hasta ? 'AND m.dia <= ?' : ''}
+        ${limite ? 'AND m.dia BETWEEN ? AND ?' : ''}
       GROUP BY m.sucursal_id, m.producto_id
       ORDER BY su.nombre, p.nombre`,
-    ...(desde ? [desde] : []), ...(hasta ? [hasta] : []),
+    ...(desde ? [desde] : []), ...(hasta ? [hasta] : []), ...(limite ? [limite.desde, limite.hasta] : []),
   )
   return c.json<EnvioResumen[]>(filas.map((f) => ({
     sucursalId: f.sucursal_id, sucursalNombre: f.sucursal_nombre, productoId: f.producto_id, productoNombre: f.producto_nombre,
@@ -446,30 +521,48 @@ rutasStock.post('/salidas', requiere('stock.mover'), async (c) => {
   const db = c.env.DB
   const u = c.get('usuario')
   const b = await cuerpo(c)
-  const productoId = leerProductoId(b.productoId)
-  const producto = productoParaMover(await leerProductos(db, [productoId], sectorQueMueve(u, b.sector)), productoId)
-  const sector = producto.sector
-  const conLotes = await sectorConLotes(db, sector)
-  const lote = leerLote(b.lote, conLotes, 'Elegí de qué lote sale.', producto)
-  const cantidad = cantidadPositiva(b.cantidad)
-  const desde = await leerDeposito(db, b.desde, await almacenPorDefecto(db), 'de qué depósito sale', 'almacen')
+  // El formulario envía una lista; conservar el contrato de salida individual.
+  const multiple = b.items !== undefined
+  const items = multiple ? b.items : [b]
+  if (!Array.isArray(items) || !items.length || items.length > MAX_LINEAS_ENVIO) throw invalido('Revisá la lista de productos para sacar.')
+  const crudos = items.map((x) => (x && typeof x === 'object' ? x : {}) as Record<string, unknown>)
+  const ids = crudos.map((it) => leerProductoId(it.productoId))
+  if (new Set(ids).size !== ids.length) throw invalido('Juntá las cantidades de cada producto en una sola fila.')
+  const catalogo = await leerProductos(db, ids, sectorQueMueve(u, b.sector))
+  const productos = ids.map((id) => productoParaMover(catalogo, id))
+  const desde = await leerDeposito(db, b.desde, multiple ? null : await almacenPorDefecto(db), 'de qué depósito sale', 'almacen')
   const venta = await leerDeposito(db, b.hacia, DEPOSITO.venta, 'a qué venta va', 'venta')
-  if (desde.id === venta.id) throw invalido(`Ya está en «${venta.nombre}». Elegí de qué otro depósito sale.`)
-  await controlarCategoria(db, venta, producto)
-
-  const ids = [nuevoId(), nuevoId()]
+  await controlarCategorias(db, venta, ids)
+  const sectores = new Set((await todas<{ id: SectorId }>(db, 'SELECT id FROM sectores WHERE con_lotes = 1')).map((s) => s.id))
   const { fecha, dia } = ahora()
-  const base = { sector, productoId, lote, tipo: 'salida_venta' as const, motivo: `De «${desde.nombre}» a «${venta.nombre}»`, usuarioId: u.id, fecha, dia }
-  await conControlDeStock(
-    db,
-    [
-      sentenciaMovimiento(db, { ...base, id: ids[0], depositoId: desde.id, cantidad: -cantidad }),
-      sentenciaMovimiento(db, { ...base, id: ids[1], depositoId: venta.id, cantidad }),
-    ],
-    [{ sector, productoId, nombre: producto.nombre, lote, deposito: desde, sale: cantidad }],
-  )
-  const [m] = await movimientosEnOrden(db, [ids[0]])
-  return c.json<Movimiento>(m)
+  const sentencias: SentenciaD1[] = []
+  const controles: Parameters<typeof conControlDeStock>[2] = []
+  const salidas: { id: string; partes: ParteLote[] }[] = []
+  for (const [i, producto] of productos.entries()) {
+    const { sector, id: productoId, nombre } = producto
+    const it = crudos[i]
+    const conLotes = sectores.has(sector)
+    const seguir = conLotes && it.seguir === true && producto.tipo === 'elaborado'
+    const lote = seguir && vacio(it.lote) ? null : leerLote(it.lote, conLotes, 'Elegí de qué lote sale.', producto)
+    const cantidad = cantidadPositiva(it.cantidad)
+    const partes = seguir
+      ? await repartirSiguiendo(db, { sector, productoId, nombre, deposito: desde, cantidad, primero: lote })
+      : [{ lote, cantidad }]
+    const base = { sector, productoId, tipo: 'salida_venta' as const, motivo: `De «${desde.nombre}» a «${venta.nombre}»`, usuarioId: u.id, fecha, dia }
+    for (const [n, parte] of partes.entries()) {
+      const id = nuevoId()
+      if (n === 0) salidas.push({ id, partes })
+      sentencias.push(
+        sentenciaMovimiento(db, { ...base, lote: parte.lote, id, depositoId: desde.id, cantidad: -parte.cantidad }),
+        sentenciaMovimiento(db, { ...base, lote: parte.lote, id: nuevoId(), depositoId: venta.id, cantidad: parte.cantidad }),
+      )
+      controles.push({ sector, productoId, nombre, lote: parte.lote, deposito: desde, sale: parte.cantidad })
+    }
+  }
+  await conControlDeStock(db, sentencias, controles)
+  if (multiple) return c.json({ productos: salidas.length })
+  const [m] = await movimientosEnOrden(db, [salidas[0].id])
+  return c.json<RespuestaSalida>({ ...m, partes: salidas[0].partes })
 })
 
 // ---------- Envío a sucursal (D03, D04, E05): sale de un almacén (Frío si no se elige otro) ----------
@@ -494,19 +587,30 @@ rutasStock.post('/envios', requiere('stock.mover'), async (c) => {
   const sectoresConLotes = new Set((await todas<{ id: SectorId }>(db, 'SELECT id FROM sectores WHERE con_lotes = 1')).map((x) => x.id))
 
   const vistos = new Set<string>()
-  const lineas = crudos.map((it) => {
+  const pedidas = crudos.map((it) => {
     const productoId = leerProductoId(it.productoId)
     const producto = productoParaMover(productos, productoId)
     const sector = producto.sector
-    const lote = leerLote(it.lote, sectoresConLotes.has(sector), `Elegí el lote de ${producto.nombre}.`, producto)
+    // M1: con `seguir`, si el lote no alcanza sigue con los siguientes (el lote es opcional: arranca del más viejo).
+    const seguir = sectoresConLotes.has(sector) && it.seguir === true && producto.tipo === 'elaborado'
+    const lote = seguir && vacio(it.lote) ? null : leerLote(it.lote, sectoresConLotes.has(sector), `Elegí el lote de ${producto.nombre}.`, producto)
     const cantidad = cantidadPositiva(it.cantidad, `La cantidad de ${producto.nombre}`)
-    const clave = `${productoId}|${lote ?? ''}`
+    const clave = seguir ? `${productoId}|*` : `${productoId}|${lote ?? ''}`
     if (vistos.has(clave)) {
-      throw invalido(`${producto.nombre}${enLote(lote)} está repetido en el envío: juntá las cantidades en una sola línea.`)
+      throw invalido(`${producto.nombre}${seguir ? '' : enLote(lote)} está repetido en el envío: juntá las cantidades en una sola línea.`)
     }
     vistos.add(clave)
-    return { sector, productoId, nombre: producto.nombre, lote, cantidad }
+    return { sector, productoId, nombre: producto.nombre, lote, cantidad, seguir }
   })
+  // Las líneas con lote fijo se llevan lo suyo primero; las que siguen de lote en lote reparten lo que queda.
+  const tomado = new Map<string, number>()
+  for (const l of pedidas) if (!l.seguir && l.lote) tomado.set(`${l.productoId}|${l.lote}`, (tomado.get(`${l.productoId}|${l.lote}`) ?? 0) + l.cantidad)
+  const lineas: { sector: SectorId; productoId: string; nombre: string; lote: string | null; cantidad: number }[] = []
+  for (const l of pedidas) {
+    if (!l.seguir) { lineas.push(l); continue }
+    const partes = await repartirSiguiendo(db, { ...l, deposito, primero: l.lote }, tomado)
+    for (const p of partes) lineas.push({ ...l, lote: p.lote, cantidad: p.cantidad })
+  }
 
   const envioId = nuevoId()
   const { fecha, dia } = ahora()
@@ -522,15 +626,24 @@ rutasStock.post('/envios', requiere('stock.mover'), async (c) => {
   return c.json<RespuestaEnvio>({ envioId, movimientos: await movimientosEnOrden(db, ids) })
 })
 
-// ---------- Mermas, vencimientos, ajustes y stock inicial (D06, D07) · admin ----------
+// ---------- Mermas, vencimientos, ajustes y stock inicial (D06, D07) ----------
+// Mermas y vencimientos (pérdidas): administrador y supervisor (`stock.merma`; Mati, 10/12). Ajustes libres y stock
+// inicial: solo el administrador (`stock.ajustar`).
 
-rutasStock.post('/ajustes', requiere('stock.ajustar', 'Solo el administrador puede hacer esto.'), async (c) => {
+rutasStock.post('/ajustes', async (c, next) => {
+  if (!puede(c.get('usuario'), 'stock.merma') && !puede(c.get('usuario'), 'stock.ajustar')) throw prohibido('Las mermas las registran el administrador y el supervisor.')
+  await next()
+}, async (c) => {
   const db = c.env.DB
   const u = c.get('usuario')
   const b = await cuerpo(c)
   if (vacio(b.tipo)) throw invalido('Elegí si es merma, vencimiento, ajuste o stock inicial.')
   if (!(TIPOS_AJUSTE as readonly unknown[]).includes(b.tipo)) throw invalido('El tipo de ajuste no es válido.')
   const tipo = b.tipo as TipoAjuste
+  const esPerdida = tipo === 'merma' || tipo === 'vencimiento'
+  if (!puede(u, esPerdida ? 'stock.merma' : 'stock.ajustar')) {
+    throw prohibido('Los ajustes y el stock inicial los hace el administrador. Vos podés registrar mermas y vencimientos.')
+  }
   const productoId = leerProductoId(b.productoId)
   const producto = productoParaMover(await leerProductos(db, [productoId], sectorQueMueve(u, b.sector)), productoId)
   const sector = producto.sector
@@ -544,6 +657,13 @@ rutasStock.post('/ajustes', requiere('stock.ajustar', 'Solo el administrador pue
     signo = b.sentido
   } else {
     signo = tipo === 'stock_inicial' ? 1 : -1
+  }
+  // La materia prima entra solo con una factura de compra, que le pone el lote del proveedor (Mati, 2026-12-20): acá
+  // se puede restar (merma, vencimiento, ajuste), no sumar.
+  if (signo > 0 && (producto.tipo === 'materia_prima' || deposito.id === DEPOSITO.materiaPrima)) {
+    throw invalido(producto.tipo === 'materia_prima'
+      ? `${producto.nombre} es materia prima: solo entra al stock con la factura de compra del proveedor. Cargala en Compras.`
+      : 'Al depósito de materia prima solo se entra con la factura de compra del proveedor. Cargala en Compras.')
   }
   if (vacio(b.motivo) || (typeof b.motivo === 'string' && !b.motivo.trim())) throw invalido('Escribí el motivo.')
   const motivo = texto(b.motivo, 'El motivo', { max: 300 })
@@ -617,9 +737,12 @@ rutasStock.post('/transferencias', requiere('stock.mover'), async (c) => {
 
 // ---------- Historial (D05) ----------
 
-rutasStock.get('/movimientos', requiere('stock.ver'), async (c) => {
+// Las cajas no ven el historial (revisión 2026-11-30, I6). `todos=1` (todos los sectores) es solo para quien no tiene
+// sector propio: un sector siempre ve lo suyo.
+rutasStock.get('/movimientos', requiere('historial.ver', 'El historial de salidas lo ven el administrador, el supervisor y cada sector.'), async (c) => {
   const q = c.req.query()
-  const sector = q.todos === '1' ? null : sectorPara(c.get('usuario'), q.sector)
+  const u = c.get('usuario')
+  const sector = q.todos === '1' && !u.sector ? null : sectorPara(u, q.todos === '1' ? undefined : q.sector)
   const desde = diaOpcional(q.desde, 'La fecha desde')
   const hasta = diaOpcional(q.hasta, 'La fecha hasta')
   if (desde && hasta && desde > hasta) throw invalido('La fecha desde no puede ser posterior a la fecha hasta.')
@@ -632,10 +755,11 @@ rutasStock.get('/movimientos', requiere('stock.ver'), async (c) => {
     if (v!.length > 100) throw invalido(`${campo} no es válido.`)
     return v!
   }
-  return c.json<Movimiento[]>(await leerMovimientos(c.env.DB, {
+  const filtro = {
     sector,
     desde,
     hasta,
+    limiteEnvios: limiteEnvios(u),
     sucursal: corto(q.sucursal, 'La sucursal'),
     producto: corto(q.producto, 'El producto'),
     tipos: tipos as TipoMovimiento[],
@@ -643,6 +767,11 @@ rutasStock.get('/movimientos', requiere('stock.ver'), async (c) => {
     deposito: corto(q.deposito, 'El depósito'),
     // De cada par (sacar para la venta, transferencia) se muestra la salida: su motivo dice de dónde a dónde.
     sinEntradasDePares: true,
-  }))
+  }
+  if (q.pagina !== undefined) {
+    const pagina = entero(Number(q.pagina), 'La página', { min: 1 })
+    return c.json(await paginaMovimientos(c.env.DB, filtro, pagina))
+  }
+  return c.json<Movimiento[]>(await leerMovimientos(c.env.DB, filtro))
 })
 

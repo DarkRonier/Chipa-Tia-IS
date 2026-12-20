@@ -70,7 +70,7 @@
 .form-cat h2 { margin-top: 0; }
 .tarjeta-area > .fila-cat { border: none; padding: 0; background: none; }
 
-/* «Administrar usuarios»: la lista se vuelve una lista para elegir; los administradores quedan en gris. */
+/* «Borrar usuarios»: la lista se vuelve una lista para elegir; los administradores quedan en gris. */
 .btn-administrar { margin-top: 1rem; }
 .fila-cat.elegible { flex-wrap: nowrap; gap: 0.75rem; cursor: pointer; }
 .fila-cat.elegible > input { flex: 0 0 auto; width: 22px; min-height: 22px; margin: 0; accent-color: var(--error); }
@@ -80,3 +80,9 @@
 .fila-cat.bloqueada .nombre, .fila-cat.bloqueada .detalle { color: var(--suave); }
 .fila-cat.bloqueada .etiqueta { background: var(--borde); }
 .panel-borrar p { margin: 0; }
+
+/* Usuarios: sectores (productor) o cajas (vendedor) que tiene permitidos. */
+.alcance-usuario { border: 0; padding: 0; margin: 0; min-width: 0; }
+.alcance-usuario legend { padding: 0; margin-bottom: 0.3rem; font-size: 0.9rem; color: var(--suave); }
+.alcance-usuario .chips { margin-bottom: 0.3rem; }
+.alcance-usuario .chip { min-height: 40px; }

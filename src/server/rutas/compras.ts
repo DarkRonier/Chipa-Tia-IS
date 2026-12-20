@@ -1,9 +1,9 @@
 // M10: proveedores, compras y pagos a proveedores.
 // - Proveedores: los cargan y editan el administrador y el supervisor. Los sectores solo los eligen al cargar una compra.
 // - Compras: con fecha, comprobante, detalle, importe y vencimiento. Cada renglón con producto suma a su stock (tipo
-//   'compra' en el libro de movimientos, en el sector del producto: la venta directa entra en el depósito Venta frente
-//   y la materia prima en el depósito Materia prima). La materia prima de Chipería además crea su lote de materia prima
-//   (E01) con el número de lote y el vencimiento del renglón, listo para elegir en la amasada. El administrador y el supervisor compran
+//   'compra' en el libro de movimientos, en el sector del producto: la venta directa entra en el depósito de venta que
+//   se elige entre los que reciben su categoría (por defecto Venta frente) y la materia prima en el depósito Materia prima). Toda la materia prima además crea su lote de materia prima
+//   (E01) con el código del lote del proveedor (PPP-AAMMDD-N, uno por factura; ver lotesProveedor.ts), listo para elegir en la producción. El administrador y el supervisor compran
 //   cualquier producto y pueden agregar renglones de texto libre (flete, servicio…), que no tocan el stock. Un sector
 //   compra los productos cuya categoría el administrador habilitó para ese sector (solo cuenta la categoría).
 // - Pagos: parciales o totales, con un medio o con varias partes de distintos medios (pago híbrido: cheque de un
@@ -12,18 +12,20 @@
 // - Anular: una compra sin pagos (y con sus lotes de materia prima sin usar) se anula y su stock se descuenta; un pago se anula y vuelve a quedar como saldo.
 import { Hono } from 'hono'
 import type { Alerta } from '../../shared/alertas'
+import { gs } from '../../shared/dinero'
 import { diaLegible, sumarDias } from '../../shared/hora'
 import { puede } from '../../shared/permisos'
 import {
   DEPOSITO, MEDIOS_PAGO, NOMBRE_MEDIO_PAGO, describirParte,
-  type Compra, type CompraItem, type CuentaProveedor, type EstadoCompra, type MedioPago, type PagoProveedor, type PartePago, type ProductoCompra,
+  type Compra, type CompraItem, type CuentaProveedor, type DepositoCompra, type EstadoCompra, type MedioPago, type PagoProveedor, type PartePago, type ProductoCompra,
   type Proveedor, type ReporteCompras, type SectorId, type TipoProducto,
 } from '../../shared/tipos'
-import { sentenciaAuditoria } from '../auditoria'
+import { sentenciaAuditoria, sentenciaAuditoriaSi } from '../auditoria'
 import { ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1, UsuarioSesion, ValorSQL } from '../entorno'
 import { conflicto, esStockInsuficiente, invalido, noEncontrado, prohibido } from '../errores'
 import { esSector, requiere } from '../sesion'
+import { CODIGO_VARIOS, esLoteProveedorRepetido, loteProveedorRepetido, nuevoLoteProveedor, SIN_PROVEEDOR } from '../lotesProveedor'
 import { cajaAbierta, cajaCerradaError, esCajaCerrada, partesPago, sentenciaMovimientoCaja, sentenciasAnularMovimientoCaja } from './caja'
 import { booleano, cuerpo, dia, diaOpcional, texto, textoOpcional } from '../validar'
 
@@ -37,7 +39,7 @@ const SOLO_PAGOS = 'Los pagos a proveedores los marcan el supervisor o el admini
 
 const vacio = (v: unknown) => v === undefined || v === null || v === ''
 const igualNombre = (a: string, b: string) => a.localeCompare(b, 'es', { sensitivity: 'base' }) === 0
-const guaranies = (n: number) => `Gs. ${Math.round(n).toLocaleString('es-PY')}`
+const guaranies = (n: number) => gs(n)
 
 /** Lanza 400 si el cuerpo de un PATCH no trae ninguno de los campos editables. */
 function algoParaCambiar(b: Record<string, unknown>, campos: string[]) {
@@ -71,6 +73,7 @@ function diaHastaHoy(v: unknown, campo: string, hoy: string): string {
 interface FilaProveedor {
   id: string
   nombre: string
+  codigo: string | null
   ruc: string
   telefono: string
   notas: string
@@ -79,14 +82,14 @@ interface FilaProveedor {
 }
 
 const aProveedor = (f: FilaProveedor, conSaldo: boolean): Proveedor => ({
-  id: f.id, nombre: f.nombre, ruc: f.ruc, telefono: f.telefono, notas: f.notas, activo: !!f.activo,
+  id: f.id, nombre: f.nombre, codigo: f.codigo ?? '', ruc: f.ruc, telefono: f.telefono, notas: f.notas, activo: !!f.activo,
   saldo: conSaldo ? f.saldo ?? 0 : null,
 })
 
 /** Lo que se debe de cada compra sin anular: total menos pagos sin anular. */
 const SQL_SALDO_COMPRA = `(c.total - COALESCE((SELECT SUM(g.importe) FROM pagos_proveedor g WHERE g.compra_id = c.id AND g.anulado_en IS NULL), 0))`
 
-const SQL_PROVEEDOR = `SELECT p.id, p.nombre, p.ruc, p.telefono, p.notas, p.activo,
+const SQL_PROVEEDOR = `SELECT p.id, p.nombre, p.codigo, p.ruc, p.telefono, p.notas, p.activo,
     COALESCE((SELECT SUM(${SQL_SALDO_COMPRA}) FROM compras c WHERE c.proveedor_id = p.id AND c.anulada_en IS NULL), 0) AS saldo
   FROM proveedores p`
 
@@ -105,24 +108,50 @@ async function proveedorSinRepetir(db: BaseD1, nombre: string, propio: string | 
   )
 }
 
-/** Proveedor fijo para las compras sin proveedor identificado (migración 0012). No se lista ni se edita. */
-export const SIN_PROVEEDOR = 'prov-sin-nombre'
+/** Proveedor fijo para las compras sin proveedor identificado (migración 0012; lote VAR). No se lista ni se edita. */
+export { SIN_PROVEEDOR }
 
-const puedeVerProveedores = (u: UsuarioSesion) => puede(u.rol, 'compras.registrar') || puede(u.rol, 'proveedores.gestionar')
+const puedeVerProveedores = (u: UsuarioSesion) => puede(u, 'compras.registrar') || puede(u, 'proveedores.gestionar')
 
 rutasCompras.get('/proveedores', async (c) => {
   const u = c.get('usuario')
   if (!puedeVerProveedores(u)) throw prohibido()
-  const gestiona = puede(u.rol, 'proveedores.gestionar')
+  const gestiona = puede(u, 'proveedores.gestionar')
   const todos = gestiona && ['1', 'true'].includes(c.req.query('todos') ?? '')
   const filas = await todas<FilaProveedor>(db(c), `${SQL_PROVEEDOR} WHERE p.id <> ? ${todos ? '' : 'AND p.activo = 1'}`, SIN_PROVEEDOR)
   filas.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
-  return c.json<Proveedor[]>(filas.map((f) => aProveedor(f, puede(u.rol, 'compras.pagar'))))
+  return c.json<Proveedor[]>(filas.map((f) => aProveedor(f, puede(u, 'compras.pagar'))))
 })
+
+/** Código del lote del proveedor: 3 letras de la A a la Z (sin Ñ ni acentos). VAR es de las compras sin proveedor. */
+function codigoProveedor(v: unknown): string {
+  if (vacio(v)) throw invalido('Falta el código de 3 letras del proveedor (va en sus lotes: LAC-261218-1).')
+  const codigo = texto(v, 'el código del proveedor', { max: 3 }).toUpperCase()
+  if (!/^[A-Z]{3}$/.test(codigo)) throw invalido('El código del proveedor son 3 letras, de la A a la Z (sin Ñ ni acentos). Por ejemplo, LAC.')
+  if (codigo === CODIGO_VARIOS) throw invalido('VAR es el código de las compras sin proveedor. Elegí otro.')
+  return codigo
+}
+
+/** Sin código escrito: las 3 primeras letras del nombre y, si ya es de otro, cambia la última letra (LAC, LAA, LAB…). */
+async function codigoLibre(db: BaseD1, nombre: string): Promise<string> {
+  const letras = nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z]/g, '')
+  const base = (letras + 'XXX').slice(0, 3)
+  const usados = new Set((await todas<{ codigo: string }>(db, 'SELECT codigo FROM proveedores WHERE codigo IS NOT NULL')).map((f) => f.codigo))
+  usados.add(CODIGO_VARIOS)
+  for (const c of [base, ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((x) => base.slice(0, 2) + x)]) if (!usados.has(c)) return c
+  throw invalido('No se encontró un código libre para ese proveedor: escribí uno de 3 letras.')
+}
+
+async function codigoSinRepetir(db: BaseD1, codigo: string, propio: string | null) {
+  const otro = await una<{ id: string; nombre: string }>(db, 'SELECT id, nombre FROM proveedores WHERE codigo = ? AND id <> ?', codigo, propio ?? '')
+  if (otro) throw conflicto('codigo_repetido', `El código ${codigo} ya es de «${otro.nombre}». Elegí otro.`)
+}
 
 function datosProveedor(b: Record<string, unknown>, antes?: Proveedor) {
   return {
-    nombre: b.nombre !== undefined ? texto(b.nombre, 'el nombre del proveedor', { max: 100 }) : antes!.nombre,
+    nombre: b.nombre !== undefined || !antes ? texto(b.nombre, 'el nombre del proveedor', { max: 100 }) : antes.nombre,
+    // Al crear sin código, se arma solo (ver codigoLibre); al editar, si se manda, se controla.
+    codigo: !antes ? (vacio(b.codigo) ? '' : codigoProveedor(b.codigo)) : b.codigo !== undefined || !antes.codigo ? codigoProveedor(b.codigo) : antes.codigo,
     ruc: b.ruc !== undefined ? textoOpcional(b.ruc, 'El RUC', 30) ?? '' : antes?.ruc ?? '',
     telefono: b.telefono !== undefined ? textoOpcional(b.telefono, 'El teléfono', 40) ?? '' : antes?.telefono ?? '',
     notas: b.notas !== undefined ? textoOpcional(b.notas, 'Las notas', 300) ?? '' : antes?.notas ?? '',
@@ -134,10 +163,12 @@ rutasCompras.post('/proveedores', requiere('proveedores.gestionar', 'Los proveed
   const base = db(c)
   const d = datosProveedor(b)
   await proveedorSinRepetir(base, d.nombre, null)
+  if (!d.codigo) d.codigo = await codigoLibre(base, d.nombre)
+  await codigoSinRepetir(base, d.codigo, null)
   const nuevo: Proveedor = { id: nuevoId(), ...d, activo: true, saldo: 0 }
   await base.batch([
-    sentencia(base, 'INSERT INTO proveedores (id, nombre, ruc, telefono, notas, activo, creado_en) VALUES (?, ?, ?, ?, ?, 1, ?)',
-      nuevo.id, d.nombre, d.ruc, d.telefono, d.notas, ahora().fecha),
+    sentencia(base, 'INSERT INTO proveedores (id, nombre, codigo, ruc, telefono, notas, activo, creado_en) VALUES (?, ?, ?, ?, ?, ?, 1, ?)',
+      nuevo.id, d.nombre, d.codigo, d.ruc, d.telefono, d.notas, ahora().fecha),
     sentenciaAuditoria(base, { tabla: 'proveedores', registroId: nuevo.id, accion: 'crear', usuarioId: c.get('usuario').id, despues: nuevo }),
   ])
   return c.json<Proveedor>(nuevo)
@@ -146,15 +177,16 @@ rutasCompras.post('/proveedores', requiere('proveedores.gestionar', 'Los proveed
 rutasCompras.patch('/proveedores/:id', requiere('proveedores.gestionar', 'Los proveedores los editan el supervisor o el administrador.'), async (c) => {
   const b = await cuerpo(c)
   const base = db(c)
-  algoParaCambiar(b, ['nombre', 'ruc', 'telefono', 'notas', 'activo'])
+  algoParaCambiar(b, ['nombre', 'codigo', 'ruc', 'telefono', 'notas', 'activo'])
   if (c.req.param('id') === SIN_PROVEEDOR) throw invalido('«Sin nombre» es fijo: no se puede editar.')
   const antes = aProveedor(await leerProveedor(base, c.req.param('id')), true)
   const despues: Proveedor = { ...antes, ...datosProveedor(b, antes) }
   if (b.activo !== undefined) despues.activo = booleano(b.activo, 'activo')
   if (despues.nombre !== antes.nombre) await proveedorSinRepetir(base, despues.nombre, antes.id)
+  if (despues.codigo !== antes.codigo) await codigoSinRepetir(base, despues.codigo, antes.id)
   await base.batch([
-    sentencia(base, 'UPDATE proveedores SET nombre = ?, ruc = ?, telefono = ?, notas = ?, activo = ? WHERE id = ?',
-      despues.nombre, despues.ruc, despues.telefono, despues.notas, despues.activo, antes.id),
+    sentencia(base, 'UPDATE proveedores SET nombre = ?, codigo = ?, ruc = ?, telefono = ?, notas = ?, activo = ? WHERE id = ?',
+      despues.nombre, despues.codigo, despues.ruc, despues.telefono, despues.notas, despues.activo, antes.id),
     sentenciaAuditoria(base, {
       tabla: 'proveedores', registroId: antes.id,
       accion: antes.activo && !despues.activo ? 'desactivar' : !antes.activo && despues.activo ? 'activar' : 'editar',
@@ -207,8 +239,32 @@ rutasCompras.get('/proveedores/:id/cuenta', requiere('compras.pagar', SOLO_PAGOS
 
 // ---------- Productos que se pueden comprar ----------
 
-/** Materia prima de un sector con lotes (Chipería): al comprarla se crea su lote de materia prima (E01). */
-const esLoteMP = (p: { con_lotes: number; tipo: TipoProducto }) => !!p.con_lotes && p.tipo === 'materia_prima'
+/**
+ * Depósitos de venta directa (activos) que reciben la categoría de cada producto (sin categoría cuenta como «Otros»),
+ * en el orden de los depósitos: Venta frente primero. Una compra de venta directa entra en uno de ellos (I1, ronda 2:
+ * las bebidas también van a Venta comedor).
+ */
+async function depositosVentaDe(base: BaseD1, productoIds: string[]): Promise<Map<string, DepositoCompra[]>> {
+  const mapa = new Map<string, DepositoCompra[]>()
+  if (!productoIds.length) return mapa
+  const filas = await todas<{ producto_id: string; id: string; nombre: string }>(base,
+    `SELECT p.id AS producto_id, d.id, d.nombre
+       FROM productos p
+       LEFT JOIN (SELECT id FROM categorias WHERE sistema = 1 ORDER BY orden LIMIT 1) o ON 1 = 1
+       JOIN deposito_categorias dc ON dc.categoria_id = COALESCE(p.categoria_id, o.id)
+       JOIN depositos d ON d.id = dc.deposito_id AND d.tipo = 'venta' AND d.activo = 1
+      WHERE p.id IN (SELECT value FROM json_each(?))
+      ORDER BY d.orden, d.nombre`,
+    JSON.stringify([...new Set(productoIds)]))
+  for (const f of filas) mapa.set(f.producto_id, [...(mapa.get(f.producto_id) ?? []), { id: f.id, nombre: f.nombre }])
+  return mapa
+}
+
+/** Depósito por defecto de una compra de venta directa: Venta frente si la recibe; si no, el primero que la recibe. */
+const depositoPorDefecto = (posibles: DepositoCompra[]) => posibles.find((d) => d.id === DEPOSITO.venta)?.id ?? posibles[0]?.id ?? DEPOSITO.venta
+
+/** Toda materia prima, de cualquier sector (Mati, 2026-12-18): al comprarla se crea su lote de materia prima (E01). */
+const esLoteMP = (p: { tipo: TipoProducto }) => p.tipo === 'materia_prima'
 
 interface FilaProductoCompra {
   id: string
@@ -249,11 +305,14 @@ async function productosComprables(base: BaseD1, u: UsuarioSesion, ids?: string[
 }
 
 rutasCompras.get('/compras/productos', requiere('compras.registrar'), async (c) => {
-  const filas = await productosComprables(db(c), c.get('usuario'))
+  const base = db(c)
+  const filas = await productosComprables(base, c.get('usuario'))
+  const depositos = await depositosVentaDe(base, filas.filter((f) => f.tipo === 'reventa').map((f) => f.id))
   return c.json<ProductoCompra[]>(filas.map((f) => ({
-    id: f.id, nombre: f.nombre, unidad: f.unidad, codigo: f.codigo, conLotes: !!f.con_lotes,
+    id: f.id, nombre: f.nombre, unidad: f.unidad, codigo: f.codigo, conLotes: esLoteMP(f),
     loteMP: esLoteMP(f), tipo: f.tipo,
     categoriaId: f.categoria_id, categoriaNombre: f.categoria_nombre,
+    ...(f.tipo === 'reventa' ? { depositosVenta: depositos.get(f.id) ?? [] } : {}),
   })))
 })
 
@@ -290,6 +349,36 @@ interface FilaItem {
   subtotal: number
   lote: string | null
   vencimiento: string | null
+  reventa: number | null
+  /** Venta directa: depósito de venta en el que entró (lo pone `ponerDepositoVenta`). */
+  deposito_venta: string | null
+}
+
+/**
+ * En qué depósito de venta entró cada renglón de venta directa, según su movimiento de entrada. El mismo producto puede ir
+ * en dos renglones a depósitos distintos (ronda 3): cada renglón toma, en orden, la entrada de su producto con su misma
+ * cantidad (o, si no hay, la siguiente sin usar).
+ */
+async function ponerDepositoVenta(base: BaseD1, items: FilaItem[]) {
+  const deVenta = items.filter((i) => i.reventa && i.producto_id)
+  if (!deVenta.length) return
+  const entradas = await todasPorTrozos<{ compra_id: string; producto_id: string; cantidad: number; nombre: string }>(
+    base, [...new Set(deVenta.map((i) => i.compra_id))],
+    (m) => `SELECT m.compra_id, m.producto_id, m.cantidad, d.nombre FROM movimientos m JOIN depositos d ON d.id = m.deposito_id
+             WHERE m.compra_id IN (${m}) AND m.tipo = 'compra' AND m.cantidad > 0 ORDER BY m.rowid`,
+  )
+  const libres = new Map<string, { cantidad: number; nombre: string }[]>()
+  for (const e of entradas) {
+    const k = `${e.compra_id}|${e.producto_id}`
+    libres.set(k, [...(libres.get(k) ?? []), { cantidad: e.cantidad, nombre: e.nombre }])
+  }
+  for (const i of deVenta) {
+    const xs = libres.get(`${i.compra_id}|${i.producto_id}`) ?? []
+    const j = Math.max(xs.findIndex((x) => x.cantidad === i.cantidad), 0)
+    if (!xs.length) continue
+    i.deposito_venta = xs[j].nombre
+    xs.splice(j, 1)
+  }
 }
 
 interface FilaPago {
@@ -366,6 +455,7 @@ function aCompra(f: FilaCompra, items: FilaItem[], hoy: string): Compra {
     items: items.filter((i) => i.compra_id === f.id).map((i): CompraItem => ({
       id: i.id, productoId: i.producto_id, productoNombre: i.producto_nombre, sector: i.sector, detalle: i.detalle,
       cantidad: i.cantidad, precioUnitario: i.precio_unitario, subtotal: i.subtotal, lote: i.lote, vencimiento: i.vencimiento,
+      depositoVenta: i.deposito_venta ?? null,
     })),
   }
 }
@@ -403,10 +493,11 @@ export async function leerCompras(base: BaseD1, filtro: FiltroCompras = {}): Pro
   const items = await todasPorTrozos<FilaItem>(
     base, filas.map((f) => f.id),
     (m) => `SELECT i.id, i.compra_id, i.producto_id, p.nombre AS producto_nombre, p.sector, i.detalle, i.cantidad, i.precio_unitario,
-                   i.subtotal, i.lote, i.vencimiento
+                   i.subtotal, i.lote, i.vencimiento, p.tipo = 'reventa' AS reventa, NULL AS deposito_venta
               FROM compra_items i LEFT JOIN productos p ON p.id = i.producto_id
-             WHERE i.compra_id IN (${m}) ORDER BY i.orden`,
+             WHERE i.compra_id IN (${m}) ORDER BY i.compra_id, i.orden`,
   )
+  await ponerDepositoVenta(base, items)
   const hoy = ahora().dia
   return filas.map((f) => aCompra(f, items, hoy))
 }
@@ -419,7 +510,7 @@ async function leerPagos(base: BaseD1, where: string, ...params: ValorSQL[]): Pr
 async function compraVisible(base: BaseD1, u: UsuarioSesion, id: string): Promise<Compra> {
   const [compra] = await leerCompras(base, { ids: [id] })
   if (!compra || (u.sector && compra.sector !== u.sector)) throw noEncontrado('No se encontró esa compra.')
-  if (puede(u.rol, 'compras.pagar')) compra.pagos = await leerPagos(base, 'WHERE g.compra_id = ?', id)
+  if (puede(u, 'compras.pagar')) compra.pagos = await leerPagos(base, 'WHERE g.compra_id = ?', id)
   return compra
 }
 
@@ -483,18 +574,22 @@ interface Renglon {
   cantidad: number
   precio: number
   subtotal: number
+  /** El código del lote del proveedor (solo materia prima); se completa al guardar la compra. */
   lote: string | null
-  /** Materia prima de Chipería: vencimiento del lote y unidad, para crear su lote de materia prima. */
-  loteMP: { vencimiento: string; unidad: string } | null
+  /** Materia prima: unidad, para crear su lote de materia prima. */
+  loteMP: { unidad: string } | null
+  /** Venta directa: depósito de venta en el que entra (validado contra las categorías que recibe). */
+  depositoId: string | null
 }
 
 /** Valida los renglones según quién compra (ver el comentario de arriba del archivo). */
-async function leerRenglones(base: BaseD1, u: UsuarioSesion, v: unknown, diaCompra: string, hoy: string): Promise<Renglon[]> {
+async function leerRenglones(base: BaseD1, u: UsuarioSesion, v: unknown): Promise<Renglon[]> {
   if (!Array.isArray(v) || v.length === 0) throw invalido('Cargá al menos un renglón en la compra.')
   if (v.length > MAX_RENGLONES) throw invalido('Son demasiados renglones en una sola compra.')
   const crudos = v.map((x) => (x && typeof x === 'object' ? x : {}) as Record<string, unknown>)
   const ids = crudos.filter((x) => !vacio(x.productoId)).map((x) => texto(x.productoId, 'el producto', { max: 100 }))
   const productos = new Map((await productosComprables(base, u, ids)).map((p) => [p.id, p]))
+  const depositos = await depositosVentaDe(base, [...productos.values()].filter((p) => p.tipo === 'reventa').map((p) => p.id))
   const vistos = new Set<string>()
   return crudos.map((x, i) => {
     const libre = vacio(x.productoId)
@@ -503,7 +598,7 @@ async function leerRenglones(base: BaseD1, u: UsuarioSesion, v: unknown, diaComp
       const detalle = texto(x.detalle, `el detalle del renglón ${i + 1}`, { max: 200 })
       const cantidad = cantidadRenglon(x.cantidad ?? 1, false, detalle)
       const precio = precioRenglon(x.precioUnitario, detalle)
-      return { id: nuevoId(), productoId: null, sector: null, nombre: detalle, detalle, cantidad, precio, subtotal: Math.round(cantidad * precio), lote: null, loteMP: null }
+      return { id: nuevoId(), productoId: null, sector: null, nombre: detalle, detalle, cantidad, precio, subtotal: Math.round(cantidad * precio), lote: null, loteMP: null, depositoId: null }
     }
     const p = productos.get(x.productoId as string)
     if (!p) throw invalido('Ese producto no existe. Recargá la página y probá de nuevo.')
@@ -516,39 +611,73 @@ async function leerRenglones(base: BaseD1, u: UsuarioSesion, v: unknown, diaComp
         ? `Tu sector no tiene habilitadas las compras de «${p.categoria_nombre}». Pedíselo al administrador o al supervisor.`
         : `${p.nombre} no tiene categoría de compras: lo compran el supervisor o el administrador.`)
     }
-    const lote = p.con_lotes && !vacio(x.lote) ? texto(x.lote, 'El lote', { max: 40 }).toUpperCase() : null
-    const clave = `${p.id}|${lote ?? ''}`
-    if (vistos.has(clave)) throw invalido(`${p.nombre} está repetido en la compra: juntá las cantidades en un solo renglón.`)
-    vistos.add(clave)
     const cantidad = cantidadRenglon(x.cantidad, p.tipo !== 'materia_prima', p.nombre)
     const precio = precioRenglon(x.precioUnitario, p.nombre)
     const detalle = textoOpcional(x.detalle, 'El detalle', 200) ?? ''
-    let loteMP: Renglon['loteMP'] = null
-    if (esLoteMP(p)) {
-      // Como en «Materia prima y lotes»: el vencimiento es obligatorio y el lote no puede entrar vencido.
-      if (vacio(x.vencimiento)) throw invalido(`Cargá cuándo vence ${p.nombre} (para su lote de materia prima).`)
-      const vencimiento = dia(x.vencimiento, `El vencimiento de ${p.nombre}`)
-      if (vencimiento < diaCompra) throw invalido(`El vencimiento de ${p.nombre} no puede ser anterior a la fecha de la compra.`)
-      if (vencimiento < hoy) throw invalido(`${p.nombre} ya está vencido: revisá la fecha de vencimiento.`)
-      loteMP = { vencimiento, unidad: p.unidad }
+    const loteMP: Renglon['loteMP'] = esLoteMP(p) ? { unidad: p.unidad } : null
+    let depositoId: string | null = null
+    if (p.tipo === 'reventa') {
+      const posibles = depositos.get(p.id) ?? []
+      if (vacio(x.depositoId)) depositoId = depositoPorDefecto(posibles)
+      else {
+        const elegido = posibles.find((d) => d.id === x.depositoId)
+        if (!elegido) {
+          throw invalido(posibles.length
+            ? `${p.nombre} no puede entrar en ese depósito: elegí ${posibles.map((d) => d.nombre).join(' o ')}.`
+            : `${p.nombre} no puede entrar en ese depósito: ningún depósito de venta recibe su categoría.`)
+        }
+        depositoId = elegido.id
+      }
+    } else if (!vacio(x.depositoId)) {
+      throw invalido(`${p.nombre} es materia prima: entra en el depósito de materia prima, no se elige.`)
     }
-    return { id: nuevoId(), productoId: p.id, sector: p.sector, nombre: p.nombre, detalle, cantidad, precio, subtotal: Math.round(cantidad * precio), lote, loteMP }
+    // El mismo producto puede ir en dos renglones si entra en depósitos de venta distintos (repartir entre el frente y el
+    // comedor, ronda 3). Al mismo depósito, se juntan.
+    const clave = `${p.id}|${depositoId ?? ''}`
+    if (vistos.has(clave)) {
+      const varios = (depositos.get(p.id)?.length ?? 0) > 1
+      const destino = varios ? depositos.get(p.id)!.find((d) => d.id === depositoId)?.nombre : null
+      throw invalido(destino
+        ? `${p.nombre} está dos veces para ${destino}: juntá las cantidades en un solo renglón o elegí otro depósito en «Entra en».`
+        : `${p.nombre} está repetido en la compra: juntá las cantidades en un solo renglón.`)
+    }
+    vistos.add(clave)
+    return { id: nuevoId(), productoId: p.id, sector: p.sector, nombre: p.nombre, detalle, cantidad, precio, subtotal: Math.round(cantidad * precio), lote: null, loteMP, depositoId }
   })
 }
 
-const sentenciaMovimientoCompra = (base: BaseD1, r: Renglon, compraId: string, cantidad: number, motivo: string, usuarioId: string, fecha: string, dia: string) =>
+/**
+ * Lo comprado entra al stock: lo de venta directa en el depósito de venta elegido (`r.depositoId`; si falta, Venta
+ * frente) y la materia prima en Materia prima. Un movimiento por renglón.
+ */
+const sentenciaMovimientoCompra = (base: BaseD1, r: Renglon, compraId: string, motivo: string, usuarioId: string, fecha: string, dia: string) =>
   sentencia(
     base,
-    // Depósito: lo de venta directa entra en Venta frente; la materia prima, en Materia prima. Al anular, sale del
-    // mismo depósito al que había entrado.
     `INSERT INTO movimientos (id, sector, producto_id, lote, tipo, cantidad, deposito_id, motivo, usuario_id, fecha, dia, compra_id)
-     VALUES (?, ?, ?, ?, 'compra', ?,
-             COALESCE(
-               (SELECT m.deposito_id FROM movimientos m WHERE m.compra_id = ? AND m.producto_id = ? AND m.cantidad > 0 LIMIT 1),
-               CASE (SELECT p.tipo FROM productos p WHERE p.id = ?) WHEN 'reventa' THEN '${DEPOSITO.venta}' ELSE '${DEPOSITO.materiaPrima}' END),
-             ?, ?, ?, ?, ?)`,
-    nuevoId(), r.sector, r.productoId, r.lote, cantidad, compraId, r.productoId, r.productoId, motivo, usuarioId, fecha, dia, compraId,
+     SELECT ?, ?, ?, ?, 'compra', ?,
+             COALESCE(?, CASE (SELECT p.tipo FROM productos p WHERE p.id = ?) WHEN 'reventa' THEN '${DEPOSITO.venta}' ELSE '${DEPOSITO.materiaPrima}' END),
+             ?, ?, ?, ?, ?`,
+    nuevoId(), r.sector, r.productoId, r.lote, r.cantidad, r.depositoId, r.productoId, motivo, usuarioId, fecha, dia, compraId,
   )
+
+/**
+ * Al anular, sale lo mismo que entró: un movimiento negativo por cada entrada de la compra, del mismo depósito y con el
+ * mismo lote (aunque el producto vaya en dos renglones a depósitos distintos, o después cambien las categorías del
+ * depósito). Solo si la compra sigue sin anular: el UPDATE que la anula va después en el mismo batch, así que con dos
+ * anulaciones a la vez (doble clic, reintento) la segunda no baja el stock otra vez (M15).
+ */
+async function sentenciasAnulacionCompra(base: BaseD1, compraId: string, motivo: string, usuarioId: string, fecha: string, dia: string): Promise<SentenciaD1[]> {
+  const entradas = await todas<{ sector: SectorId; producto_id: string; lote: string | null; cantidad: number; deposito_id: string }>(base,
+    `SELECT sector, producto_id, lote, cantidad, deposito_id FROM movimientos
+      WHERE compra_id = ? AND tipo = 'compra' AND cantidad > 0 ORDER BY rowid`, compraId)
+  return entradas.map((m) => sentencia(
+    base,
+    `INSERT INTO movimientos (id, sector, producto_id, lote, tipo, cantidad, deposito_id, motivo, usuario_id, fecha, dia, compra_id)
+     SELECT ?, ?, ?, ?, 'compra', ?, ?, ?, ?, ?, ?, ?
+      WHERE EXISTS (SELECT 1 FROM compras WHERE id = ? AND anulada_en IS NULL)`,
+    nuevoId(), m.sector, m.producto_id, m.lote, -m.cantidad, m.deposito_id, motivo, usuarioId, fecha, dia, compraId, compraId,
+  ))
+}
 
 /** El proveedor de la compra; sin proveedor, queda como «Sin nombre». */
 async function proveedorActivo(base: BaseD1, v: unknown) {
@@ -604,7 +733,10 @@ rutasCompras.post('/compras', requiere('compras.registrar'), async (c) => {
   const vencimiento = diaOpcional(b.vencimiento, 'El vencimiento')
   if (vencimiento && vencimiento < diaCompra) throw invalido('El vencimiento no puede ser anterior a la fecha de la compra.')
   const nota = textoOpcional(b.nota, 'La nota', 300) ?? ''
-  const renglones = await leerRenglones(base, u, b.items, diaCompra, hoy)
+  const renglones = await leerRenglones(base, u, b.items)
+  // La materia prima de la factura entra con el lote del proveedor del día de la carga (todos los renglones, el mismo).
+  const loteProveedor = renglones.some((r) => r.loteMP) ? await nuevoLoteProveedor(base, proveedor.id, hoy) : null
+  for (const r of renglones) if (r.loteMP) r.lote = loteProveedor!.codigo
   const total = renglones.reduce((s, r) => s + r.subtotal, 0)
   if (total <= 0) throw invalido('El total de la compra tiene que ser mayor que cero.')
 
@@ -620,27 +752,29 @@ rutasCompras.post('/compras', requiere('compras.registrar'), async (c) => {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id, proveedor.id, u.sector, comprobante, diaCompra, vencimiento, total, nota, u.id, fecha, hoy,
     ),
+    ...(loteProveedor?.sentencias ?? []),
     ...renglones.map((r, i) => sentencia(
       base,
       `INSERT INTO compra_items (id, compra_id, orden, producto_id, detalle, cantidad, precio_unitario, subtotal, lote, vencimiento)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      r.id, id, i, r.productoId, r.detalle, r.cantidad, r.precio, r.subtotal, r.lote, r.loteMP?.vencimiento ?? null,
+      r.id, id, i, r.productoId, r.detalle, r.cantidad, r.precio, r.subtotal, r.lote, null,
     )),
-    // E01: la materia prima de Chipería entra también como lote de materia prima, listo para elegir en la amasada.
+    // E01: la materia prima entra también como lote de materia prima, listo para elegir en la producción.
     ...renglones.filter((r) => r.loteMP).map((r) => sentencia(
       base,
-      `INSERT INTO lotes_mp (id, insumo, proveedor, numero_lote, fecha_ingreso, cantidad, unidad, vencimiento, bloqueado, usuario_id, creado_en,
-                             producto_id, compra_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
-      nuevoId(), r.nombre, proveedor.nombre, r.lote ?? '', diaCompra, r.cantidad, r.loteMP!.unidad, r.loteMP!.vencimiento, u.id, fecha,
-      r.productoId, id,
+      `INSERT INTO lotes_mp (id, codigo, insumo, proveedor, proveedor_id, numero_lote, fecha_ingreso, cantidad, unidad, vencimiento, bloqueado,
+                             usuario_id, creado_en, producto_id, compra_id)
+       VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, '', 0, ?, ?, ?, ?)`,
+      nuevoId(), r.lote, r.nombre, proveedor.id === SIN_PROVEEDOR ? 'Varios' : proveedor.nombre, proveedor.id, hoy, r.cantidad, r.loteMP!.unidad,
+      u.id, fecha, r.productoId, id,
     )),
-    ...renglones.filter((r) => r.productoId).map((r) => sentenciaMovimientoCompra(base, r, id, r.cantidad, motivo, u.id, fecha, hoy)),
+    ...renglones.filter((r) => r.productoId).map((r) => sentenciaMovimientoCompra(base, r, id, motivo, u.id, fecha, hoy)),
   ]
   try {
     await base.batch(sentencias)
   } catch (e) {
     if (esCajaCerrada(e)) throw cajaCerradaError()
+    if (esLoteProveedorRepetido(e)) throw loteProveedorRepetido()
     throw e
   }
   return c.json<Compra>(await compraVisible(base, u, id))
@@ -669,7 +803,7 @@ rutasCompras.post('/compras/:id/pagos', requiere('compras.pagar', SOLO_PAGOS), a
     : partesPago([{ medio: medio(b.medio), importe: b.total === true ? compra.saldo : importe(b.importe, 'el importe', 1), banco: b.banco, chequeNumero: b.chequeNumero }])
   const monto = partes.reduce((s, x) => s + x.importe, 0)
   if (monto > compra.saldo) {
-    throw invalido(`El pago (${guaranies(monto)}) supera lo que falta pagar de esa compra (${guaranies(compra.saldo)}).`)
+    throw invalido(`Estás pagando ${guaranies(monto - compra.saldo)} de más: la deuda es de ${guaranies(compra.saldo)}.`)
   }
   const diaPago = diaHastaHoy(b.diaPago, 'La fecha del pago', hoy)
   try {
@@ -695,11 +829,15 @@ rutasCompras.post('/pagos-proveedor/:id/anular', requiere('compras.pagar', SOLO_
   if (pago.anulado) throw conflicto('pago_anulado', 'Ese pago ya está anulado.')
   const { fecha } = ahora()
   const cajaMov = await una<{ caja_movimiento_id: string | null }>(base, 'SELECT caja_movimiento_id FROM pagos_proveedor WHERE id = ?', pago.id)
-  await base.batch([
-    ...(await sentenciasAnularMovimientoCaja(base, cajaMov?.caja_movimiento_id ?? null, u.id, fecha)),
+  // Dos anulaciones a la vez (doble clic): las dos leyeron el pago vigente, pero el batch es una transacción. La auditoría
+  // va antes y solo si el pago sigue sin anular; el UPDATE dice cuántas filas cambió. La segunda no cambia nada y da 409.
+  const resultados = await base.batch([
+    sentenciaAuditoriaSi(base, { tabla: 'pagos_proveedor', registroId: pago.id, accion: 'anular', usuarioId: u.id, antes: pago, despues: { ...pago, anulado: true, motivoAnulacion: motivo } },
+      'SELECT 1 FROM pagos_proveedor WHERE id = ? AND anulado_en IS NULL', pago.id),
     sentencia(base, 'UPDATE pagos_proveedor SET anulado_por = ?, anulado_en = ?, motivo_anulacion = ? WHERE id = ? AND anulado_en IS NULL', u.id, fecha, motivo, pago.id),
-    sentenciaAuditoria(base, { tabla: 'pagos_proveedor', registroId: pago.id, accion: 'anular', usuarioId: u.id, antes: pago, despues: { ...pago, anulado: true, motivoAnulacion: motivo } }),
+    ...(await sentenciasAnularMovimientoCaja(base, cajaMov?.caja_movimiento_id ?? null, u.id, fecha)),
   ])
+  if (resultados[1].meta.changes === 0) throw conflicto('pago_anulado', 'Ese pago ya está anulado.')
   return c.json<Compra>(await compraVisible(base, u, pago.compraId))
 })
 
@@ -715,23 +853,20 @@ rutasCompras.post('/compras/:id/anular', requiere('compras.pagar', 'Las compras 
   if (compra.pagado > 0) throw conflicto('compra_con_pagos', 'Esa compra tiene pagos: anulá primero los pagos y después la compra.')
   const usado = await una<{ descripcion: string }>(base,
     `SELECT mp.insumo AS descripcion FROM lotes_mp mp WHERE mp.compra_id = ?
-        AND EXISTS (SELECT 1 FROM lote_chipa_mp r WHERE r.lote_mp_id = mp.id) LIMIT 1`, compra.id)
+        AND EXISTS (SELECT 1 FROM lote_mp_usos r WHERE r.lote_mp_id = mp.id) LIMIT 1`, compra.id)
   if (usado) {
     throw conflicto('lote_mp_usado',
-      `No se puede anular: el lote de ${usado.descripcion} de esta compra ya se usó en una amasada. Si hay que sacarlo, que el administrador lo bloquee en «Materia prima y lotes».`)
+      `No se puede anular: el lote de ${usado.descripcion} de esta compra ya se usó en una producción. Si hay que sacarlo, que el administrador lo bloquee en «Materia prima y lotes».`)
   }
   const { fecha, dia: hoy } = ahora()
   const texto_ = `Anulación de la compra a ${compra.proveedorNombre}${compra.comprobante ? ` (${compra.comprobante})` : ''}`
-  const renglones: Renglon[] = compra.items.filter((i) => i.productoId).map((i) => ({
-    id: i.id, productoId: i.productoId, sector: i.sector, nombre: i.productoNombre ?? '', detalle: i.detalle, cantidad: i.cantidad,
-    precio: i.precioUnitario, subtotal: i.subtotal, lote: i.lote, loteMP: null,
-  }))
+  const salidas = await sentenciasAnulacionCompra(base, compra.id, texto_, u.id, fecha, hoy)
   try {
     await base.batch([
-      ...renglones.map((r) => sentenciaMovimientoCompra(base, r, compra.id, -r.cantidad, texto_, u.id, fecha, hoy)),
+      ...salidas,
       sentencia(base, 'UPDATE compras SET anulada_por = ?, anulada_en = ?, motivo_anulacion = ? WHERE id = ? AND anulada_en IS NULL', u.id, fecha, motivo, compra.id),
       // Los lotes de materia prima que creó la compra (sin usar, controlado arriba) se van con ella.
-      sentencia(base, 'DELETE FROM lotes_mp WHERE compra_id = ? AND NOT EXISTS (SELECT 1 FROM lote_chipa_mp r WHERE r.lote_mp_id = lotes_mp.id)', compra.id),
+      sentencia(base, 'DELETE FROM lotes_mp WHERE compra_id = ? AND NOT EXISTS (SELECT 1 FROM lote_mp_usos r WHERE r.lote_mp_id = lotes_mp.id)', compra.id),
       sentenciaAuditoria(base, { tabla: 'compras', registroId: compra.id, accion: 'anular', usuarioId: u.id, antes: compra, despues: { estado: 'anulada', motivo } }),
     ])
   } catch (e) {

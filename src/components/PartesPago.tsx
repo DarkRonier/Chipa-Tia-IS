@@ -44,7 +44,12 @@ export function faltaEnPartes(partes: ParteForm[], objetivo: number, modo: Modo)
       : 'Falta el importe de alguna parte.'
   }
   if (sinBanco >= 0) return `Falta el banco del cheque${finales.length > 1 ? ` (parte ${sinBanco + 1})` : ''}.`
-  if (suma > objetivo) return `Las partes suman ${gs(suma)}: pasan ${gs(objetivo)} por ${gs(suma - objetivo)}.`
+  if (suma > objetivo) {
+    // M10: en un pago de compra, decirlo como lo dice el que paga.
+    return modo === 'compra'
+      ? `Estás pagando ${gs(suma - objetivo)} de más: la deuda es de ${gs(objetivo)}.`
+      : `Las partes suman ${gs(suma)}: pasan ${gs(objetivo)} por ${gs(suma - objetivo)}.`
+  }
   return null
 }
 
@@ -116,7 +121,7 @@ export default function PartesPago({ partes, onChange, objetivo, modo }: {
               </label>
             )}
             {varias && (
-              <BotonIcono icono="cancelar" texto={`Quitar la parte ${i + 1}`} tono="peligro" className="parte-quitar"
+              <BotonIcono icono="cancelar" texto={`Quitar la parte ${i + 1}`} palabra="Quitar" tono="peligro" className="parte-quitar"
                 onClick={() => onChange(partes.filter((_, j) => j !== i))} />
             )}
           </div>

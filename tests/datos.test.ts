@@ -99,19 +99,21 @@ describe('descargar todos los datos (I03)', () => {
     expect(Date.parse(r.body.generadoEn)).toBeGreaterThan(Date.now() - 60_000)
     expect(Object.keys(tablas)).toEqual([
       'sectores', 'usuarios', 'categorias', 'categorias_sectores', 'productos', 'maquinas', 'areas_limpieza', 'areas_sectores', 'tareas_limpieza', 'sucursales', 'depositos', 'deposito_categorias',
-      'lotes_mp', 'producciones', 'produccion_items', 'lotes_chipa', 'lote_chipa_mp', 'movimientos', 'lecturas', 'incidencias',
-      'limpiezas', 'limpieza_marcas', 'proveedores', 'compras', 'compra_items', 'pagos_proveedor',
+      'lotes_mp', 'producciones', 'produccion_items', 'lotes_chipa', 'lote_mp_usos', 'movimientos', 'lecturas', 'incidencias',
+      'limpiezas', 'limpieza_marcas', 'proveedores', 'lotes_proveedor', 'compras', 'compra_items', 'pagos_proveedor',
       'cajas', 'caja_movimientos', 'arqueos', 'ventas', 'venta_items', 'venta_pagos', 'facturas', 'gastos_fijos', 'ie_movimientos', 'auditoria', 'copias', 'configuracion', 'archivos',
+      // Las de las mesas del comedor (migración 0028) salen al final, en orden alfabético.
+      'mesa_cuentas', 'mesa_items', 'mesa_pagos', 'mesas', 'puntos_venta', 'usuarios_alcance',
     ])
     expect(tablas.sesiones).toBeUndefined()
     // Los registros de la prueba.
     expect(tablas.producciones).toEqual([expect.objectContaining({ id: 'prod-prueba', sector: 'cocina', usuario_id: 'usr-cocina' })])
-    expect(tablas.produccion_items).toEqual([{ produccion_id: 'prod-prueba', producto_id: 'prod-cocina-10', cocinado: 30, guardado: 8, deposito_id: 'frio' }])
+    expect(tablas.produccion_items).toEqual([{ produccion_id: 'prod-prueba', producto_id: 'prod-cocina-10', cocinado: 30, guardado: 8, deposito_id: 'frio', deposito_venta_id: null }])
     expect(tablas.movimientos).toHaveLength(1)
     expect(tablas.productos.length).toBeGreaterThan(40)
     // Usuarios sin el hash de la contraseña.
-    expect(tablas.usuarios).toHaveLength(8)
-    expect(tablas.usuarios[0]).toEqual(expect.objectContaining({ usuario: 'chiperia', rol: 'chiperia' }))
+    expect(tablas.usuarios).toHaveLength(10)
+    expect(tablas.usuarios[0]).toEqual(expect.objectContaining({ usuario: 'chiperia', rol: 'productor' }))
     for (const u of tablas.usuarios) expect(Object.keys(u)).not.toContain('clave_hash')
     expect(JSON.stringify(r.body)).not.toMatch(/pbkdf2/)
     // Archivos: solo los datos de referencia, no el contenido.
@@ -139,7 +141,7 @@ describe('copias de seguridad (I05)', () => {
     const bajada = await p.pedir(admin, 'GET', `/copias/${encodeURIComponent(r.body.clave)}`)
     expect(bajada.status).toBe(200)
     expect(bajada.body.copia).toEqual({ clave: r.body.clave, origen: 'manual' })
-    expect(bajada.body.tablas.produccion_items).toEqual([{ produccion_id: 'prod-prueba', producto_id: 'prod-cocina-10', cocinado: 30, guardado: 8, deposito_id: 'frio' }])
+    expect(bajada.body.tablas.produccion_items).toEqual([{ produccion_id: 'prod-prueba', producto_id: 'prod-cocina-10', cocinado: 30, guardado: 8, deposito_id: 'frio', deposito_venta_id: null }])
     expect(bajada.body.tablas.sesiones).toBeUndefined()
     for (const u of bajada.body.tablas.usuarios) expect(u.clave_hash).toBeUndefined()
     expect((await p.pedir(admin, 'GET', `/${r.body.clave}`)).body).toEqual(bajada.body)

@@ -4,6 +4,25 @@ import { normalizar } from '../components/Buscador'
 import { gs } from '../shared/dinero'
 import { NOMBRE_IVA, type Producto, type SectorId, type TipoProducto } from '../shared/tipos'
 
+// Mantener la comparación de SQLite NOCASE (A-Z) y los ceros iniciales del escáner.
+const claveCodigo = (valor: string) => valor.trim().replace(/[A-Z]/g, (letra) => letra.toLowerCase())
+
+export function productoConCodigo<T extends { id: string; codigo: string }>(lista: T[], texto: string, propio?: string) {
+  const clave = claveCodigo(texto)
+  return clave ? lista.find((p) => p.id !== propio && claveCodigo(p.codigo) === clave) : undefined
+}
+
+export function buscarEnCaja<T extends { id: string; nombre: string; codigo: string }>(lista: T[], texto: string): T[] {
+  if (!texto.trim()) return lista
+  const exacto = productoConCodigo(lista, texto)
+  if (exacto) {
+    // Si una base anterior tenía dos códigos iguales, no elegir uno al azar.
+    return productoConCodigo(lista, texto, exacto.id) ? [] : [exacto]
+  }
+  const nombre = normalizar(texto)
+  return lista.filter((p) => normalizar(p.nombre).includes(nombre))
+}
+
 export const POR_PAGINA = 10
 
 /** Nombre corto del tipo, para la tabla (el largo, con la explicación, va en el formulario). */
@@ -100,7 +119,7 @@ export function botonesPagina(actual: number, paginas: number): (number | null)[
 }
 
 export const ENCABEZADOS_EXPORTACION = [
-  'Producto', 'Código', 'Sector', 'Tipo', 'Categoría', 'Subcategoría', 'Unidad', 'Stock', 'Precio de venta', 'IVA', 'Estado',
+  'Producto', 'Código', 'Sector', 'Tipo', 'Categoría', 'Subcategoría', 'Unidad', 'Stock', 'Precio frente', 'Precio comedor', 'IVA', 'Estado',
 ]
 
 /** Una fila por producto, con las mismas columnas que ENCABEZADOS_EXPORTACION. */
@@ -115,7 +134,8 @@ export function filasExportacion(lista: Producto[], n: Nombres): string[][] {
     p.unidad,
     p.sinStock ? 'Solo ventas' : 'Con stock',
     p.precioVenta === null ? '' : gs(p.precioVenta),
-    p.precioVenta === null ? '' : NOMBRE_IVA[p.iva],
+    p.precioComedor === null ? '' : gs(p.precioComedor),
+    p.precioVenta === null && p.precioComedor === null ? '' : NOMBRE_IVA[p.iva],
     p.activo ? 'Activo' : 'Desactivado',
   ])
 }

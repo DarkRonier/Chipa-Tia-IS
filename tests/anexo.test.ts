@@ -118,11 +118,16 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
   // ---------- A. Usuarios y accesos ----------
 
   it('A01 · cada persona entra con su usuario y contraseña; con la contraseña incorrecta no entra', async () => {
-    for (const usuario of ['chiperia', 'chipitas', 'panaderia', 'cocina', 'admin'] as const) {
+    // El usuario de Chipitas se llama «sticks» (Mati, 2026-12-18).
+    const nombreDe = { chiperia: 'chiperia', chipitas: 'sticks', panaderia: 'panaderia', cocina: 'cocina', admin: 'admin' } as const
+    for (const quien of ['chiperia', 'chipitas', 'panaderia', 'cocina', 'admin'] as const) {
+      const usuario = nombreDe[quien]
       const r = await pedir<RespuestaLogin>(null, 'POST', '/auth/login', { usuario, clave: CLAVE_DEMO })
       expect(r.status, usuario).toBe(200)
-      expect(r.body.usuario).toMatchObject({ usuario, rol: usuario, activo: true })
-      tk[usuario] = r.body.token
+      expect(r.body.usuario).toMatchObject(quien === 'admin'
+        ? { usuario, rol: 'admin', activo: true }
+        : { usuario, rol: 'productor', sectores: [quien], activo: true })
+      tk[quien] = r.body.token
       const yo = await pedir<Usuario>(r.body.token, 'GET', '/auth/yo')
       expect(yo.body.usuario).toBe(usuario)
     }
@@ -136,11 +141,12 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     expect((await pedir(null, 'GET', '/producciones')).status).toBe(401)
   })
 
-  it('A02 · hay 8 roles: los 4 sectores, supervisor, cajero, caja comedor y el administrador', async () => {
+  it('A02 · hay 5 roles (Mati, 2026-12-18): Dev, administrador, supervisor, vendedor y productor (con sus sectores)', async () => {
     const r = await pedir<Usuario[]>(tk.admin, 'GET', '/usuarios')
     expect(r.status).toBe(200)
-    expect([...new Set(r.body.map((u) => u.rol))].sort()).toEqual([...ROLES].sort())
-    expect(ROLES).toEqual([...SECTOR_IDS, 'supervisor', 'cajero', 'caja_comedor', 'admin'])
+    // El Dev no le aparece al administrador.
+    expect([...new Set(r.body.map((u) => u.rol))].sort()).toEqual(ROLES.filter((x) => x !== 'dev').sort())
+    expect(ROLES).toEqual(['productor', 'vendedor', 'supervisor', 'admin', 'dev'])
     const sectores = await pedir<Sector[]>(tk.admin, 'GET', '/sectores')
     expect(sectores.body.map((s) => s.id)).toEqual(SECTOR_IDS)
     expect((await pedir(tk.cocina, 'GET', '/usuarios')).status).toBe(403)
@@ -162,24 +168,26 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     expect((await pedir<Produccion[]>(tk.chipitas, 'GET', '/producciones')).body).toEqual([])
     const productos = await pedir<Producto[]>(tk.chipitas, 'GET', '/productos')
     expect(productos.body.length).toBeGreaterThan(0)
-    expect(productos.body.every((x) => x.sector === 'chipitas')).toBe(true)
-    // Tampoco puede cargar en el otro sector ni ver los lotes de Chipería.
+    expect(productos.body.filter((x) => x.tipo === 'elaborado').every((x) => x.sector === 'chipitas')).toBe(true)
+    // Tampoco puede cargar en el otro sector. Los lotes de materia prima son de todos los sectores con lotes (Mati,
+    // 2026-12-18); Cocina no hace lotes y no los ve.
     const ajeno = { turno: 'dia', items: [{ productoId: PAN, cocinado: 1, guardado: 0 }] }
     expect((await pedir(tk.chipitas, 'POST', '/producciones', { ...ajeno, sector: 'panaderia' })).status).toBe(403)
     expect((await pedir(tk.chipitas, 'POST', '/producciones', ajeno)).status).toBe(400)
-    expect((await pedir(tk.chipitas, 'GET', '/lotes-mp')).status).toBe(403)
+    expect((await pedir(tk.chipitas, 'GET', '/lotes-mp')).status).toBe(200)
+    expect((await pedir(tk.cocina, 'GET', '/lotes-mp')).status).toBe(403)
     // El administrador sí lo ve.
     const admin = await pedir<Produccion[]>(tk.admin, 'GET', '/producciones?sector=panaderia')
     expect(admin.body.map((x) => x.id)).toEqual([pan.body.id])
   })
 
   it('A04 · el administrador crea un usuario, le restablece la contraseña y lo desactiva', async () => {
-    expect((await pedir(tk.cocina, 'POST', '/usuarios', { nombre: 'X', usuario: 'xx', rol: 'cocina', clave: 'inicio123' })).status).toBe(403)
+    expect((await pedir(tk.cocina, 'POST', '/usuarios', { nombre: 'X', usuario: 'xx', rol: 'productor', sectores: ['cocina'], clave: 'inicio123' })).status).toBe(403)
     const nuevo = await pedir<Usuario>(tk.admin, 'POST', '/usuarios', {
-      nombre: 'Ayudante de cocina', usuario: 'ayudante', rol: 'cocina', clave: 'inicio123',
+      nombre: 'Ayudante de cocina', usuario: 'ayudante', rol: 'productor', sectores: ['cocina'], clave: 'inicio123',
     })
     expect(nuevo.status).toBe(200)
-    expect(nuevo.body).toMatchObject({ usuario: 'ayudante', rol: 'cocina', activo: true, debeCambiarClave: false })
+    expect(nuevo.body).toMatchObject({ usuario: 'ayudante', rol: 'productor', sectores: ['cocina'], activo: true, debeCambiarClave: false })
     const primera = await pedir<RespuestaLogin>(null, 'POST', '/auth/login', { usuario: 'ayudante', clave: 'inicio123' })
     expect(primera.status).toBe(200)
 
@@ -223,9 +231,9 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
   })
 
   it('B02 · una heladera de 0 °C a 5 °C aparece en su sector con ese rango', async () => {
-    // Agregar máquinas es del super-administrador (Configuración → Ajustes avanzados).
-    expect((await pedir(tk.admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
-    const r = await pedir<Maquina>(tk.admin, 'POST', '/maquinas', {
+    // Agregar máquinas es del usuario Dev (antes, el modo super-administrador).
+    tk.dev ??= await p.entrar('dev')
+    const r = await pedir<Maquina>(tk.dev, 'POST', '/maquinas', {
       sector: 'cocina', nombre: 'Heladera de prueba', tipo: 'heladera', tempMin: 0, tempMax: 5,
     })
     expect(r.status).toBe(200)
@@ -247,9 +255,9 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
   })
 
   it('B04 · una sucursal nueva aparece como destino al registrar un envío', async () => {
-    // Crear sucursales es del super-administrador (Configuración → Ajustes avanzados).
-    expect((await pedir(tk.admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
-    const r = await pedir<Sucursal>(tk.admin, 'POST', '/sucursales', { nombre: 'Sucursal San Lorenzo' })
+    // Crear sucursales es del usuario Dev (antes, el modo super-administrador).
+    tk.dev ??= await p.entrar('dev')
+    const r = await pedir<Sucursal>(tk.dev, 'POST', '/sucursales', { nombre: 'Sucursal San Lorenzo' })
     expect(r.status).toBe(200)
     sanLorenzo = r.body
     for (const quien of ['cocina', 'chiperia']) {
@@ -294,7 +302,8 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
 
   it('C04 · el administrador corrige una cantidad y queda anotado quién y cuándo', async () => {
     const correccion = { items: [{ productoId: MARINERA, cocinado: 14, guardado: 0 }] }
-    expect((await pedir(tk.cocina, 'PATCH', `/producciones/${registro.id}`, correccion)).status).toBe(403)
+    // Otro sector no puede (el que la cargó sí, el mismo día y dentro de los 30 minutos: ver tests/revision-control.test.ts).
+    expect((await pedir(tk.chiperia, 'PATCH', `/producciones/${registro.id}`, correccion)).status).toBe(403)
     const cuando = ahoraIso()
     const r = await pedir<Produccion>(tk.admin, 'PATCH', `/producciones/${registro.id}`, correccion)
     expect(r.status).toBe(200)
@@ -328,7 +337,7 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
   })
 
   it('D03 · enviar 2 empanadas a una sucursal queda registrado y deja 3', async () => {
-    // C05: lo guardado quedó en «Cámara 1»; de ahí sale el envío (las sucursales no tienen stock: solo se registra lo enviado).
+    // C05: lo guardado quedó en «C1»; de ahí sale el envío (las sucursales no tienen stock: solo se registra lo enviado).
     const r = await pedir<RespuestaEnvio>(tk.cocina, 'POST', '/envios', {
       sucursalId: sanLorenzo.id, items: [{ productoId: EMPANADA, cantidad: 2 }],
     })
@@ -346,7 +355,8 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     const r = await pedir(tk.cocina, 'POST', '/envios', { sucursalId: sanLorenzo.id, items: [{ productoId: EMPANADA, cantidad: 10 }] })
     expect(r.status).toBe(409)
     expect(r.body.error.codigo).toBe('stock_insuficiente')
-    expect(r.body.error.mensaje).toMatch(/^No hay stock suficiente en «Cámara 1»: de Empanada frita \(carne\) hay 3 y querés sacar 10\. En «Venta frente» hay 33: pasalo con «Transferir»/)
+    // Lo de «Venta frente» no se sugiere: desde la venta no se transfiere (I6, ronda 2).
+    expect(r.body.error.mensaje).toBe('No hay stock suficiente en «C1»: de Empanada frita (carne) hay 3 y querés sacar 10.')
     // Un envío con una línea que no alcanza no registra ninguna.
     const mixto = await pedir(tk.cocina, 'POST', '/envios', {
       sucursalId: sanLorenzo.id, items: [{ productoId: EMPANADA, cantidad: 1 }, { productoId: MARINERA, cantidad: 5 }],
@@ -380,7 +390,7 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     expect(await stockDe(tk.cocina, EMPANADA)).toBe(2)
     const historial = await pedir<Movimiento[]>(tk.cocina, 'GET', `/movimientos?producto=${EMPANADA}&tipo=merma,envio,salida_venta,produccion`)
     expect(historial.body.map((m) => [m.tipo, m.depositoId, m.cantidad, m.motivo])).toEqual([
-      ['merma', 'frio', -1, merma.motivo], ['envio', 'frio', -2, null], ['salida_venta', 'frio', -3, 'De «Cámara 1» a «Venta frente»'],
+      ['merma', 'frio', -1, merma.motivo], ['envio', 'frio', -2, null], ['salida_venta', 'frio', -3, 'De «C1» a «Venta frente»'],
       ...historial.body.filter((m) => m.tipo === 'produccion').map((m) => ['produccion', m.depositoId, m.cantidad, null]),
     ])
     expect(historial.body.filter((m) => m.tipo === 'produccion').map((m) => [m.depositoId, m.cantidad]).sort()).toEqual([['frio', 8], ['venta', 30]])
@@ -399,21 +409,25 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
 
   // ---------- E. Chipería y lotes ----------
 
-  it('E01 · un lote de harina con cantidad y vencimiento queda disponible para elegir', async () => {
-    const r = await pedir<LoteMP>(tk.chiperia, 'POST', '/lotes-mp', {
-      insumo: 'Harina', proveedor: 'Molinos del Sur', numeroLote: 'H-1014', fechaIngreso: DIA,
-      cantidad: 50, unidad: 'kg', vencimiento: sumarDias(DIA, 90),
-    })
-    expect(r.status).toBe(200)
-    harina = r.body
-    expect(harina).toMatchObject({ cantidad: 50, unidad: 'kg', bloqueado: false, disponible: true, descripcion: 'Harina · Molinos del Sur · lote H-1014' })
+  it('E01 · un lote de harina con cantidad queda disponible para elegir, con el lote del proveedor', async () => {
+    // El lote es del proveedor (Mati, 2026-12-18): Molinos del Sur tiene el código MOL; su primer lote del día, MOL-261014-1.
+    const molinos = await pedir<{ id: string }>(tk.admin, 'POST', '/proveedores', { nombre: 'Molinos del Sur', codigo: 'MOL' })
+    expect(molinos.status).toBe(200)
+    await p.sql(`INSERT INTO productos (id, sector, nombre, unidad, activo, orden, categoria_id, tipo, subcategoria)
+      VALUES ('mp-harina', 'chiperia', 'Harina', 'kg', 1, 900, 'cat-materia-prima', 'materia_prima', '')`)
+    // Entra con la factura de compra (Mati, 2026-12-20): no hay carga a mano.
+    expect((await pedir(tk.chiperia, 'POST', '/lotes-mp', { productoId: 'mp-harina', proveedorId: molinos.body.id, cantidad: 50 })).status).toBe(404)
+    const compra = await pedir<{ id: string }>(tk.admin, 'POST', '/compras', { proveedorId: molinos.body.id, items: [{ productoId: 'mp-harina', cantidad: 50, precioUnitario: 4500 }] })
+    expect(compra.status).toBe(200)
+    harina = (await pedir<LoteMP[]>(tk.admin, 'GET', '/lotes-mp')).body.find((l) => l.compraId === compra.body.id)!
+    expect(harina).toMatchObject({ codigo: 'MOL-261014-1', cantidad: 50, unidad: 'kg', bloqueado: false, disponible: true, descripcion: 'Harina · MOL-261014-1' })
     const disponibles = await pedir<LoteMP[]>(tk.chiperia, 'GET', '/lotes-mp?disponibles=1')
     expect(disponibles.body.map((l) => l.id)).toContain(harina.id)
   })
 
   it('E02 · las chipas registradas eligiendo ese lote quedan ligadas a la harina', async () => {
     const items = [{ productoId: CHIPA, cocinado: 200, guardado: 300, depositoId: 'frio' }]
-    expect((await pedir(tk.chiperia, 'POST', '/producciones', { turno: 'dia', items })).status).toBe(400)
+    expect((await pedir(tk.chiperia, 'POST', '/producciones', { turno: 'dia', items, lotesMP: [] })).status).toBe(400)
     const r = await pedir<Produccion>(tk.chiperia, 'POST', '/producciones', { turno: 'dia', items, lotesMP: [{ id: harina.id, cantidad: 1 }] })
     expect(r.status).toBe(200)
     chipas = r.body
@@ -432,9 +446,9 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
   })
 
   it('E04 · se guardan 200 chipas al horno y 300 al congelador', async () => {
-    expect(chipas.items).toEqual([{ productoId: CHIPA, productoNombre: 'Chipa tradicional', cocinado: 200, guardado: 300, depositoId: 'frio' }])
+    expect(chipas.items).toEqual([{ productoId: CHIPA, productoNombre: 'Chipa tradicional', cocinado: 200, guardado: 300, depositoId: 'frio', depositoVentaId: 'venta' }])
     const lotes = await pedir<LoteChipa[]>(tk.chiperia, 'GET', `/lotes-chipa?desde=${DIA}&hasta=${DIA}`)
-    expect(lotes.body.map((l) => [l.codigo, l.horno, l.congelador, l.stock])).toEqual([[lote, 200, 300, 300]])
+    expect(lotes.body.filter((l) => l.sector === 'chiperia').map((l) => [l.codigo, l.horno, l.congelador, l.stock])).toEqual([[lote, 200, 300, 300]])
   })
 
   it('E05 · enviar 100 chipas de ese lote indica el lote y el stock del lote baja a 200', async () => {
@@ -454,18 +468,18 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
   })
 
   it('E06 · la trazabilidad va de la harina al lote de chipa y la sucursal, y al revés', async () => {
-    const mp = await pedir<TrazabilidadMP>(tk.chiperia, 'GET', `/trazabilidad/mp/${harina.id}`)
+    const mp = await pedir<TrazabilidadMP>(tk.admin, 'GET', `/trazabilidad/mp/${harina.id}`)
     expect(mp.body.lotesChipa.map((l) => l.codigo)).toEqual([lote])
     expect(mp.body.envios.map((m) => [m.sucursalNombre, m.lote, m.cantidad])).toEqual([['Sucursal San Lorenzo', lote, -100]])
 
     // Desde la sucursal: solo los envíos de Chipería (el de empanadas no), sus lotes y la harina.
-    const suc = await pedir<TrazabilidadSucursal>(tk.chiperia, 'GET', `/trazabilidad/sucursal/${sanLorenzo.id}?desde=${DIA}&hasta=${DIA}`)
+    const suc = await pedir<TrazabilidadSucursal>(tk.admin, 'GET', `/trazabilidad/sucursal/${sanLorenzo.id}?desde=${DIA}&hasta=${DIA}`)
     expect(suc.body.envios.map((m) => m.id)).toEqual([envioChipas.movimientos[0].id])
     expect(suc.body.lotesChipa.map((l) => l.codigo)).toEqual([lote])
     expect(suc.body.lotesMP.map((l) => l.id)).toEqual([harina.id])
 
     // Desde el código del lote (escrito en minúsculas), hacia los dos lados.
-    const lc = await pedir<TrazabilidadLote>(tk.chiperia, 'GET', `/trazabilidad/lote/${lote.toLowerCase()}`)
+    const lc = await pedir<TrazabilidadLote>(tk.admin, 'GET', `/trazabilidad/lote/${lote.toLowerCase()}`)
     expect(lc.body.lote.lotesMP.map((x) => x.id)).toEqual([harina.id])
     expect(lc.body.produccion!.id).toBe(chipas.id)
     expect(lc.body.envios.map((m) => m.sucursalId)).toEqual([sanLorenzo.id])
@@ -604,25 +618,34 @@ describe('Anexo: planilla de comprobación de la entrega', () => {
     // Stock por depósito: lo del horno quedó en Venta frente (todavía no hubo ventas de caja).
     expect(rep.stock.map((f) => [f.sector, f.productoNombre, f.total, f.porDeposito])).toEqual([
       ['chiperia', 'Chipa tradicional', 400, { frio: 200, venta: 200 }],
+      // La harina del lote MOL-261014-1 (50 kg) menos el kilo que usó la amasada.
+      ['chiperia', 'Harina', 49, { materia_prima: 49 }],
       ['panaderia', 'Pan felipe', 40, { venta: 40 }],
+      // Lo usado en las dos cargas sin lotes (la materia prima que agrega tests/ayuda.ts).
+      ['panaderia', 'Materia prima de prueba', -2, { materia_prima: -2 }],
       ['cocina', 'Croquete de carne', 20, { frio: 20 }],
       ['cocina', 'Empanada frita (carne)', 35, { frio: 2, venta: 33 }],
       ['cocina', 'Marinera de carne', 14, { venta: 14 }],
       ['cocina', 'Hamburguesa casera', 3, { venta: 3 }],
     ])
-    expect(rep.depositos.map((d) => d.id)).toEqual(['venta', 'comedor', 'frio', 'materia_prima'])
+    expect(rep.depositos.map((d) => d.id)).toEqual(['venta', 'comedor', 'd1', 'd2', 'd3', 'd4', 'frio', 'c2', 'materia_prima'])
     expect(rep.envios.map((f) => [f.sucursalNombre, f.productoNombre, f.cantidad])).toEqual([
       ['Sucursal San Lorenzo', 'Chipa tradicional', 100],
       ['Sucursal San Lorenzo', 'Empanada frita (carne)', 2],
     ])
     expect(rep.salidas.map((f) => [f.sector, f.tipo, f.cantidad])).toEqual([
       ['chiperia', 'envio', 100],
+      ['chiperia', 'produccion', 1], // el kilo de harina del lote MOL-261014-1
+      ['panaderia', 'produccion', 2],
       ['cocina', 'salida_venta', 3],
       ['cocina', 'envio', 2],
       ['cocina', 'merma', 1],
     ])
-    expect(rep.lotesChipa.map((l) => [l.codigo, l.horno, l.congelador, l.stock, l.lotesMP.map((m) => m.descripcion)])).toEqual([
+    // Panadería también hace lotes (PN) desde el 2026-12-18.
+    expect(rep.lotesChipa.map((l) => [l.codigo, l.horno, l.congelador, l.stock, l.lotesMP.map((m) => m.descripcion)])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0])))).toEqual([
       [lote, 200, 300, 200, [harina.descripcion]],
+      ['PN-261014-1', 40, 0, 0, []],
     ])
     expect(rep.totales).toMatchObject({
       cargasProduccion: 3, unidadesCocinadas: 287, unidadesGuardadas: 308, unidadesEnviadas: 102,

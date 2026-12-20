@@ -1,14 +1,13 @@
 // A01: entrar con usuario y contraseña; cambiar la propia contraseña.
 import { Hono } from 'hono'
-import type { RespuestaLogin } from '../../shared/tipos'
+import { TEMAS, type RespuestaLogin } from '../../shared/tipos'
 import { CLAVE_MINIMA, HASH_DE_RELLENO, hashClave, verificarClave } from '../clave'
 import { ejecutar, una } from '../db'
 import type { Entorno } from '../entorno'
 import { ErrorApi, invalido, prohibido } from '../errores'
-import { aUsuario, COLUMNAS_USUARIO, type FilaUsuario } from '../mapeo'
-import { cerrarSesion, cerrarSesionesDe, conSesion, crearSesion, MINUTOS_SUPER, tokenDe } from '../sesion'
-import { sha256 } from '../clave'
-import { cuerpo, texto } from '../validar'
+import { aUsuario, cambiaSuClave, COLUMNAS_USUARIO, type FilaUsuario } from '../mapeo'
+import { cerrarSesion, cerrarSesionesDe, conSesion, crearSesion, tokenDe } from '../sesion'
+import { cuerpo, opcion, texto } from '../validar'
 
 export const rutasAuth = new Hono<Entorno>()
 
@@ -24,34 +23,26 @@ rutasAuth.post('/login', async (c) => {
   const ok = (await verificarClave(clave, fila?.clave_hash ?? HASH_DE_RELLENO)) && !!fila
   if (!fila || !ok) throw new ErrorApi(401, 'credenciales', 'Usuario o contraseña incorrectos.')
   if (!fila.activo) throw new ErrorApi(403, 'usuario_inactivo', 'Este usuario está desactivado. Hablá con el administrador.')
+  const u = aUsuario(fila)
+  if ((u.rol === 'productor' && !u.sectores.length) || (u.rol === 'vendedor' && !u.puntos.length)) {
+    throw new ErrorApi(403, 'sin_alcance', `Tu usuario no tiene ${u.rol === 'productor' ? 'ningún sector' : 'ninguna caja'} asignad${u.rol === 'productor' ? 'o' : 'a'}. Hablá con el administrador.`)
+  }
   const token = await crearSesion(c.env.DB, fila.id)
-  return c.json<RespuestaLogin>({ token, usuario: aUsuario(fila) })
+  return c.json<RespuestaLogin>({ token, usuario: u })
 })
 
 rutasAuth.use('/yo', conSesion)
 rutasAuth.get('/yo', async (c) => {
   const fila = await una<FilaUsuario>(c.env.DB, `SELECT ${COLUMNAS_USUARIO} FROM usuarios WHERE id = ?`, c.get('usuario').id)
-  return c.json({ ...aUsuario(fila!), superHasta: c.get('usuario').superHasta })
+  return c.json(aUsuario(fila!))
 })
 
-// Modo super-administrador: el administrador lo activa con su contraseña, por MINUTOS_SUPER minutos, solo en esta sesión.
-rutasAuth.use('/super', conSesion)
-rutasAuth.post('/super', async (c) => {
-  const u = c.get('usuario')
-  if (u.rol !== 'admin') throw prohibido('Solo un administrador puede activar el modo super-administrador.')
-  const b = await cuerpo(c)
-  const clave = texto(b.clave, 'tu contraseña', { max: 200, recortar: false })
-  const fila = await una<{ clave_hash: string }>(c.env.DB, 'SELECT clave_hash FROM usuarios WHERE id = ?', u.id)
-  if (!fila || !(await verificarClave(clave, fila.clave_hash))) throw invalido('La contraseña no es correcta.')
-  const superHasta = new Date(Date.now() + MINUTOS_SUPER * 60_000).toISOString()
-  await ejecutar(c.env.DB, 'UPDATE sesiones SET super_hasta = ? WHERE token_hash = ?', superHasta, await sha256(tokenDe(c)!))
-  return c.json({ superHasta })
-})
-
-rutasAuth.use('/super/salir', conSesion)
-rutasAuth.post('/super/salir', async (c) => {
-  await ejecutar(c.env.DB, 'UPDATE sesiones SET super_hasta = NULL WHERE token_hash = ?', await sha256(tokenDe(c)!))
-  return c.json({ superHasta: null })
+// El aspecto se guarda en la cuenta y no solo en el navegador (Mati, 2026-12-20): cualquier usuario cambia el suyo.
+rutasAuth.use('/tema', conSesion)
+rutasAuth.put('/tema', async (c) => {
+  const tema = opcion((await cuerpo(c)).tema, TEMAS, 'el aspecto')
+  await ejecutar(c.env.DB, 'UPDATE usuarios SET tema = ? WHERE id = ?', tema, c.get('usuario').id)
+  return c.json({ tema })
 })
 
 rutasAuth.use('/logout', conSesion)
@@ -64,8 +55,8 @@ rutasAuth.use('/clave', conSesion)
 rutasAuth.post('/clave', async (c) => {
   const b = await cuerpo(c)
   const u = c.get('usuario')
-  // Solo el administrador cambia contraseñas; a los operadores se las pone y restablece él (Usuarios).
-  if (u.rol !== 'admin') throw prohibido('Tu contraseña la cambia el administrador.')
+  // Solo dev y administrador cambian su contraseña; a los demás se las pone y restablece el administrador (Usuarios).
+  if (!cambiaSuClave(u.rol)) throw prohibido('Tu contraseña la cambia el administrador.')
   const actual = texto(b.actual, 'la contraseña actual', { max: 200, recortar: false })
   // Sin recortar: la nueva se valida como se va a guardar. Los espacios de los bordes se rechazan antes del largo.
   const nueva = texto(b.nueva, 'la contraseña nueva', { min: 0, max: 200, recortar: false })

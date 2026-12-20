@@ -5,9 +5,6 @@ import { diaPY, sumarDias } from '../src/shared/hora'
 import type { LoteMP, Produccion, Producto, Reporte, StockFila } from '../src/shared/tipos'
 import { nuevaPrueba, type Prueba } from './ayuda'
 
-const MIGRACIONES = import.meta.glob<string>('../migrations/*.sql', { query: '?raw', import: 'default', eager: true })
-const MIGRACION_0027 = Object.entries(MIGRACIONES).find(([n]) => n.includes('0027_'))![1]
-
 async function escenario() {
   const p = await nuevaPrueba()
   const admin = await p.entrar('admin')
@@ -51,16 +48,13 @@ describe('C1: compra de materia prima con decimales', () => {
 })
 
 describe('C2: un solo número para la materia prima', () => {
-  it('compra + lote cargado a mano − amasada: Lotes, Depósitos y Reportes coinciden', async () => {
-    const { p, admin, queso, vence } = await escenario()
+  it('dos compras − amasada: Lotes, Depósitos y Reportes coinciden', async () => {
+    const { p, admin, queso } = await escenario()
+    await p.pedir(admin, 'PATCH', '/categorias/cat-materia-prima', { sectores: ['chiperia'] })
     const chiperia = await p.entrar('chiperia')
-    expect((await comprar(p, chiperia, [{ productoId: queso.id, cantidad: 40.5, precioUnitario: 30000, lote: 'Q-1', vencimiento: vence }])).status).toBe(200)
-    // Lote cargado a mano con el nombre del producto (sin importar mayúsculas): queda atado al producto y suma.
-    const aMano = await p.pedir<LoteMP>(chiperia, 'POST', '/lotes-mp', {
-      insumo: ' queso paraguay ', proveedor: 'Lácteos San Juan', numeroLote: 'SJ-8', fechaIngreso: diaPY(), cantidad: 20, vencimiento: vence,
-    })
-    expect(aMano.status).toBe(200)
-    expect(aMano.body).toMatchObject({ insumo: 'Queso Paraguay', productoId: queso.id, unidad: 'kg' })
+    expect((await comprar(p, chiperia, [{ productoId: queso.id, cantidad: 40.5, precioUnitario: 30000, }])).status).toBe(200)
+    // Otra factura: otro lote del mismo producto, que suma al mismo stock.
+    expect((await comprar(p, admin, [{ productoId: queso.id, cantidad: 20, precioUnitario: 30000 }])).status).toBe(200)
     expect(await tresNumeros(p, admin, queso.id)).toEqual({ deposito: 60.5, enReporte: 60.5, enLotes: 60.5 })
 
     // La amasada usa de los dos lotes.
@@ -72,35 +66,11 @@ describe('C2: un solo número para la materia prima', () => {
     expect(await tresNumeros(p, admin, queso.id)).toEqual({ deposito: 55.5, enReporte: 55.5, enLotes: 55.5 })
   })
 
-  it('un insumo que no es un producto queda solo para trazabilidad (no toca el stock)', async () => {
-    const { p } = await escenario()
+  it('no hay lotes a mano: sin factura de compra no entra materia prima (Mati, 2026-12-20)', async () => {
+    const { p, queso } = await escenario()
     const chiperia = await p.entrar('chiperia')
-    const r = await p.pedir<LoteMP>(chiperia, 'POST', '/lotes-mp', {
-      insumo: 'Grasa', proveedor: 'X', fechaIngreso: diaPY(), cantidad: 5, vencimiento: sumarDias(diaPY(), 5),
-    })
-    expect(r.status).toBe(200)
-    expect(r.body.productoId).toBeNull()
+    const r = await p.pedir(chiperia, 'POST', '/lotes-mp', { productoId: queso.id, proveedorId: null, cantidad: 5 })
+    expect(r.status).toBe(404)
     expect(await p.sql("SELECT COUNT(*) AS n FROM movimientos WHERE deposito_id = 'materia_prima'")).toEqual([{ n: 0 }])
-  })
-
-  it('la migración 0027 suma al stock los lotes cargados a mano antes, menos lo que ya usaron', async () => {
-    const { p, admin, queso, vence } = await escenario()
-    const chiperia = await p.entrar('chiperia')
-    // Un lote viejo, sin producto (como quedaban antes), usado en una amasada.
-    await p.sql(`INSERT INTO lotes_mp (id, insumo, proveedor, numero_lote, fecha_ingreso, cantidad, unidad, vencimiento, bloqueado, usuario_id, creado_en)
-                 VALUES ('mp-viejo', 'Queso Paraguay', 'Tatiana', 'V-1', ?, 120, 'kg', ?, 0, 'usr-chiperia', ?)`, diaPY(), vence, new Date().toISOString())
-    const prod = await p.pedir<Produccion>(chiperia, 'POST', '/producciones', {
-      turno: 'dia', lotesMP: [{ id: 'mp-viejo', cantidad: 40.5 }], items: [{ productoId: 'prod-chiperia-01', cocinado: 100, guardado: 0 }],
-    })
-    expect(prod.status).toBe(200)
-    expect(await tresNumeros(p, admin, queso.id)).toEqual({ deposito: 0, enReporte: 0, enLotes: 0 })
-
-    p.d1.db.exec(MIGRACION_0027)
-    expect(await tresNumeros(p, admin, queso.id)).toEqual({ deposito: 79.5, enReporte: 79.5, enLotes: 79.5 })
-    expect(await p.sql("SELECT producto_id FROM lotes_mp WHERE id = 'mp-viejo'")).toEqual([{ producto_id: queso.id }])
-    expect(await p.sql("SELECT nombre FROM depositos WHERE id = 'materia_prima'")).toEqual([{ nombre: 'Materia prima' }])
-    // Correrla otra vez no duplica nada.
-    p.d1.db.exec(MIGRACION_0027)
-    expect((await tresNumeros(p, admin, queso.id)).deposito).toBe(79.5)
   })
 })

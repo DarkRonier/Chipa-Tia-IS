@@ -1,13 +1,25 @@
 // Pantalla de productos: filtro, páginas de 10 y exportación a CSV.
 import { describe, expect, it } from 'vitest'
 import {
-  aCSV, botonesPagina, ENCABEZADOS_EXPORTACION, filasExportacion, filtrarProductos, FILTRO_VACIO, hayFiltro, paginar, textoSectores, type Nombres,
+  buscarEnCaja, productoConCodigo, aCSV, botonesPagina, ENCABEZADOS_EXPORTACION, filasExportacion, filtrarProductos, FILTRO_VACIO, hayFiltro, paginar, textoSectores, type Nombres,
 } from '../src/cliente/productos'
 import type { Producto } from '../src/shared/tipos'
 
+it('el código exacto gana a los nombres y prefijos, y la edición excluye el mismo producto', () => {
+  const a = prod('Uno', { codigo: '001Ab' })
+  const b = prod('Otro 001Ab', { codigo: '001Ab2' })
+  expect(buscarEnCaja([b, a], ' 001ab\r')).toEqual([a])
+  expect(buscarEnCaja([b, a], 'otro')).toEqual([b])
+  expect(buscarEnCaja([a, { ...b, codigo: '001ab' }], '001Ab')).toEqual([])
+  expect(buscarEnCaja([b, a], '')).toEqual([b, a])
+  expect(productoConCodigo([a, b], '001AB', a.id)).toBeUndefined()
+  expect(productoConCodigo([a, b], '001ab', b.id)).toBe(a)
+  expect(productoConCodigo([prod('Sin código')], '  ')).toBeUndefined()
+})
+
 const base: Producto = {
   id: '', sector: 'chiperia', nombre: '', unidad: 'unidades', activo: true,
-  categoriaId: null, subcategoria: '', sinStock: false, precioVenta: null, iva: 10, codigo: '', tipo: 'elaborado',
+  categoriaId: null, subcategoria: '', sinStock: false, precioVenta: null, precioComedor: null, imagen: null, iva: 10, codigo: '', tipo: 'elaborado',
 }
 const prod = (id: string, cambios: Partial<Producto> = {}): Producto => ({ ...base, id, nombre: id, ...cambios })
 
@@ -87,7 +99,7 @@ describe('exportación', () => {
   it('una fila por producto con todas las columnas', () => {
     const filas = filasExportacion(lista.slice(0, 3), nombres)
     expect(filas.every((f) => f.length === ENCABEZADOS_EXPORTACION.length)).toBe(true)
-    expect(filas[2]).toEqual(['Coca-Cola 500 ml', '', 'Cocina y buffet', 'Venta directa', 'Bebidas', 'Gaseosas', 'unidades', 'Con stock', 'Gs. 8.000', 'IVA 10 %', 'Activo'])
+    expect(filas[2]).toEqual(['Coca-Cola 500 ml', '', 'Cocina y buffet', 'Venta directa', 'Bebidas', 'Gaseosas', 'unidades', 'Con stock', 'Gs. 8.000', '', 'IVA 10 %', 'Activo'])
     expect(filas[1][8]).toBe('')
   })
 

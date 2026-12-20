@@ -1,19 +1,29 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { esVistaDeSector, menuDe, SIGLA_SECTOR } from '../cliente/menu'
-import { useSectores } from '../cliente/catalogo'
+import { nombreRol as nombreDelRol, usePuntos, useSectores } from '../cliente/catalogo'
 import { useSesion, useUsuario } from '../cliente/sesion'
+import { fijarSectorPedido } from '../cliente/api'
 import { Icono } from './Iconos'
-import { NOMBRE_ROL_GENERAL, sectorDeRol, veTodosLosSectores } from '../shared/permisos'
+import { NOMBRE_ROL, veTodosLosSectores } from '../shared/permisos'
 import { SECTOR_IDS, type Sector, type SectorId } from '../shared/tipos'
 import '../styles/lateral.css'
 
-const SectorActivo = createContext<Sector>({ id: 'chiperia', nombre: 'Chipería', conLotes: true })
+const SectorActivo = createContext<Sector>({ id: 'chiperia', nombre: 'Chipería', conLotes: true, prefijoLote: 'CH' })
 const ElegirSector = createContext<(s: SectorId) => void>(() => undefined)
 
-/** Sector que se está mirando: el propio para un operador; el elegido en el menú o en cada pantalla para el administrador y el supervisor. */
+/**
+ * Sector que se está mirando: para un productor, en el que trabaja (uno de los suyos, el elegido en el menú si tiene
+ * varios); para el administrador y el supervisor, el elegido en el menú o en cada pantalla.
+ */
 export const useSector = () => useContext(SectorActivo).id
 export const useSectorActivo = () => useContext(SectorActivo)
+/** El sector en el que trabaja el productor; null para los demás roles (que no tienen sector propio). */
+export function useMiSector(): SectorId | null {
+  const u = useUsuario()
+  const id = useSector()
+  return u.rol === 'productor' ? id : null
+}
 /** Cambia el sector elegido (administrador y supervisor); para un operador no hace nada. */
 export const useElegirSector = () => useContext(ElegirSector)
 
@@ -37,20 +47,24 @@ function leerPlegado(): boolean {
   }
 }
 
-const NOMBRE_ROL: Record<string, string> = { ...NOMBRE_ROL_GENERAL }
-
 export default function Layout() {
   const usuario = useUsuario()
   const { salir } = useSesion()
   const sectores = useSectores()
-  // Administrador y supervisor miran todos los sectores y eligen cuál en el menú; el cajero no tiene sector.
-  const general = veTodosLosSectores(usuario.rol)
-  const propio = sectorDeRol(usuario.rol)
+  const puntos = usePuntos()
+  // Dev, administrador y supervisor miran todos los sectores y eligen cuál en el menú. El productor trabaja en los suyos
+  // (si tiene varios, elige en el menú); el vendedor no tiene sector.
+  const general = veTodosLosSectores(usuario)
+  const productor = usuario.rol === 'productor'
   const { pathname, search } = useLocation()
   const [elegido, setElegido] = useState<SectorId>(leerElegido)
-  const id: SectorId = propio ?? elegido
-  const sector: Sector = sectores.lista.find((s) => s.id === id) ?? { id, nombre: '', conLotes: id === 'chiperia' }
-  const grupos = menuDe(usuario.rol, sector.conLotes, sectores.lista)
+  const id: SectorId = productor ? (usuario.sectores.includes(elegido) ? elegido : usuario.sectores[0]) : elegido
+  const propio = productor ? id : null
+  // Cada pedido a la API dice en qué sector trabaja el productor (se fija antes de que las pantallas pidan nada).
+  fijarSectorPedido(propio)
+  const sector: Sector = sectores.lista.find((s) => s.id === id) ?? { id, nombre: '', conLotes: id !== 'cocina', prefijoLote: null }
+  const misSectores = productor ? sectores.lista.filter((s) => usuario.sectores.includes(s.id)) : sectores.lista
+  const grupos = menuDe(usuario, sector.conLotes, misSectores)
   const enVistaDeSector = esVistaDeSector(pathname)
   const verActual = new URLSearchParams(search).get('ver') ?? ''
 
@@ -101,7 +115,8 @@ export default function Layout() {
   const cerrar = () => setAbierto(false)
 
   const elegir = (s: SectorId) => {
-    if (!general || s === elegido) return
+    const puedeElegir = general || (productor && usuario.sectores.length > 1 && usuario.sectores.includes(s))
+    if (!puedeElegir || s === id) return
     setElegido(s)
     try {
       sessionStorage.setItem(CLAVE_ELEGIDO, s)
@@ -110,7 +125,8 @@ export default function Layout() {
     }
   }
 
-  const nombreRol = propio ? sector.nombre : NOMBRE_ROL[usuario.rol] ?? ''
+  // Un vendedor de una sola caja la lleva en el nombre («Vendedor · Comedor 1»); con varias, la elige arriba en Caja.
+  const nombreRol = propio ? sector.nombre : usuario.rol === 'vendedor' && usuario.puntos.length === 1 ? nombreDelRol(usuario, sectores.nombre, puntos.nombre) : NOMBRE_ROL[usuario.rol] ?? ''
   const iniciales = (texto: string) => texto.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase()
   const logo = <img className="logo" src="./logo.png" alt="Chipa Tía, ir al inicio" width="50" height="40" />
 
@@ -229,7 +245,8 @@ export default function Layout() {
         </aside>
 
         <main className="contenido" inert={abierto}>
-          <Outlet />
+          {/* Al cambiar de sector, el productor vuelve a abrir la pantalla con los datos del sector nuevo. */}
+          <Outlet key={propio ?? ''} />
         </main>
       </div>
     </ElegirSector.Provider>
@@ -246,10 +263,13 @@ export function SelectorSector({ todos }: { todos?: { activo: boolean; cambiar: 
   const sectores = useSectores()
   const actual = useSector()
   const elegir = useElegirSector()
-  if (!veTodosLosSectores(usuario.rol) || !sectores.lista.length) return null
+  // El productor con varios sectores también elige, entre los suyos.
+  const lista = usuario.rol === 'productor' ? sectores.lista.filter((s) => usuario.sectores.includes(s.id)) : sectores.lista
+  const elige = veTodosLosSectores(usuario) || (usuario.rol === 'productor' && lista.length > 1)
+  if (!elige || !lista.length) return null
   return (
     <div className="segmentado chico selector-sector" role="group" aria-label="Sector">
-      {sectores.lista.map((s) => {
+      {lista.map((s) => {
         const activo = !todos?.activo && s.id === actual
         return (
           <button
@@ -260,7 +280,7 @@ export function SelectorSector({ todos }: { todos?: { activo: boolean; cambiar: 
           </button>
         )
       })}
-      {todos && (
+      {todos && veTodosLosSectores(usuario) && (
         <button type="button" aria-pressed={todos.activo} className={todos.activo ? 'activo' : ''} onClick={() => todos.cambiar(true)}>
           Todos los sectores
         </button>

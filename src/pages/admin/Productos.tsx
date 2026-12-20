@@ -5,12 +5,14 @@
 // Los productos no tienen campos de stock: el stock se lleva por depósito (pantalla Stock).
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import Paginacion from '../../components/Paginacion'
-import { patch, post } from '../../cliente/api'
+import { api, patch, post, put } from '../../cliente/api'
+import { achicarFoto } from '../../cliente/foto'
+import ImagenProducto, { SinFoto } from '../../components/ImagenProducto'
 import { useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { nombreSeguro, imprimir } from '../../cliente/imprimir'
 import {
-  aCSV, descargarTexto, ENCABEZADOS_EXPORTACION, filasExportacion, filtrarProductos, FILTRO_VACIO, hayFiltro, paginar,
+  aCSV, descargarTexto, ENCABEZADOS_EXPORTACION, filasExportacion, filtrarProductos, FILTRO_VACIO, hayFiltro, paginar, productoConCodigo,
   TIPO_CORTO, textoSectores, type EstadoFiltro, type FiltroProductos, type Nombres,
 } from '../../cliente/productos'
 import BotonIcono, { Acciones } from '../../components/BotonIcono'
@@ -26,6 +28,7 @@ import {
   CATEGORIA_MATERIA_PRIMA, IVAS, NOMBRE_IVA, NOMBRE_TIPO_PRODUCTO, TIPOS_PRODUCTO, type Categoria, type Iva, type Producto, type Sector, type SectorId, type TipoProducto,
 } from '../../shared/tipos'
 import '../../styles/compras.css'
+import '../../styles/controles.css'
 import '../../styles/productos.css'
 
 /** Pantalla propia de Productos (antes era una pestaña de Catálogos; Mati la independizó el 2026-11-21). */
@@ -96,7 +99,7 @@ export default function Productos() {
                   <thead>
                     <tr>
                       <th>Producto</th><th>Sector</th><th>Tipo</th><th>Categoría</th>
-                      <th className="num">Precio de venta</th><th>Estado</th>
+                      <th className="num">Precio frente</th><th className="num">Precio comedor</th><th>Estado</th>
                       <th className="acciones"><span className="solo-lector">Acciones</span></th>
                     </tr>
                   </thead>
@@ -147,8 +150,8 @@ export default function Productos() {
 }
 
 /** En el PDF van las columnas que entran en una hoja A4 (el CSV lleva todas). */
-// En el PDF no entran todas: sin «Tipo» ni «Stock», para que quepa en una hoja apaisada.
-const COLUMNAS_PDF = [0, 1, 2, 4, 5, 6, 8, 9, 10]
+// En el PDF no entran todas: sin «Tipo», «Unidad» ni «Stock», para que quepa en una hoja apaisada.
+const COLUMNAS_PDF = [0, 1, 2, 4, 5, 8, 9, 10, 11]
 const ENCABEZADOS_PDF = COLUMNAS_PDF.map((i) => ENCABEZADOS_EXPORTACION[i])
 
 // ---------- Filtro ----------
@@ -227,7 +230,7 @@ function MenuDescarga({ cantidad, conFiltro, alPDF, alCSV }: { cantidad: number;
   const elegir = (f: () => void) => { setAbierto(false); f() }
   return (
     <div className="prod-descarga" ref={caja}>
-      <BotonIcono icono="descargar" texto="Descargar la lista de productos" presionado={abierto} disabled={!cantidad}
+      <BotonIcono icono="descargar" texto="Descargar la lista de productos" palabra="Descargar" presionado={abierto} disabled={!cantidad}
         aria-haspopup="menu" aria-expanded={abierto} onClick={() => setAbierto(!abierto)} />
       {abierto && (
         <div className="prod-menu" role="menu">
@@ -250,6 +253,8 @@ function MenuDescarga({ cantidad, conFiltro, alPDF, alCSV }: { cantidad: number;
 
 function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres; alEditar: () => void }) {
   const activar = useAccion((activo: boolean) => patch<Producto>(`/productos/${p.id}`, { activo }))
+  // M12: desactivar pide confirmación (deja de aparecer en la caja y en compras); activar va directo.
+  const [confirmando, setConfirmando] = useState(false)
   const nada = <span className="suave">—</span>
   const categoria = nombres.categoria(p.categoriaId)
   return (
@@ -267,21 +272,39 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
         <td data-etiqueta="Sector" title={p.tipo === 'elaborado' ? 'Lo elabora' : 'Lo compran y usan (según su categoría)'}>{textoSectores(p, nombres)}</td>
         <td data-etiqueta="Tipo" className="sin-cortar"><span className={`prod-tipo tipo-${p.tipo}`}>{TIPO_CORTO[p.tipo]}</span></td>
         <td data-etiqueta="Categoría" className={categoria ? undefined : 'vacia'}>{categoria || nada}</td>
-        <td data-etiqueta="Precio de venta" className="num">{p.precioVenta === null ? <span className="suave">No se vende</span> : gs(p.precioVenta)}</td>
+        <td data-etiqueta="Precio frente" className="num">{p.precioVenta === null ? <span className="suave">No se vende</span> : gs(p.precioVenta)}</td>
+        <td data-etiqueta="Precio comedor" className="num">{p.precioComedor === null ? <span className="suave">No se vende</span> : gs(p.precioComedor)}</td>
         <td data-etiqueta="Estado">
           {p.activo ? <span className="prod-estado activo">Activo</span> : <span className="prod-estado">Desactivado</span>}
         </td>
         <td className="acciones">
           <Acciones>
-            <BotonIcono icono="editar" texto={`Editar ${p.nombre}`} onClick={alEditar} />
+            <BotonIcono icono="editar" texto={`Editar ${p.nombre}`} palabra="Editar" onClick={alEditar} />
             <BotonIcono
-              icono={p.activo ? 'desactivar' : 'activar'} texto={`${p.activo ? 'Desactivar' : 'Activar'} ${p.nombre}`}
-              tono={p.activo ? 'peligro' : 'positivo'} disabled={activar.enviando} onClick={() => void activar.ejecutar(!p.activo)}
+              icono={p.activo ? 'desactivar' : 'activar'} texto={`${p.activo ? 'Desactivar' : 'Activar'} ${p.nombre}`} palabra={p.activo ? 'Desactivar' : 'Activar'}
+              tono={p.activo ? 'peligro' : 'positivo'} disabled={activar.enviando}
+              onClick={() => { activar.limpiarError(); if (p.activo) setConfirmando(true); else void activar.ejecutar(true) }}
             />
           </Acciones>
+          {confirmando && (
+            <Modal titulo="Desactivar producto" alCerrar={() => { if (!activar.enviando) setConfirmando(false) }}>
+              <p><strong>¿Desactivar «{p.nombre}»?</strong> Deja de aparecer en la caja y en compras.</p>
+              <p className="suave chico">No se borra nada: lo vendido y su stock quedan, y lo podés volver a activar cuando quieras.</p>
+              <Aviso>{activar.error}</Aviso>
+              <div className="fila-acciones">
+                <button
+                  type="button" className="btn-primario peligro" disabled={activar.enviando}
+                  onClick={() => void activar.ejecutar(false).then((r) => { if (r) setConfirmando(false) })}
+                >
+                  {activar.enviando ? 'Desactivando…' : 'Sí, desactivar'}
+                </button>
+                <button type="button" className="btn-secundario" disabled={activar.enviando} onClick={() => setConfirmando(false)}>Cancelar</button>
+              </div>
+            </Modal>
+          )}
         </td>
       </tr>
-      {activar.error && (
+      {activar.error && !confirmando && (
         <tr className="fila-detalle"><td colSpan={7}><Aviso>{activar.error}</Aviso></td></tr>
       )}
     </>
@@ -303,6 +326,7 @@ interface Datos {
   unidad: string
   sinStock: boolean
   precioVenta: string
+  precioComedor: string
   iva: Iva
 }
 
@@ -320,6 +344,7 @@ const datosDe = (p: Producto): Datos => ({
   unidad: p.unidad,
   sinStock: p.sinStock,
   precioVenta: p.precioVenta === null ? '' : miles(p.precioVenta),
+  precioComedor: p.precioComedor === null ? '' : miles(p.precioComedor),
   iva: p.iva,
 })
 
@@ -334,6 +359,7 @@ function cuerpo(d: Datos) {
     unidad: d.unidad.trim() || 'unidades',
     sinStock: d.sinStock,
     precioVenta: d.precioVenta.trim() || null,
+    precioComedor: d.precioComedor.trim() || null,
     iva: d.iva,
   }
 }
@@ -342,7 +368,7 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
   modo: Modo
   categorias: Categoria[]
   sectores: Sector[]
-  /** Para sugerir las subcategorías que ya se usan en la categoría elegida (ej.: «Minutas» en Chipas y bocaditos). */
+  /** Para sugerir las subcategorías que ya se usan en la categoría elegida (ej.: «Gaseosas» en Bebidas). */
   productos: Producto[]
   alCerrar: () => void
   alGuardar: (mensaje: string) => void
@@ -353,7 +379,7 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
   const original = modo.tipo === 'editar' ? modo.producto : null
   const [d, setD] = useState<Datos>(() => original ? datosDe(original) : {
     sector: sectorArriba, conLote: false, nombre: '', codigo: '', tipo: 'elaborado', categoriaId: categorias.find((k) => k.sistema)?.id ?? '',
-    subcategoria: '', unidad: 'unidades', sinStock: false, precioVenta: '', iva: 10,
+    subcategoria: '', unidad: 'unidades', sinStock: false, precioVenta: '', precioComedor: '', iva: 10,
   })
   const set = (c: Partial<Datos>) => setD((x) => ({ ...x, ...c }))
   // En un producto nuevo, la categoría acompaña al tipo: materia prima va a «Materia prima»; si deja de serlo, vuelve a
@@ -368,35 +394,58 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
   })
   const nombreSector = sectores.find((s) => s.id === d.sector)?.nombre ?? d.sector
   // Lo comprado no es de un sector: lo usan los que tienen habilitada su categoría. Por dentro el producto guarda un
-  // sector igual (el libro de stock lo pide): para la materia prima, uno con lotes si lleva lote de materia prima
-  // (Chipería) y uno sin lotes si no; para la venta directa, uno sin lotes.
+  // sector igual (el libro de stock lo pide): para la materia prima, uno con lotes (toda la materia prima entra con el
+  // lote del proveedor, Mati 2026-12-18; así Depósitos la muestra por lote); para la venta directa, uno sin lotes.
   const conLotes = sectores.find((s) => s.conLotes)?.id
   const sinLotes = sectores.find((s) => !s.conLotes)?.id
   const sectorAlGuardar = (x: Datos): SectorId => {
     if (x.tipo === 'elaborado') return x.sector
-    if (x.tipo === 'materia_prima' && x.conLote) return conLotes ?? x.sector
+    if (x.tipo === 'materia_prima') return conLotes ?? x.sector
     return sinLotes ?? x.sector
   }
-  const llevaLote = original ? !!sectores.find((s) => s.id === original.sector)?.conLotes : d.conLote
 
+  /** Foto: undefined = sin cambios; null = quitarla; texto = foto nueva ya achicada. */
+  const [foto, setFoto] = useState<string | null | undefined>(undefined)
+  const [errorFoto, setErrorFoto] = useState<string | null>(null)
+  const [achicando, setAchicando] = useState(false)
+  const elegirFoto = async (archivo: File | undefined) => {
+    if (!archivo) return
+    setErrorFoto(null)
+    setAchicando(true)
+    try {
+      setFoto(await achicarFoto(archivo, { ladoMaximo: 480, calidad: 0.7 }))
+    } catch (e) {
+      setErrorFoto(e instanceof Error ? e.message : 'No se pudo leer la foto. Probá con otra.')
+    } finally {
+      setAchicando(false)
+    }
+  }
+
+  const repetido = productoConCodigo(productos, d.codigo, original?.id)
   const guardar = useAccion(async () => {
     const nuevo = cuerpo(d)
-    if (!original) return post<Producto>('/productos', { sector: sectorAlGuardar(d), ...nuevo })
-    // Solo lo que cambió.
-    const antes = cuerpo(datosDe(original)) as Record<string, unknown>
-    const cambios = Object.fromEntries(Object.entries(nuevo).filter(([k, v]) => v !== antes[k]))
-    if (!Object.keys(cambios).length) return original
-    return patch<Producto>(`/productos/${original.id}`, cambios)
+    let p: Producto
+    if (!original) p = await post<Producto>('/productos', { sector: sectorAlGuardar(d), ...nuevo })
+    else {
+      // Solo lo que cambió.
+      const antes = cuerpo(datosDe(original)) as Record<string, unknown>
+      const cambios = Object.fromEntries(Object.entries(nuevo).filter(([k, v]) => v !== antes[k]))
+      p = Object.keys(cambios).length ? await patch<Producto>(`/productos/${original.id}`, cambios) : original
+    }
+    if (foto) p = await put<Producto>(`/productos/${p.id}/imagen`, { foto })
+    else if (foto === null && p.imagen) p = await api<Producto>(`/productos/${p.id}/imagen`, { metodo: 'DELETE' })
+    return p
   })
 
   const enviar = async (e: FormEvent) => {
     e.preventDefault()
+    if (repetido) return
     const p = await guardar.ejecutar()
     if (p) alGuardar(original ? `Se guardaron los cambios de «${p.nombre}».` : p.tipo === 'elaborado' ? `«${p.nombre}» agregado a ${nombreSector}.` : `«${p.nombre}» agregado.`)
   }
 
   const unidades = UNIDADES.includes(d.unidad) || !d.unidad ? UNIDADES : [...UNIDADES, d.unidad]
-  const seVende = d.precioVenta.trim() !== ''
+  const seVende = d.precioVenta.trim() !== '' || d.precioComedor.trim() !== ''
   const visibles = categorias.filter((k) => k.activo || k.id === d.categoriaId)
   const subcategorias = [...new Set(productos.filter((p) => p.categoriaId === d.categoriaId && p.subcategoria).map((p) => p.subcategoria))]
     .sort((a, b) => a.localeCompare(b, 'es'))
@@ -422,23 +471,17 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
               </select>
             </label>
           ))}
-          {d.tipo === 'materia_prima' && (original ? (
+          {d.tipo === 'materia_prima' && (
             <div className="campo">
               <span>Lote de materia prima</span>
-              <p className="prod-fijo" title="No se cambia después de crearla">{llevaLote ? 'Lleva lote' : 'Sin lote'}</p>
+              <p className="prod-fijo">Entra con el lote del proveedor (ej. LAC-261218-1)</p>
             </div>
-          ) : (
-            <label className="campo">
-              <span>Lote de materia prima</span>
-              <select value={d.conLote ? 'si' : 'no'} onChange={(e) => set({ conLote: e.target.value === 'si' })}>
-                <option value="si">Lleva lote (para la trazabilidad de Chipería)</option>
-                <option value="no">Sin lote</option>
-              </select>
-            </label>
-          ))}
+          )}
           <label className="campo">
             <span>Código <span className="opcional">opcional</span></span>
-            <input value={d.codigo} onChange={(e) => set({ codigo: e.target.value })} maxLength={30} />
+            <input value={d.codigo} onChange={(e) => { guardar.limpiarError(); set({ codigo: e.target.value }) }} maxLength={30}
+              aria-invalid={!!repetido} aria-describedby={repetido ? 'codigo-repetido' : undefined} />
+            {repetido && <span id="codigo-repetido" className="error chico" role="alert">Este código ya lo usa «{repetido.nombre}».</span>}
           </label>
           <label className="campo">
             <span>Tipo</span>
@@ -455,7 +498,7 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
           </label>
           <label className="campo">
             <span>Subcategoría <span className="opcional">opcional</span></span>
-            <input value={d.subcategoria} onChange={(e) => set({ subcategoria: e.target.value })} maxLength={60} placeholder="Ej.: minutas, gaseosas, tortas"
+            <input value={d.subcategoria} onChange={(e) => set({ subcategoria: e.target.value })} maxLength={60} placeholder="Ej.: gaseosas, tortas"
               list="prod-subcategorias" />
             <datalist id="prod-subcategorias">{subcategorias.map((x) => <option key={x} value={x} />)}</datalist>
           </label>
@@ -471,11 +514,36 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
         </div>
 
         <fieldset className="prod-grupo">
+          <legend>Foto</legend>
+          <div className="prod-foto">
+            {foto ? <img className="img-producto" src={foto} alt="Foto nueva" />
+              : foto === null || !original ? <SinFoto nombre={d.nombre || '?'} />
+                : <ImagenProducto id={original.id} nombre={d.nombre || original.nombre} imagen={original.imagen} />}
+            <div className="prod-foto-acciones">
+              <label className={achicando ? 'btn-secundario ctl-archivo apagado' : 'btn-secundario ctl-archivo'}>
+                {achicando ? 'Preparando…' : foto || (foto === undefined && original?.imagen) ? 'Cambiar foto' : 'Elegir foto'}
+                <input type="file" accept="image/*" className="ctl-oculto" disabled={achicando}
+                  onChange={(e) => { const a = e.target.files?.[0]; e.target.value = ''; void elegirFoto(a) }} />
+              </label>
+              {(foto || (foto === undefined && original?.imagen)) && (
+                <button type="button" className="btn-discreto" onClick={() => setFoto(null)}>Quitar foto</button>
+              )}
+              <p className="pista-campo">Se ve en Producción, con el nombre abajo. Sin foto, se muestran las iniciales.</p>
+              {errorFoto && <p className="error chico">{errorFoto}</p>}
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset className="prod-grupo">
           <legend>Venta en caja</legend>
           <div className="prod-form-grilla">
             <label className="campo">
-              <span>Precio de venta en Gs.</span>
-              <input value={d.precioVenta} inputMode="numeric" disabled={!ponePrecio} onChange={(e) => set({ precioVenta: e.target.value })} maxLength={15} placeholder="Vacío = no se vende" />
+              <span>Precio frente (Gs.)</span>
+              <input value={d.precioVenta} inputMode="numeric" disabled={!ponePrecio} onChange={(e) => set({ precioVenta: e.target.value })} maxLength={15} placeholder="Vacío = el frente no lo vende" />
+            </label>
+            <label className="campo">
+              <span>Precio comedor (Gs.)</span>
+              <input value={d.precioComedor} inputMode="numeric" disabled={!ponePrecio} onChange={(e) => set({ precioComedor: e.target.value })} maxLength={15} placeholder="Vacío = el comedor no lo vende" />
             </label>
             <label className="campo">
               <span>IVA</span>
@@ -487,13 +555,13 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
               <input type="checkbox" checked={d.sinStock} onChange={(e) => set({ sinStock: e.target.checked })} />
               Sin stock: solo se registra lo que se vende (por ejemplo, el buffet por kilo)
             </label>
-            {!ponePrecio && <p className="pista-campo ancho">El precio de venta y el IVA los define el administrador.</p>}
+            {!ponePrecio && <p className="pista-campo ancho">Los precios y el IVA los define el administrador.</p>}
             <p className="pista-campo ancho">
               {d.sinStock
                 ? 'No se lleva cuánto hay: en Depósitos aparece solo lo vendido.'
                 : d.tipo === 'materia_prima'
                   ? 'Materia prima con precio (por ejemplo, la leche): se vende en caja y se descuenta del depósito «Materia prima». Sin precio no se vende.'
-                  : 'Lo que se vende en la caja del frente se descuenta de «Venta frente», y en la del comedor, de «Venta comedor».'}
+                  : 'Cada caja cobra su precio y descuenta de su depósito: la del frente de «Venta frente» y la del comedor de «Venta comedor». Ejemplo: 3 leches a 5.000 en el frente y 6.000 en el comedor.'}
             </p>
           </div>
         </fieldset>
@@ -501,7 +569,7 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
         <Aviso>{guardar.error}</Aviso>
         <div className="prod-form-botones">
           <button type="button" className="btn-secundario" onClick={alCerrar}>Cancelar</button>
-          <button className="btn-primario" disabled={guardar.enviando}>
+          <button className="btn-primario" disabled={guardar.enviando || achicando || !!repetido}>
             {guardar.enviando ? 'Guardando…' : original ? 'Guardar cambios' : 'Crear producto'}
           </button>
         </div>

@@ -40,6 +40,15 @@ export function fijarToken(t: string | null) {
 
 export const hayToken = () => token !== null
 
+/**
+ * Sector en el que trabaja el productor (el que eligió en el menú). Va en cada pedido (cabecera X-Sector): la API lo usa
+ * como «su sector» mientras sea uno de los suyos. null para los demás roles.
+ */
+let sectorPedido: string | null = null
+export function fijarSectorPedido(s: string | null) {
+  sectorPedido = s
+}
+
 /** La sesión avisa así cuando la API responde 401 (sesión vencida o usuario desactivado). */
 export function cuandoSePierdaLaSesion(f: (() => void) | null) {
   alPerderSesion = f
@@ -72,6 +81,7 @@ export async function api<T>(ruta: string, opciones: { metodo?: string; cuerpo?:
   const base = esDemo ? 'http://demo.local' : location.origin
   const headers: Record<string, string> = {}
   if (token) headers.Authorization = `Bearer ${token}`
+  if (sectorPedido) headers['X-Sector'] = sectorPedido
   if (cuerpo !== undefined) headers['Content-Type'] = 'application/json'
   let r: Response
   try {

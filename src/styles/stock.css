@@ -56,13 +56,11 @@
 }
 
 /* Envío */
-.stk-linea-cabeza { display: flex; justify-content: space-between; align-items: center; min-height: 32px; }
-.tarjeta.stk-linea-mal { border-color: var(--error); }
-.stk-listo { display: grid; gap: 0.3rem; }
+.salida-linea .envio-otro { grid-column: 1 / -1; justify-self: start; }
+.stk-listo { display: grid; gap: 0.3rem; overflow-wrap: anywhere; }
 .stk-listo ul { margin: 0; padding-left: 1.2rem; }
-.stk-barra { max-width: 928px; margin: 0 auto; }
-.stk-barra .error { margin: 0 0 0.5rem; }
-.stk-confirmar p { margin: 0 0 0.5rem; }
+.stk-confirmar p { margin: 0 0 0.5rem; overflow-wrap: anywhere; }
+.stk-confirmar .stk-botones button { padding-inline: 0.45rem; }
 .stk-botones { display: grid; grid-template-columns: 1fr 2fr; gap: 0.5rem; }
 .stk-botones .btn-secundario { margin-bottom: 0; }
 
@@ -92,7 +90,7 @@
   letter-spacing: 0.03em; padding-top: 0.6rem;
 }
 .tabla.stk-tabla .num { white-space: nowrap; }
-.stk-unidad { display: block; font-size: 0.75rem; font-weight: 400; color: var(--suave); }
+span.stk-unidad { display: block; font-size: 0.75rem; font-weight: 400; color: var(--suave); }
 .stk-ver-lotes summary { cursor: pointer; font-size: 0.82rem; color: var(--marca-texto); margin-top: 0.2rem; width: fit-content; }
 .stk-cabeza-acciones a { text-decoration: none; }
 
@@ -148,30 +146,26 @@ button.stk-item-nuevo { border-style: dashed; color: var(--marca-texto); font-we
   .stk-temp-valor { text-align: left; }
 }
 
-/* «Todo el stock» (2026-11-24): un producto por fila y un depósito por columna. Si no entra, la tabla se desliza de
-   costado y el nombre del producto queda fijo a la izquierda. */
+/* Cantidad y unidad juntas en el extremo derecho. */
 .stk-general-pie { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
 .stk-general-pie .check.stk-filtro { margin: 0; }
-.stk-general-marco { overflow-x: auto; border-radius: 12px; box-shadow: var(--sombra); margin-bottom: 1rem; }
-.tabla.stk-general { box-shadow: none; overflow: visible; min-width: 100%; width: max-content; }
-.tabla.stk-general .stk-general-prod {
-  position: sticky; left: 0; z-index: 1; background: var(--superficie); min-width: 180px; max-width: 260px;
-  box-shadow: 1px 0 0 var(--borde);
-}
-.tabla.stk-general thead .stk-general-prod { background: var(--neutro); }
-.tabla.stk-general td.num { font-size: 1.05rem; font-weight: 600; min-width: 84px; vertical-align: middle; }
-.tabla.stk-general td.stk-cero { color: var(--suave); font-weight: 400; }
+.tabla.stk-general { width: 100%; margin-bottom: 1rem; }
+.tabla.stk-general .stk-general-prod { overflow-wrap: anywhere; }
+.tabla.stk-general .num { width: 24%; padding-right: 0.5rem; white-space: normal; overflow-wrap: anywhere; }
+.tabla.stk-general .stk-unidad { width: 1%; padding-inline: 0.5rem 1rem; text-align: left; white-space: nowrap; }
+.tabla.stk-general td.stk-unidad { vertical-align: middle; font-size: 0.9rem; }
+.tabla.stk-general tr:not(.fila-roja) td.stk-unidad { color: var(--suave); }
+.tabla.stk-general .fila-roja .suave { color: inherit; }
+.tabla.stk-general td.num { font-size: 1.05rem; font-weight: 600; font-variant-numeric: tabular-nums; vertical-align: middle; }
 
 .stk-general-dep {
   font: inherit; color: var(--marca-texto); background: none; border: none; padding: 0.2rem 0; cursor: pointer;
-  display: inline-flex; align-items: center; gap: 0.3rem; text-align: right; min-height: 32px;
+  display: inline-flex; align-items: center; gap: 0.3rem; text-align: right; min-height: 44px;
 }
 .stk-general-dep:hover { color: var(--texto); }
 .stk-general-dep:focus-visible { outline: 3px solid var(--acento); outline-offset: 2px; border-radius: 4px; }
-@media (max-width: 639px) {
-  .tabla.stk-general .stk-general-prod { min-width: 130px; max-width: 160px; }
-  .tabla.stk-general td.num { min-width: 64px; }
-}
+/* M1: de qué lotes sale lo que se saca o se envía. */
+.aviso-lotes { background: var(--aviso); color: var(--texto); border-radius: 8px; padding: 0.5rem 0.7rem; margin: 0.4rem 0; font-size: 0.9rem; }
 .stk-general-filtros { display: grid; gap: 0.6rem; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin-bottom: 0.6rem; }
 .stk-general-filtros .campo:first-child { grid-column: 1 / -1; }
 .stk-general-filtros input, .stk-general-filtros select { min-width: 0; }

@@ -96,8 +96,8 @@ rutasDatos.patch('/config', soloAdmin, async (c) => {
 /** Tablas en orden de lectura: primero los catálogos, después los registros. */
 const TABLAS = [
   'sectores', 'usuarios', 'categorias', 'categorias_sectores', 'productos', 'maquinas', 'areas_limpieza', 'areas_sectores', 'tareas_limpieza', 'sucursales', 'depositos', 'deposito_categorias',
-  'lotes_mp', 'producciones', 'produccion_items', 'lotes_chipa', 'lote_chipa_mp', 'movimientos', 'lecturas', 'incidencias',
-  'limpiezas', 'limpieza_marcas', 'proveedores', 'compras', 'compra_items', 'pagos_proveedor',
+  'lotes_mp', 'producciones', 'produccion_items', 'lotes_chipa', 'lote_mp_usos', 'movimientos', 'lecturas', 'incidencias',
+  'limpiezas', 'limpieza_marcas', 'proveedores', 'lotes_proveedor', 'compras', 'compra_items', 'pagos_proveedor',
   'cajas', 'caja_movimientos', 'arqueos', 'ventas', 'venta_items', 'venta_pagos', 'facturas', 'gastos_fijos', 'ie_movimientos', 'auditoria', 'copias', 'configuracion', 'archivos',
 ]
 /** Nunca salen: las sesiones abiertas. */
@@ -122,17 +122,46 @@ async function tablasDeLaBase(db: BaseD1): Promise<string[]> {
   return [...presentes, ...extra].filter((t) => !EXCLUIDAS.has(t) && /^[a-z0-9_]+$/i.test(t))
 }
 
-export async function exportarTodo(db: BaseD1): Promise<Exportacion> {
-  const tablas: Exportacion['tablas'] = {}
-  for (const t of await tablasDeLaBase(db)) {
-    const filas = await todas<Record<string, ValorSQL>>(db, `SELECT * FROM "${t}" ORDER BY rowid`)
-      .catch(() => todas<Record<string, ValorSQL>>(db, `SELECT * FROM "${t}"`))
-    const fuera = COLUMNAS_EXCLUIDAS[t] ?? []
-    tablas[t] = fuera.length
-      ? filas.map((f) => Object.fromEntries(Object.entries(f).filter(([k]) => !fuera.includes(k))))
-      : filas
+/** Tablas que se leen juntas en una sola consulta (cada fila como JSON). */
+const TABLAS_POR_CONSULTA = 8
+
+/**
+ * Lee todas las tablas con pocas consultas: D1 gratis permite 50 por ejecución y ya hay más de 45 tablas, así que una
+ * consulta por tabla no entra en la copia semanal (tests/programado.test.ts). Se piden las columnas de todas las tablas
+ * en una consulta y después se leen de a varias tablas juntas, cada fila como un objeto JSON. Si algo de eso falla
+ * (por ejemplo, sin `pragma_table_info`), se lee tabla por tabla como antes.
+ */
+async function leerTablas(db: BaseD1, tablas: string[]): Promise<Record<string, Record<string, ValorSQL>[]>> {
+  const r: Record<string, Record<string, ValorSQL>[]> = Object.fromEntries(tablas.map((t) => [t, []]))
+  try {
+    const columnas = await todas<{ tabla: string; columna: string }>(
+      db,
+      `SELECT m.name AS tabla, p.name AS columna FROM sqlite_master m JOIN pragma_table_info(m.name) p
+        WHERE m.type = 'table' ORDER BY m.name, p.cid`,
+    )
+    const de = (t: string) => columnas.filter((c) => c.tabla === t && !(COLUMNAS_EXCLUIDAS[t] ?? []).includes(c.columna)).map((c) => c.columna)
+    if (tablas.some((t) => !de(t).length || de(t).some((c) => !/^[a-z0-9_]+$/i.test(c)))) throw new Error('columnas desconocidas')
+    for (let i = 0; i < tablas.length; i += TABLAS_POR_CONSULTA) {
+      const grupo = tablas.slice(i, i + TABLAS_POR_CONSULTA)
+      const partes = grupo.map((t, j) =>
+        `SELECT ${j} AS o, rowid AS r, json_object(${de(t).map((c) => `'${c}', "${c}"`).join(', ')}) AS f FROM "${t}"`)
+      const filas = await todas<{ o: number; f: string }>(db, `SELECT o, f FROM (${partes.join(' UNION ALL ')}) ORDER BY o, r`)
+      for (const x of filas) r[grupo[x.o]].push(JSON.parse(x.f) as Record<string, ValorSQL>)
+    }
+    return r
+  } catch {
+    for (const t of tablas) {
+      const filas = await todas<Record<string, ValorSQL>>(db, `SELECT * FROM "${t}" ORDER BY rowid`)
+        .catch(() => todas<Record<string, ValorSQL>>(db, `SELECT * FROM "${t}"`))
+      const fuera = COLUMNAS_EXCLUIDAS[t] ?? []
+      r[t] = fuera.length ? filas.map((f) => Object.fromEntries(Object.entries(f).filter(([k]) => !fuera.includes(k)))) : filas
+    }
+    return r
   }
-  return { generadoEn: new Date().toISOString(), tablas }
+}
+
+export async function exportarTodo(db: BaseD1): Promise<Exportacion> {
+  return { generadoEn: new Date().toISOString(), tablas: await leerTablas(db, await tablasDeLaBase(db)) }
 }
 
 const formatoHoraPY = new Intl.DateTimeFormat('en-GB', {

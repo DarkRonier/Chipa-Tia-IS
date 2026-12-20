@@ -50,10 +50,14 @@ interface Props<T extends OpcionBuscador> {
   className?: string
   /** id del campo de texto (para enfocarlo desde afuera). */
   inputId?: string
+  /** No ofrece nada hasta que se escribe la primera letra (Mati, 2026-12-20: productos en la carga de facturas). */
+  alEscribir?: boolean
+  /** Qué decir cuando no hay nada con lo escrito (por defecto «No hay nada con «…»»). */
+  sinResultados?: (texto: string) => React.ReactNode
 }
 
 function BuscadorBase<T extends OpcionBuscador>(
-  { etiqueta, sinEtiqueta, opciones, elegido, onElegir, placeholder = 'Buscá por nombre o código…', extra, vaciable, autoFocus, className, inputId }: Props<T>,
+  { etiqueta, sinEtiqueta, opciones, elegido, onElegir, placeholder = 'Buscá por nombre o código…', extra, vaciable, autoFocus, className, inputId, alEscribir, sinResultados }: Props<T>,
   ref: React.ForwardedRef<HTMLInputElement>,
 ) {
   const propio = useId()
@@ -62,8 +66,10 @@ function BuscadorBase<T extends OpcionBuscador>(
   const [abierto, setAbierto] = useState(false)
   const [marcado, setMarcado] = useState(0)
   const lista = useRef<HTMLUListElement>(null)
-  const resultados = useMemo(() => (abierto ? filtrarOpciones(opciones, texto ?? '') : []), [opciones, texto, abierto])
-  const filas = resultados.length + (extra ? 1 : 0)
+  // Con `alEscribir`, la lista no se muestra hasta que hay algo escrito.
+  const visible = abierto && (!alEscribir || !!texto?.trim())
+  const resultados = useMemo(() => (visible ? filtrarOpciones(opciones, texto ?? '') : []), [opciones, texto, visible])
+  const filas = visible ? resultados.length + (extra ? 1 : 0) : 0
 
   useEffect(() => setMarcado(0), [texto])
   useEffect(() => {
@@ -89,8 +95,8 @@ function BuscadorBase<T extends OpcionBuscador>(
         <svg className="buscador-lupa" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
         <input
           ref={ref} id={id} value={texto ?? elegido?.nombre ?? ''} placeholder={placeholder} autoComplete="off" autoFocus={autoFocus}
-          role="combobox" aria-expanded={abierto} aria-controls={`${id}-lista`} aria-autocomplete="list"
-          aria-activedescendant={abierto && filas ? `${id}-${marcado}` : undefined}
+          role="combobox" aria-expanded={visible} aria-controls={`${id}-lista`} aria-autocomplete="list"
+          aria-activedescendant={visible && filas ? `${id}-${marcado}` : undefined}
           className={elegido && texto === null ? 'con-valor' : undefined}
           onFocus={(e) => { setAbierto(true); e.currentTarget.select() }}
           onClick={() => setAbierto(true)}
@@ -99,13 +105,13 @@ function BuscadorBase<T extends OpcionBuscador>(
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setAbierto(true); setMarcado((m) => Math.min(m + 1, filas - 1)) }
             else if (e.key === 'ArrowUp') { e.preventDefault(); setMarcado((m) => Math.max(m - 1, 0)) }
-            else if (e.key === 'Enter' && abierto && filas) { e.preventDefault(); elegir(marcado) }
+            else if (e.key === 'Enter' && visible && filas) { e.preventDefault(); elegir(marcado) }
             else if (e.key === 'Escape') { setTexto(null); setAbierto(false) }
           }}
         />
         {elegido?.codigo && texto === null && <span className="buscador-codigo">{elegido.codigo}</span>}
       </div>
-      {abierto && (
+      {visible && (
         <ul className="buscador-lista" id={`${id}-lista`} role="listbox" ref={lista}>
           {resultados.map((o, i) => (
             <li key={o.id} id={`${id}-${i}`} data-i={i} role="option" aria-selected={i === marcado}
@@ -115,7 +121,7 @@ function BuscadorBase<T extends OpcionBuscador>(
               {(o.codigo || o.detalle) && <span className="suave chico">{[o.codigo, o.detalle].filter(Boolean).join(' · ')}</span>}
             </li>
           ))}
-          {!resultados.length && <li className="suave chico buscador-nada" role="presentation">No hay nada con «{texto}».</li>}
+          {!resultados.length && <li className="suave chico buscador-nada" role="presentation">{sinResultados ? sinResultados(texto ?? '') : <>No hay nada con «{texto}».</>}</li>}
           {extra && (
             <li id={`${id}-${resultados.length}`} data-i={resultados.length} role="option" aria-selected={marcado === resultados.length}
               className={`buscador-extra${marcado === resultados.length ? ' marcado' : ''}`}

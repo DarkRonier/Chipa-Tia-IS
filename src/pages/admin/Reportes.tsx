@@ -1,6 +1,7 @@
 // H01–H04: reporte del administrador para cualquier rango de fechas (todos los sectores o uno), exportación
 // a Excel y envío de un resumen de prueba por correo. El enlace del correo abre esta pantalla con
 // ?desde=…&hasta=… (si hace falta entrar primero, se recuerda el enlace hasta después del login).
+import { SECTORES_CON_LOTES } from '../../shared/permisos'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { post } from '../../cliente/api'
@@ -9,14 +10,15 @@ import { mensajeDe, useAccion, useConsulta } from '../../cliente/consultas'
 import { usePuede } from '../../cliente/sesion'
 import { nombreArchivoReporte } from '../../cliente/imprimir'
 import { celdaDia, celdaFechaHora, descargarExcel, negrita, type Celda, type Hoja } from '../../cliente/excel'
+import { RangoFechas } from '../../components/Fecha'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { BotonPDF, EncabezadoImpresion } from '../../components/Impresion'
 import {
   diaLegible, diaPY, esDiaValido, fechaHoraPY, inicioDeMes, inicioDeSemana, rangoResumen, sumarDias,
 } from '../../shared/hora'
 import {
-  NOMBRE_ESTADO, NOMBRE_MOMENTO, NOMBRE_TIPO_MOVIMIENTO, SECTOR_IDS, textoUsoMP,
-  type Configuracion, type Lectura, type PeriodoResumen, type Reporte, type ResumenCorreo, type SectorId,
+  NOMBRE_ESTADO, NOMBRE_MOMENTO, NOMBRE_TIPO_INCIDENCIA, SECTOR_IDS, cantidadConUnidad, nombreSalida, textoUsoMP,
+  type Configuracion, type Incidencia, type Lectura, type PeriodoResumen, type Reporte, type ResumenCorreo, type SectorId,
 } from '../../shared/tipos'
 import '../../styles/reportes.css'
 import BotonIcono from '../../components/BotonIcono'
@@ -88,12 +90,8 @@ export default function Reportes() {
           ))}
         </div>
         <div className="rep-fechas">
-          <label className="campo"><span>Desde</span>
-            <input type="date" value={desde} max={hoy} onChange={(e) => e.target.value && fijar({ desde: e.target.value })} />
-          </label>
-          <label className="campo"><span>Hasta</span>
-            <input type="date" value={hasta} onChange={(e) => e.target.value && fijar({ hasta: e.target.value })} />
-          </label>
+          <RangoFechas desde={desde} hasta={hasta} obligatorio
+            setDesde={(desde) => fijar({ desde })} setHasta={(hasta) => fijar({ hasta })} />
           <label className="campo rep-sector"><span>Sector</span>
             <select value={sector} onChange={(e) => fijar({ sector: e.target.value })}>
               <option value="">Todos los sectores</option>
@@ -132,12 +130,15 @@ interface Columna {
 function Tabla({ columnas, children, tarjetas = false, etiqueta }: {
   columnas: Columna[]; children: ReactNode; tarjetas?: boolean; etiqueta: string
 }) {
-  return (
+  const tabla = (
     <table className={`tabla rep-tabla${tarjetas ? ' rep-tarjetas' : ''}`} aria-label={etiqueta}>
       <thead><tr>{columnas.map((c) => <th key={c.titulo} className={c.num ? 'num' : undefined}>{c.titulo}</th>)}</tr></thead>
       <tbody>{children}</tbody>
     </table>
   )
+  // Sin tarjetas, una tabla con muchas columnas (stock por depósito) se desliza de costado dentro de su marco en vez de
+  // ensanchar la página.
+  return tarjetas ? tabla : <div className="rep-marco">{tabla}</div>
 }
 
 function Seccion({ titulo, detalle, children }: { titulo: string; detalle?: ReactNode; children: ReactNode }) {
@@ -157,6 +158,11 @@ function VistaReporte({ r, sector, nombre, actualizando }: {
   const [excel, setExcel] = useState<{ estado: 'armando' | 'listo' | 'error'; texto?: string } | null>(null)
   const t = r.totales
   const columnasDeposito = depositosConStock(r)
+  // I2: los productos (unidades) y la materia prima (kg, l…) van en tablas separadas y nunca se suman entre sí.
+  const stockProductos = r.stock.filter((f) => !f.materiaPrima)
+  const stockMP = r.stock.filter((f) => f.materiaPrima)
+  const salidasProductos = r.salidas.filter((f) => !f.materiaPrima)
+  const salidasMP = r.salidas.filter((f) => f.materiaPrima)
   const sectoresCon = <T extends { sector: SectorId }>(xs: T[]) =>
     SECTOR_IDS.map((s) => ({ s, filas: xs.filter((x) => x.sector === s) })).filter((g) => g.filas.length > 0)
 
@@ -211,8 +217,13 @@ function VistaReporte({ r, sector, nombre, actualizando }: {
         </button>
         <BotonPDF archivo={nombreArchivoReporte(r.desde, r.hasta, sector ? nombre(sector) : '')} />
       </div>
-      {excel?.estado === 'listo' && <Aviso tipo="ok">{excel.texto}</Aviso>}
-      {excel?.estado === 'error' && <Aviso>{excel.texto}</Aviso>}
+      {/* El aviso de la descarga no va en el PDF del reporte (M9, ronda 2). */}
+      {excel && excel.estado !== 'armando' && (
+        <div className="no-imprimir">
+          {excel.estado === 'listo' && <Aviso tipo="ok">{excel.texto}</Aviso>}
+          {excel.estado === 'error' && <Aviso>{excel.texto}</Aviso>}
+        </div>
+      )}
 
       <Seccion titulo="Producción por producto">
         {r.produccion.length === 0 ? <Vacio>No se cargó producción en el período.</Vacio> : (
@@ -239,9 +250,9 @@ function VistaReporte({ r, sector, nombre, actualizando }: {
       </Seccion>
 
       <Seccion titulo="Stock actual por depósito">
-        {r.stock.length === 0 ? <Vacio>No hay stock.</Vacio> : (
+        {stockProductos.length === 0 ? <Vacio>No hay stock de productos.</Vacio> : (
           <Tabla etiqueta="Stock actual por depósito" columnas={[{ titulo: 'Producto' }, ...columnasDeposito.map((d) => ({ titulo: d.nombre, num: true })), { titulo: 'Unidades', num: true }]}>
-            {sectoresCon(r.stock).map(({ s, filas }) => [
+            {sectoresCon(stockProductos).map(({ s, filas }) => [
               <tr key={s} className="rep-grupo">
                 <td>{nombre(s)}</td>
                 {columnasDeposito.map((d) => <td key={d.id} className="num">{num(filas.reduce((a, f) => a + (f.porDeposito[d.id] ?? 0), 0))}</td>)}
@@ -262,6 +273,22 @@ function VistaReporte({ r, sector, nombre, actualizando }: {
         )}
       </Seccion>
 
+      {stockMP.length > 0 && (
+        <Seccion titulo="Materia prima" detalle="lo que queda de cada insumo, con su unidad">
+          <Tabla etiqueta="Materia prima" columnas={[{ titulo: 'Insumo' }, { titulo: 'Queda', num: true }]}>
+            {sectoresCon(stockMP).map(({ s, filas }) => [
+              <tr key={s} className="rep-grupo"><td colSpan={2}>{nombre(s)}</td></tr>,
+              ...filas.map((f) => (
+                <tr key={`${s}-${f.productoId}`}>
+                  <td>{f.productoNombre}</td>
+                  <td className={`num${f.total < 0 ? ' rep-negativo' : ''}`}>{cantidadConUnidad(f.total, f.unidad)}</td>
+                </tr>
+              )),
+            ])}
+          </Tabla>
+        </Seccion>
+      )}
+
       <Seccion titulo="Envíos por sucursal">
         {sucursales.size === 0 ? <Vacio>No hubo envíos en el período.</Vacio> : (
           <Tabla etiqueta="Envíos por sucursal" columnas={[{ titulo: 'Producto' }, { titulo: 'Unidades', num: true }]}>
@@ -281,28 +308,38 @@ function VistaReporte({ r, sector, nombre, actualizando }: {
 
       <Seccion titulo="Salidas del stock">
         {r.salidas.length === 0 ? <Vacio>No salió nada del frío en el período.</Vacio> : (
-          <Tabla etiqueta="Salidas del stock" columnas={[{ titulo: 'Tipo' }, { titulo: 'Unidades', num: true }]}>
-            {sectoresCon(r.salidas).map(({ s, filas }) => [
-              <tr key={s} className="rep-grupo"><td>{nombre(s)}</td><td className="num">{num(filas.reduce((a, f) => a + f.cantidad, 0))}</td></tr>,
-              ...filas.map((f) => (
-                <tr key={`${s}-${f.tipo}`}>
+          <Tabla etiqueta="Salidas del stock" columnas={[{ titulo: 'Tipo' }, { titulo: 'Cantidad', num: true }]}>
+            {sectoresCon(r.salidas).map(({ s }) => {
+              const productos = salidasProductos.filter((f) => f.sector === s)
+              const mp = salidasMP.filter((f) => f.sector === s)
+              const fila = (f: Reporte['salidas'][number]) => (
+                <tr key={`${s}-${f.tipo}-${f.materiaPrima}-${f.unidad}`}>
                   <td>
                     <span className={`rep-etiqueta${f.tipo === 'merma' || f.tipo === 'vencimiento' ? ' rep-rojo' : ''}`}>
-                      {NOMBRE_TIPO_MOVIMIENTO[f.tipo]}
+                      {nombreSalida(f)}
                     </span>
                   </td>
-                  <td className="num">{num(f.cantidad)}</td>
+                  <td className="num">{f.materiaPrima ? cantidadConUnidad(f.cantidad, f.unidad) : num(f.cantidad)}</td>
                 </tr>
-              )),
-            ])}
+              )
+              // El total del sector suma solo productos (unidades): la materia prima va abajo, cada una con su unidad.
+              return [
+                <tr key={s} className="rep-grupo">
+                  <td>{nombre(s)}</td>
+                  <td className="num">{productos.length ? `${num(productos.reduce((a, f) => a + f.cantidad, 0))} unidades` : ''}</td>
+                </tr>,
+                ...productos.map(fila),
+                ...mp.map(fila),
+              ]
+            })}
           </Tabla>
         )}
       </Seccion>
 
-      {(!sector || sector === 'chiperia') && (
-        <Seccion titulo="Lotes de Chipería" detalle={r.lotesChipa.length ? `${r.lotesChipa.length} ${r.lotesChipa.length === 1 ? 'lote' : 'lotes'}` : undefined}>
-          {r.lotesChipa.length === 0 ? <Vacio>No hubo producción de chipas en el período.</Vacio> : (
-            <Tabla etiqueta="Lotes de Chipería" tarjetas columnas={[
+      {(!sector || SECTORES_CON_LOTES.includes(sector)) && (
+        <Seccion titulo="Lotes de producción" detalle={r.lotesChipa.length ? `${r.lotesChipa.length} ${r.lotesChipa.length === 1 ? 'lote' : 'lotes'}` : undefined}>
+          {r.lotesChipa.length === 0 ? <Vacio>No hubo producción con lote en el período.</Vacio> : (
+            <Tabla etiqueta="Lotes de producción" tarjetas columnas={[
               { titulo: 'Lote' }, { titulo: 'Día' }, { titulo: 'Horno', num: true }, { titulo: 'Congelador', num: true },
               { titulo: 'Queda', num: true }, { titulo: 'Materia prima' },
             ]}>
@@ -327,10 +364,15 @@ function VistaReporte({ r, sector, nombre, actualizando }: {
         )}
       </Seccion>
 
-      <Seccion titulo="Máquinas con fallas">
-        {r.maquinasConFallas.length === 0 ? <Vacio>Ninguna máquina reportada con fallas o fuera de servicio.</Vacio> : (
-          <TablaLecturas lecturas={r.maquinasConFallas} nombre={nombre} etiqueta="Máquinas con fallas" />
-        )}
+      <Seccion titulo="Máquinas con fallas" detalle={incidenciasAbiertas(r) ? `${incidenciasAbiertas(r)} sin resolver` : undefined}>
+        {r.maquinasConFallas.length === 0 && r.incidencias.length === 0
+          ? <Vacio>Ninguna máquina reportada con fallas o fuera de servicio.</Vacio>
+          : (
+            <>
+              {r.incidencias.length > 0 && <TablaIncidencias incidencias={r.incidencias} nombre={nombre} />}
+              {r.maquinasConFallas.length > 0 && <TablaLecturas lecturas={r.maquinasConFallas} nombre={nombre} etiqueta="Lecturas con fallas" />}
+            </>
+          )}
       </Seccion>
 
       <Seccion titulo="Limpiezas" detalle={t.limpiezas ? `${num(t.limpiezas)} ${t.limpiezas === 1 ? 'reporte' : 'reportes'} · ${num(t.limpiezasSinControlar)} sin controlar` : undefined}>
@@ -356,6 +398,33 @@ function VistaReporte({ r, sector, nombre, actualizando }: {
         )}
       </Seccion>
     </div>
+  )
+}
+
+const incidenciasAbiertas = (r: Reporte) => r.incidencias.filter((i) => !i.resueltaEn).length
+
+/** I3: fallas e incidencias reportadas (por el supervisor, el administrador o el sector), con si siguen sin resolver. */
+function TablaIncidencias({ incidencias, nombre }: { incidencias: Incidencia[]; nombre: (s: SectorId) => string }) {
+  return (
+    <Tabla etiqueta="Fallas e incidencias" tarjetas columnas={[{ titulo: 'Fecha y hora' }, { titulo: 'Máquina' }, { titulo: 'Qué pasó' }, { titulo: 'Estado' }]}>
+      {incidencias.map((i) => (
+        <tr key={i.id}>
+          <td>{fechaHoraPY(i.fecha)}</td>
+          <td data-etiqueta="Máquina">
+            N° {i.maquinaNumero} · {i.maquinaNombre}
+            <div className="rep-muted">{nombre(i.sector)} · {i.usuarioNombre}</div>
+          </td>
+          <td data-etiqueta="Qué pasó">
+            <span className="rep-etiqueta rep-rojo">{NOMBRE_TIPO_INCIDENCIA[i.tipo]}</span> {i.descripcion}
+          </td>
+          <td data-etiqueta="Estado">
+            {i.resueltaEn
+              ? <>Resuelta el {fechaHoraPY(i.resueltaEn)}{i.resolucion ? <div className="rep-muted">{i.resolucion}</div> : null}</>
+              : <strong>Sin resolver</strong>}
+          </td>
+        </tr>
+      ))}
+    </Tabla>
   )
 }
 
@@ -425,7 +494,14 @@ function hojasDelReporte(r: Reporte, sector: SectorId | '', nombre: (s: SectorId
       nombre: 'Stock actual',
       arriba: [[negrita(`Stock por depósito al ${fechaHoraPY(r.generadoEn)}`)]],
       encabezados: ['Sector', 'Producto', ...depositosConStock(r).map((d) => d.nombre), 'Unidades'],
-      filas: r.stock.map((s) => [nombre(s.sector), s.productoNombre, ...depositosConStock(r).map((d) => s.porDeposito[d.id] ?? 0), s.total]),
+      filas: r.stock.filter((s) => !s.materiaPrima)
+        .map((s) => [nombre(s.sector), s.productoNombre, ...depositosConStock(r).map((d) => s.porDeposito[d.id] ?? 0), s.total]),
+    },
+    {
+      nombre: 'Materia prima',
+      arriba: [[negrita(`Materia prima que queda al ${fechaHoraPY(r.generadoEn)}`)]],
+      encabezados: ['Sector', 'Insumo', 'Queda', 'Unidad'],
+      filas: r.stock.filter((s) => s.materiaPrima).map((s) => [nombre(s.sector), s.productoNombre, s.total, s.unidad]),
     },
     {
       nombre: 'Envíos',
@@ -436,19 +512,19 @@ function hojasDelReporte(r: Reporte, sector: SectorId | '', nombre: (s: SectorId
     {
       nombre: 'Salidas',
       arriba: arriba('Salidas del stock por tipo'),
-      encabezados: ['Sector', 'Tipo', 'Unidades'],
-      filas: r.salidas.map((s) => [nombre(s.sector), NOMBRE_TIPO_MOVIMIENTO[s.tipo], s.cantidad]),
+      encabezados: ['Sector', 'Tipo', 'Cantidad', 'Unidad'],
+      filas: r.salidas.map((s) => [nombre(s.sector), nombreSalida(s), s.cantidad, s.materiaPrima ? s.unidad : 'unidades']),
     },
   ]
-  if (!sector || sector === 'chiperia') {
+  if (!sector || SECTORES_CON_LOTES.includes(sector)) {
     hojas.push({
-      nombre: 'Lotes de chipa',
-      arriba: arriba('Lotes de Chipería'),
-      encabezados: ['Lote', 'Día', 'Amasada', 'Horno', 'Congelador', 'Queda', 'Materia prima'],
+      nombre: 'Lotes',
+      arriba: arriba('Lotes de producción (CH, CS, PN)'),
+      encabezados: ['Lote', 'Día', 'N°', 'Horno', 'Congelador', 'Queda', 'Materia prima'],
       filas: r.lotesChipa.map((l) => [l.codigo, celdaDia(l.dia), l.amasada, l.horno, l.congelador, l.stock, l.lotesMP.map(textoUsoMP).join(' · ')]),
     }, {
       nombre: 'Consumo de materia prima',
-      arriba: arriba('Materia prima usada en cada lote de Chipería'),
+      arriba: arriba('Materia prima usada en cada lote'),
       encabezados: ['Lote', 'Día', 'Materia prima', 'Cantidad usada', 'Unidad'],
       filas: r.lotesChipa.flatMap((l) => l.lotesMP.map((m): Celda[] => [l.codigo, celdaDia(l.dia), m.descripcion, m.cantidad ?? 'Sin dato', m.unidad])),
     })
@@ -460,7 +536,16 @@ function hojasDelReporte(r: Reporte, sector: SectorId | '', nombre: (s: SectorId
   const columnasLectura = ['Fecha y hora', 'Sector', 'N°', 'Máquina', 'Momento', 'Estado', 'Temperatura (°C)', 'Observación', 'Mantenimiento', 'Hecho por', 'Usuario']
   hojas.push(
     { nombre: 'Temperaturas fuera de rango', arriba: arriba('Temperaturas fuera de rango'), encabezados: columnasLectura, filas: lecturas(r.temperaturasFueraDeRango) },
-    { nombre: 'Máquinas con fallas', arriba: arriba('Máquinas con fallas o fuera de servicio'), encabezados: columnasLectura, filas: lecturas(r.maquinasConFallas) },
+    {
+      nombre: 'Fallas e incidencias',
+      arriba: arriba('Fallas e incidencias de máquinas (las del período y las de antes sin resolver)'),
+      encabezados: ['Fecha y hora', 'Sector', 'N°', 'Máquina', 'Tipo', 'Qué pasó', 'Reportó', 'Estado', 'Resuelta', 'Qué se hizo'],
+      filas: r.incidencias.map((i) => [
+        celdaFechaHora(i.fecha), nombre(i.sector), i.maquinaNumero, i.maquinaNombre, NOMBRE_TIPO_INCIDENCIA[i.tipo], i.descripcion,
+        i.usuarioNombre, i.resueltaEn ? 'Resuelta' : 'Sin resolver', i.resueltaEn ? celdaFechaHora(i.resueltaEn) : '', i.resolucion ?? '',
+      ]),
+    },
+    { nombre: 'Máquinas con fallas', arriba: arriba('Lecturas con fallas o fuera de servicio'), encabezados: columnasLectura, filas: lecturas(r.maquinasConFallas) },
     {
       nombre: 'Limpiezas',
       arriba: arriba('Limpiezas por sector y área'),
@@ -582,7 +667,10 @@ export function IrAlEnlacePendiente() {
   return null
 }
 
-/** Depósitos que tienen algo en el stock del reporte, en su orden: las columnas de la tabla y del Excel. */
+/**
+ * Depósitos que tienen algún producto en el stock del reporte, en su orden: las columnas de la tabla y del Excel. La
+ * materia prima va en su propia tabla (no es un depósito, revisión 2026-11-30 C2/I2).
+ */
 export function depositosConStock(r: Reporte) {
-  return r.depositos.filter((d) => r.stock.some((f) => (f.porDeposito[d.id] ?? 0) !== 0))
+  return r.depositos.filter((d) => r.stock.some((f) => !f.materiaPrima && (f.porDeposito[d.id] ?? 0) !== 0))
 }

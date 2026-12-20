@@ -5,13 +5,17 @@ import { Hono, type Context } from 'hono'
 import type {
   AreaLimpieza, Categoria, Deposito, Maquina, Producto, Sector, SectorId, Sucursal, TareaLimpieza, TipoDeposito, TipoMaquina,
 } from '../../shared/tipos'
-import { CATEGORIA_MATERIA_PRIMA, IVAS, NOMBRE_TIPO_MAQUINA, SECTOR_IDS, TIPOS_PRODUCTO, type Iva, type TipoProducto } from '../../shared/tipos'
+import {
+  CATEGORIA_MATERIA_PRIMA, IVAS, NOMBRE_TIPO_MAQUINA, SECTOR_IDS, TIPOS_MAQUINA_DEPOSITO_FRIO, TIPOS_PRODUCTO, type Iva, type TipoProducto,
+} from '../../shared/tipos'
+import { aDataUrl, fotoDelPedido, guardarArchivo, leerArchivo } from '../almacen'
 import { sentenciaAuditoria } from '../auditoria'
 import { leerDepositos } from '../consultas'
 import { nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1, ValorSQL } from '../entorno'
 import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
-import { esSector, requiere, sectorPara, soloSuper, tienePermiso } from '../sesion'
+import { esSector, requiere, sectorPara, soloDev, tienePermiso } from '../sesion'
+import { esDev } from '../../shared/permisos'
 import { sqlDelSector } from '../productosDelSector'
 
 const soloAdmin = requiere('catalogos.editar', 'Solo el administrador puede hacer esto.')
@@ -66,18 +70,18 @@ function donde(partes: [boolean, string, ...ValorSQL[]][]): { where: string; par
 
 // ---------- Sectores ----------
 
-interface FilaSector { id: SectorId; nombre: string; con_lotes: number }
-const aSector = (f: FilaSector): Sector => ({ id: f.id, nombre: f.nombre, conLotes: !!f.con_lotes })
+interface FilaSector { id: SectorId; nombre: string; con_lotes: number; prefijo_lote: string | null }
+const aSector = (f: FilaSector): Sector => ({ id: f.id, nombre: f.nombre, conLotes: !!f.con_lotes, prefijoLote: f.prefijo_lote ?? null })
 
 rutasCatalogos.get('/sectores', async (c) => {
-  const filas = await todas<FilaSector>(c.env.DB, 'SELECT id, nombre, con_lotes FROM sectores ORDER BY orden')
+  const filas = await todas<FilaSector>(c.env.DB, 'SELECT id, nombre, con_lotes, prefijo_lote FROM sectores ORDER BY orden')
   return c.json<Sector[]>(filas.map(aSector))
 })
 
 rutasCatalogos.patch('/sectores/:id', soloAdmin, async (c) => {
   const b = await cuerpo(c)
   const db = c.env.DB
-  const fila = await una<FilaSector>(db, 'SELECT id, nombre, con_lotes FROM sectores WHERE id = ?', c.req.param('id'))
+  const fila = await una<FilaSector>(db, 'SELECT id, nombre, con_lotes, prefijo_lote FROM sectores WHERE id = ?', c.req.param('id'))
   if (!fila) throw noEncontrado('No se encontró ese sector.')
   const nombre = texto(b.nombre, 'el nombre', { max: 40 })
   const otros = await todas<{ id: string; nombre: string; activo: number }>(db, 'SELECT id, nombre, 1 AS activo FROM sectores')
@@ -101,6 +105,8 @@ interface FilaProducto {
   activo: number
   categoria_id: string | null
   precio_venta: number | null
+  precio_comedor: number | null
+  imagen_clave: string | null
   iva: Iva
   codigo: string
   tipo: TipoProducto
@@ -109,9 +115,9 @@ interface FilaProducto {
 }
 const aProducto = (f: FilaProducto): Producto => ({
   id: f.id, sector: f.sector, nombre: f.nombre, unidad: f.unidad, activo: !!f.activo, categoriaId: f.categoria_id,
-  subcategoria: f.subcategoria, sinStock: !!f.sin_stock, precioVenta: f.precio_venta, iva: f.iva, codigo: f.codigo, tipo: f.tipo,
+  subcategoria: f.subcategoria, sinStock: !!f.sin_stock, precioVenta: f.precio_venta, precioComedor: f.precio_comedor, imagen: f.imagen_clave, iva: f.iva, codigo: f.codigo, tipo: f.tipo,
 })
-const COLUMNAS_PRODUCTO = 'p.id, p.sector, p.nombre, p.unidad, p.activo, p.categoria_id, p.precio_venta, p.iva, p.codigo, p.tipo, p.subcategoria, p.sin_stock'
+const COLUMNAS_PRODUCTO = 'p.id, p.sector, p.nombre, p.unidad, p.activo, p.categoria_id, p.precio_venta, p.precio_comedor, p.imagen_clave, p.iva, p.codigo, p.tipo, p.subcategoria, p.sin_stock'
 
 /** Precio de venta (M11): entero ≥ 0 en guaraníes, o vacío / null = no se vende. Acepta "12.000". */
 function precioOpcional(v: unknown): number | null {
@@ -171,6 +177,8 @@ rutasCatalogos.get('/productos', async (c) => {
   const sector = sectorPara(c.get('usuario'), c.req.query('sector'))
   // Con sector: lo que elabora y lo comprado de las categorías que tiene habilitadas (ver productosDelSector.ts).
   const delSector = sector ? sqlDelSector('p', sector) : { sql: '', params: [] }
+  // ?materiaPrima=todas: además, toda la materia prima (la pantalla de Producción la ofrece en «Entra», ver produccion.ts).
+  if (sector && c.req.query('materiaPrima') === 'todas') delSector.sql = `(${delSector.sql} OR p.tipo = 'materia_prima')`
   const w = donde([[sector !== null, delSector.sql, ...delSector.params], [!verTodos(c), 'p.activo = 1']])
   const filas = await todas<FilaProducto>(
     c.env.DB,
@@ -180,6 +188,24 @@ rutasCatalogos.get('/productos', async (c) => {
   )
   return c.json<Producto[]>(filas.map(aProducto))
 })
+
+/** La validación anticipada identifica al dueño; el trigger protege escrituras simultáneas. */
+async function guardarProducto(db: BaseD1, producto: Producto, operaciones: SentenciaD1[]) {
+  if (producto.codigo) {
+    const otro = await una<{ nombre: string }>(db,
+      'SELECT nombre FROM productos WHERE trim(codigo) = ? COLLATE NOCASE AND id <> ? LIMIT 1',
+      producto.codigo, producto.id)
+    if (otro) throw conflicto('codigo_producto_repetido', `El código «${producto.codigo}» ya lo usa «${otro.nombre}».`)
+  }
+  try {
+    await db.batch(operaciones)
+  } catch (e) {
+    if (e instanceof Error && e.message.includes('CODIGO_PRODUCTO_REPETIDO')) {
+      throw conflicto('codigo_producto_repetido', 'Otro producto ya usa ese código. Elegí otro o dejalo vacío.')
+    }
+    throw e
+  }
+}
 
 rutasCatalogos.post('/productos', editaProductos, async (c) => {
   const b = await cuerpo(c)
@@ -191,21 +217,22 @@ rutasCatalogos.post('/productos', editaProductos, async (c) => {
   await productoSinRepetir(db, sector, tipo, nombre, null)
   const categoriaId = await categoriaOpcional(db, b.categoriaId, tipo)
   const precioVenta = precioOpcional(b.precioVenta)
+  const precioComedor = precioOpcional(b.precioComedor)
   const iva = b.iva === undefined ? 10 : ivaDe(b.iva)
   // El supervisor da de alta productos, pero sin precio: lo pone el administrador.
-  if (precioVenta !== null && !tienePermiso(c.get('usuario'), 'catalogos.editar')) throw prohibido(SOLO_ADMIN_PRECIO)
+  if ((precioVenta !== null || precioComedor !== null) && !tienePermiso(c.get('usuario'), 'catalogos.editar')) throw prohibido(SOLO_ADMIN_PRECIO)
   const codigo = textoOpcional(b.codigo, 'El código', 30) ?? ''
   const subcategoria = textoOpcional(b.subcategoria, 'La subcategoría', 60) ?? ''
   const sinStock = b.sinStock === undefined ? false : booleano(b.sinStock, 'sin stock')
   const nuevo: Producto = {
-    id: nuevoId(), sector, nombre, unidad, activo: true, categoriaId, subcategoria, sinStock, precioVenta, iva, codigo, tipo,
+    id: nuevoId(), sector, nombre, unidad, activo: true, categoriaId, subcategoria, sinStock, precioVenta, precioComedor, imagen: null, iva, codigo, tipo,
   }
-  await db.batch([
+  await guardarProducto(db, nuevo, [
     sentencia(
       db,
-      `INSERT INTO productos (id, sector, nombre, unidad, activo, categoria_id, subcategoria, sin_stock, precio_venta, iva, codigo, tipo, orden)
-       VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(orden), -1) + 1 FROM productos WHERE sector = ?))`,
-      nuevo.id, sector, nombre, unidad, categoriaId, subcategoria, sinStock ? 1 : 0, precioVenta, iva, codigo, tipo, sector,
+      `INSERT INTO productos (id, sector, nombre, unidad, activo, categoria_id, subcategoria, sin_stock, precio_venta, precio_comedor, iva, codigo, tipo, orden)
+       VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(orden), -1) + 1 FROM productos WHERE sector = ?))`,
+      nuevo.id, sector, nombre, unidad, categoriaId, subcategoria, sinStock ? 1 : 0, precioVenta, precioComedor, iva, codigo, tipo, sector,
     ),
     sentenciaAuditoria(db, { tabla: 'productos', registroId: nuevo.id, accion: 'crear', usuarioId: c.get('usuario').id, despues: nuevo }),
   ])
@@ -215,7 +242,7 @@ rutasCatalogos.post('/productos', editaProductos, async (c) => {
 rutasCatalogos.patch('/productos/:id', editaProductos, async (c) => {
   const b = await cuerpo(c)
   const db = c.env.DB
-  algoParaCambiar(b, ['nombre', 'unidad', 'activo', 'categoriaId', 'subcategoria', 'sinStock', 'precioVenta', 'iva', 'codigo', 'tipo'])
+  algoParaCambiar(b, ['nombre', 'unidad', 'activo', 'categoriaId', 'subcategoria', 'sinStock', 'precioVenta', 'precioComedor', 'iva', 'codigo', 'tipo'])
   const antes = aProducto(await leerProducto(db, c.req.param('id')))
   const despues: Producto = { ...antes }
   if (b.nombre !== undefined) despues.nombre = texto(b.nombre, 'el nombre del producto', { max: 100 })
@@ -223,12 +250,13 @@ rutasCatalogos.patch('/productos/:id', editaProductos, async (c) => {
   if (b.activo !== undefined) despues.activo = booleano(b.activo, 'activo')
   if (b.categoriaId !== undefined) despues.categoriaId = await categoriaOpcional(db, b.categoriaId)
   if (b.precioVenta !== undefined) despues.precioVenta = precioOpcional(b.precioVenta)
+  if (b.precioComedor !== undefined) despues.precioComedor = precioOpcional(b.precioComedor)
   if (b.iva !== undefined) despues.iva = ivaDe(b.iva)
   if (b.codigo !== undefined) despues.codigo = textoOpcional(b.codigo, 'El código', 30) ?? ''
   if (b.tipo !== undefined) despues.tipo = tipoProducto(b.tipo)
   if (b.subcategoria !== undefined) despues.subcategoria = textoOpcional(b.subcategoria, 'La subcategoría', 60) ?? ''
   if (b.sinStock !== undefined) despues.sinStock = booleano(b.sinStock, 'sin stock')
-  if ((despues.precioVenta !== antes.precioVenta || despues.iva !== antes.iva) && !tienePermiso(c.get('usuario'), 'catalogos.editar')) {
+  if ((despues.precioVenta !== antes.precioVenta || despues.precioComedor !== antes.precioComedor || despues.iva !== antes.iva) && !tienePermiso(c.get('usuario'), 'catalogos.editar')) {
     throw prohibido(SOLO_ADMIN_PRECIO)
   }
   if (despues.sinStock && !antes.sinStock) {
@@ -238,17 +266,57 @@ rutasCatalogos.patch('/productos/:id', editaProductos, async (c) => {
     if (f?.n) throw conflicto('producto_con_stock', `${antes.nombre} todavía tiene stock en algún depósito. Dejalo en 0 antes de marcarlo «sin stock».`)
   }
   if (despues.nombre !== antes.nombre || despues.tipo !== antes.tipo) await productoSinRepetir(db, antes.sector, despues.tipo, despues.nombre, antes.id)
-  await db.batch([
+  await guardarProducto(db, despues, [
     sentencia(db,
-      `UPDATE productos SET nombre = ?, unidad = ?, activo = ?, categoria_id = ?, subcategoria = ?, sin_stock = ?, precio_venta = ?, iva = ?,
+      `UPDATE productos SET nombre = ?, unidad = ?, activo = ?, categoria_id = ?, subcategoria = ?, sin_stock = ?, precio_venta = ?, precio_comedor = ?, iva = ?,
               codigo = ?, tipo = ? WHERE id = ?`,
-      despues.nombre, despues.unidad, despues.activo, despues.categoriaId, despues.subcategoria, despues.sinStock ? 1 : 0, despues.precioVenta,
+      despues.nombre, despues.unidad, despues.activo, despues.categoriaId, despues.subcategoria, despues.sinStock ? 1 : 0, despues.precioVenta, despues.precioComedor,
       despues.iva, despues.codigo, despues.tipo, antes.id),
     sentenciaAuditoria(db, {
       tabla: 'productos', registroId: antes.id, accion: accionDe(antes.activo, despues.activo), usuarioId: c.get('usuario').id, antes, despues,
     }),
   ])
   return c.json<Producto>(despues)
+})
+
+// ---------- Foto del producto (Mati, 2026-12-18) ----------
+
+// La pone quien edita productos (administrador, supervisor); la ven todos los que ven productos. Se achica en el
+// navegador (ver cliente/foto.ts). Cada foto nueva tiene su propia clave: la anterior queda sin usar.
+rutasCatalogos.put('/productos/:id/imagen', editaProductos, async (c) => {
+  const db = c.env.DB
+  const antes = await leerProducto(db, c.req.param('id'))
+  const foto = fotoDelPedido((await cuerpo(c)).foto)
+  if (!foto) throw invalido('Elegí una foto.')
+  const clave = `fotos/productos/${antes.id}-${nuevoId()}.${foto.extension}`
+  await guardarArchivo(c.env, clave, foto.datos, foto.tipo)
+  await db.batch([
+    sentencia(db, 'UPDATE productos SET imagen_clave = ? WHERE id = ?', clave, antes.id),
+    sentenciaAuditoria(db, { tabla: 'productos', registroId: antes.id, accion: 'editar', usuarioId: c.get('usuario').id,
+      antes: { imagen: antes.imagen_clave ? 'con foto' : 'sin foto' }, despues: { imagen: 'foto nueva' } }),
+  ])
+  return c.json<Producto>(aProducto({ ...antes, imagen_clave: clave }))
+})
+
+rutasCatalogos.delete('/productos/:id/imagen', editaProductos, async (c) => {
+  const db = c.env.DB
+  const antes = await leerProducto(db, c.req.param('id'))
+  if (antes.imagen_clave) {
+    await db.batch([
+      sentencia(db, 'UPDATE productos SET imagen_clave = NULL WHERE id = ?', antes.id),
+      sentenciaAuditoria(db, { tabla: 'productos', registroId: antes.id, accion: 'editar', usuarioId: c.get('usuario').id,
+        antes: { imagen: 'con foto' }, despues: { imagen: 'sin foto' } }),
+    ])
+  }
+  return c.json<Producto>(aProducto({ ...antes, imagen_clave: null }))
+})
+
+rutasCatalogos.get('/productos/:id/imagen', async (c) => {
+  const f = await leerProducto(c.env.DB, c.req.param('id'))
+  if (!f.imagen_clave) throw noEncontrado('Este producto no tiene foto.')
+  const archivo = await leerArchivo(c.env, f.imagen_clave)
+  if (!archivo) throw noEncontrado('No se encontró la foto.')
+  return c.json({ dataUrl: aDataUrl(archivo.datos, archivo.tipo) })
 })
 
 // ---------- Máquinas (B02) ----------
@@ -328,8 +396,8 @@ rutasCatalogos.get('/maquinas', async (c) => {
   return c.json<Maquina[]>(filas.map(aMaquina))
 })
 
-// Agregar una máquina es del super-administrador (Mati, 2026-11-21), igual que desactivarla o reactivarla.
-rutasCatalogos.post('/maquinas', soloAdmin, soloSuper, async (c) => {
+// Agregar una máquina es del usuario Dev (Mati, 2026-11-21), igual que desactivarla o reactivarla.
+rutasCatalogos.post('/maquinas', soloAdmin, soloDev, async (c) => {
   const b = await cuerpo(c)
   const db = c.env.DB
   const sector = sectorPara(c.get('usuario'), b.sector, true)
@@ -363,8 +431,8 @@ rutasCatalogos.patch('/maquinas/:id', soloAdmin, async (c) => {
   if (b.nombre !== undefined) despues.nombre = texto(b.nombre, 'el nombre de la máquina', { max: 80 })
   if (b.tipo !== undefined) despues.tipo = tipoMaquina(b.tipo)
   if (b.activo !== undefined) despues.activo = booleano(b.activo, 'activo')
-  if (despues.activo !== antes.activo && !c.get('usuario').superHasta) {
-    throw prohibido('Desactivar o reactivar una máquina lo hace solo el super-administrador.')
+  if (despues.activo !== antes.activo && !esDev(c.get('usuario'))) {
+    throw prohibido('Desactivar o reactivar una máquina lo hace solo el usuario Dev.')
   }
   // El rango se valida completo con lo que llega y lo que ya tenía.
   Object.assign(despues, rango(
@@ -566,8 +634,8 @@ rutasCatalogos.get('/sucursales', async (c) => {
   return c.json<Sucursal[]>(filas.map(aSucursal))
 })
 
-// Sucursales nuevas: solo el super-administrador (Mati, 2026-11-21).
-rutasCatalogos.post('/sucursales', soloAdmin, soloSuper, async (c) => {
+// Sucursales nuevas: solo el usuario Dev (Mati, 2026-11-21).
+rutasCatalogos.post('/sucursales', soloAdmin, soloDev, async (c) => {
   const b = await cuerpo(c)
   const db = c.env.DB
   const nombre = texto(b.nombre, 'el nombre de la sucursal', { max: 80 })
@@ -590,9 +658,9 @@ rutasCatalogos.patch('/sucursales/:id', soloAdmin, async (c) => {
   const despues: Sucursal = { ...antes }
   if (b.nombre !== undefined) despues.nombre = texto(b.nombre, 'el nombre de la sucursal', { max: 80 })
   if (b.activo !== undefined) despues.activo = booleano(b.activo, 'activo')
-  // Dar de baja o volver a activar una sucursal es como borrarla o crearla: solo el super-administrador.
-  if (despues.activo !== antes.activo && !c.get('usuario').superHasta) {
-    throw prohibido('Esto lo hace solo el super-administrador. Activalo en Configuración → Ajustes avanzados.')
+  // Dar de baja o volver a activar una sucursal es como borrarla o crearla: solo el usuario Dev.
+  if (despues.activo !== antes.activo && !esDev(c.get('usuario'))) {
+    throw prohibido('Esto lo hace solo el usuario Dev.')
   }
   if (despues.nombre !== antes.nombre) await sucursalSinRepetir(db, despues.nombre, antes.id)
   await db.batch([
@@ -604,9 +672,9 @@ rutasCatalogos.patch('/sucursales/:id', soloAdmin, async (c) => {
   return c.json<Sucursal>(despues)
 })
 
-// Borrar una sucursal: solo el super-administrador. Si ya se le envió algo queda guardada (dada de baja) para el
+// Borrar una sucursal: solo el usuario Dev. Si ya se le envió algo queda guardada (dada de baja) para el
 // historial; si no, se borra del todo.
-rutasCatalogos.delete('/sucursales/:id', soloAdmin, soloSuper, async (c) => {
+rutasCatalogos.delete('/sucursales/:id', soloAdmin, soloDev, async (c) => {
   const db = c.env.DB
   const fila = await una<FilaSucursal>(db, 'SELECT id, nombre, activo FROM sucursales WHERE id = ?', c.req.param('id'))
   if (!fila) throw noEncontrado('No se encontró esa sucursal.')
@@ -622,7 +690,7 @@ rutasCatalogos.delete('/sucursales/:id', soloAdmin, soloSuper, async (c) => {
 
 // ---------- Depósitos (Mati, 2026-11-21) ----------
 // Tipos: venta directa (Venta frente, Venta comedor: fijos), depósito frío (Materia prima fijo; los demás los crea y
-// los borra solo el super-administrador) y sucursal (más arriba: sin stock). El administrador les cambia el nombre,
+// los borra solo el usuario Dev) y sucursal (más arriba: sin stock). El administrador les cambia el nombre,
 // vincula una máquina a un frío y elige qué categorías admite cada depósito de venta. Todos los ven.
 
 interface FilaDeposito { id: string; nombre: string; descripcion: string; sistema: number; activo: number; tipo: TipoDeposito }
@@ -639,12 +707,17 @@ async function depositoVigente(db: BaseD1, id: string): Promise<Deposito> {
 }
 
 /** Máquina para vincular a un depósito frío: `null` la desvincula. */
-async function leerMaquinaDeposito(db: BaseD1, v: unknown): Promise<string | null> {
+/** La máquina de un depósito frío: activa y heladera, freezer o cámara (M13). `actual` (la que ya tenía) se acepta igual. */
+async function leerMaquinaDeposito(db: BaseD1, v: unknown, actual: string | null = null): Promise<string | null> {
   if (v === null || v === '') return null
   const id = texto(v, 'la máquina', { max: 100 })
-  const m = await una<{ id: string; activo: number; nombre: string }>(db, 'SELECT id, activo, nombre FROM maquinas WHERE id = ?', id)
+  const m = await una<{ id: string; activo: number; nombre: string; tipo: TipoMaquina }>(db, 'SELECT id, activo, nombre, tipo FROM maquinas WHERE id = ?', id)
   if (!m) throw invalido('Esa máquina no existe. Recargá la página y probá de nuevo.')
+  if (m.id === actual) return m.id
   if (!m.activo) throw invalido(`La máquina ${m.nombre} está desactivada. Elegí otra.`)
+  if (!TIPOS_MAQUINA_DEPOSITO_FRIO.includes(m.tipo)) {
+    throw invalido(`${m.nombre} no guarda mercadería en frío. Elegí una heladera, un freezer o una cámara.`)
+  }
   return m.id
 }
 
@@ -660,8 +733,8 @@ async function leerCategoriasDeposito(db: BaseD1, v: unknown): Promise<string[]>
 // Todos los ven (para elegir de dónde sale o adónde va algo).
 rutasCatalogos.get('/depositos', async (c) => c.json<Deposito[]>(await leerDepositos(c.env.DB)))
 
-// Depósitos fríos nuevos (ej.: «Cámara 2»): solo el super-administrador. Los de venta directa son dos y fijos.
-rutasCatalogos.post('/depositos', soloAdmin, soloSuper, async (c) => {
+// Depósitos fríos nuevos (ej.: «Cámara 2»): solo el usuario Dev. Los de venta directa son dos y fijos.
+rutasCatalogos.post('/depositos', soloAdmin, soloDev, async (c) => {
   const b = await cuerpo(c)
   const db = c.env.DB
   const nombre = texto(b.nombre, 'el nombre del depósito', { max: 60 })
@@ -697,7 +770,7 @@ rutasCatalogos.patch('/depositos/:id', soloAdmin, async (c) => {
   if (b.descripcion !== undefined) descripcion = textoOpcional(b.descripcion, 'La descripción', 200) ?? ''
   if (b.maquinaId !== undefined) {
     if (antes.tipo !== 'almacen') throw invalido('Solo a un depósito frío se le vincula una máquina.')
-    maquinaId = await leerMaquinaDeposito(db, b.maquinaId)
+    maquinaId = await leerMaquinaDeposito(db, b.maquinaId, antes.maquina?.id ?? null)
   }
   if (b.categorias !== undefined) {
     if (antes.tipo !== 'venta') throw invalido('Las categorías se eligen solo en los depósitos de venta directa.')
@@ -720,9 +793,9 @@ rutasCatalogos.patch('/depositos/:id', soloAdmin, async (c) => {
   return c.json<Deposito>(await depositoVigente(db, antes.id))
 })
 
-// Borrar un depósito frío: solo el super-administrador, vacío y quedando al menos otro frío (además de Materia prima).
+// Borrar un depósito frío: solo el usuario Dev, vacío y quedando al menos otro frío (además de Materia prima).
 // Si tuvo movimientos queda guardado (oculto) para el historial; si no, se borra del todo.
-rutasCatalogos.delete('/depositos/:id', soloAdmin, soloSuper, async (c) => {
+rutasCatalogos.delete('/depositos/:id', soloAdmin, soloDev, async (c) => {
   const db = c.env.DB
   const f = await depositoVigente(db, c.req.param('id'))
   if (f.sistema || f.tipo !== 'almacen') {

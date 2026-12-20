@@ -4,11 +4,12 @@ import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { Icono } from './Iconos'
 import '../styles/modal.css'
 
-export default function Modal({ titulo, alCerrar, children, ancho = 'normal' }: {
+export default function Modal({ titulo, alCerrar, children, ancho = 'normal', mostrarCerrar = true }: {
   titulo: string
   alCerrar: () => void
   children: ReactNode
   ancho?: 'normal' | 'grande'
+  mostrarCerrar?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
@@ -31,9 +32,11 @@ export default function Modal({ titulo, alCerrar, children, ancho = 'normal' }: 
       <div className="modal-caja">
         <header className="modal-cabeza">
           <h2 id={id}>{titulo}</h2>
-          <button type="button" className="modal-cerrar" aria-label="Cerrar" title="Cerrar" onClick={() => cerrar.current()}>
-            <Icono nombre="cancelar" />
-          </button>
+          {mostrarCerrar && (
+            <button type="button" className="modal-cerrar" aria-label="Cerrar" title="Cerrar" onClick={() => cerrar.current()}>
+              <Icono nombre="cancelar" />
+            </button>
+          )}
         </header>
         {children}
       </div>

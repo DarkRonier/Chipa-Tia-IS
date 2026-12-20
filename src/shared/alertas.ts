@@ -3,8 +3,6 @@
 import type { SectorId } from './tipos'
 
 export type TipoAlerta =
-  | 'lote_por_vencer' // E10: lote de materia prima que vence dentro de los próximos días
-  | 'lote_vencido' // E10: lote de materia prima vencido y todavía con saldo
   | 'limpieza_atrasada' // G08: un área no se limpió con la frecuencia mínima exigida
   | 'temperatura_fuera_de_rango' // la última lectura de una máquina quedó fuera de rango y todavía nadie cargó otra
   | 'incidencia_maquina' // falla o incidencia de una máquina reportada y todavía sin resolver
@@ -21,4 +19,15 @@ export interface Alerta {
   texto: string
   /** Ruta de la app donde se resuelve, por ejemplo «/lotes» o «/compras». */
   enlace: string
+}
+
+/**
+ * Máquinas que tienen el aviso «temperatura fuera de rango» (su enlace es /maquinas?maquina=ID). El Resumen no repite
+ * abajo una temperatura que ya está en los avisos (revisión 2026-11-30, M11). Mientras no llegan los avisos, null.
+ */
+export function maquinasConAvisoDeTemperatura(avisos: Alerta[] | undefined): Set<string> | null {
+  if (!avisos) return null
+  return new Set(avisos
+    .filter((a) => a.tipo === 'temperatura_fuera_de_rango')
+    .map((a) => new URLSearchParams(a.enlace.split('?')[1] ?? '').get('maquina') ?? ''))
 }

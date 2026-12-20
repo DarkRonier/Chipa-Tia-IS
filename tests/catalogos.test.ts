@@ -6,15 +6,15 @@ describe('sectores', () => {
   it('cualquiera los lee; solo el administrador les cambia el nombre', async () => {
     const p = await nuevaPrueba()
     const op = await p.entrar('cocina')
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const lista = await p.pedir(op, 'GET', '/sectores')
     expect(lista.body.map((s: any) => s.id)).toEqual(['chiperia', 'chipitas', 'panaderia', 'cocina'])
-    expect(lista.body[0]).toEqual({ id: 'chiperia', nombre: 'Chipería', conLotes: true })
+    expect(lista.body[0]).toEqual({ id: 'chiperia', nombre: 'Chipería', conLotes: true, prefijoLote: 'CH' })
 
     expect((await p.pedir(op, 'PATCH', '/sectores/cocina', { nombre: 'Cocina' })).status).toBe(403)
     const r = await p.pedir(admin, 'PATCH', '/sectores/cocina', { nombre: '  Cocina central ' })
     expect(r.status).toBe(200)
-    expect(r.body).toEqual({ id: 'cocina', nombre: 'Cocina central', conLotes: false })
+    expect(r.body).toEqual({ id: 'cocina', nombre: 'Cocina central', conLotes: false, prefijoLote: null })
     expect((await p.pedir(op, 'GET', '/sectores')).body.find((s: any) => s.id === 'cocina').nombre).toBe('Cocina central')
     const [aud] = await p.sql("SELECT * FROM auditoria WHERE tabla = 'sectores'")
     expect(aud).toMatchObject({ registro_id: 'cocina', accion: 'editar', usuario_id: 'usr-admin' })
@@ -28,7 +28,7 @@ describe('sectores', () => {
 describe('productos (B01)', () => {
   it('carga un producto nuevo, le cambia el nombre y aparece así para el sector al registrar producción', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const cocina = await p.entrar('cocina')
     const chipitas = await p.entrar('chipitas')
 
@@ -37,7 +37,7 @@ describe('productos (B01)', () => {
     // Sin categoría elegida queda en «Otros».
     expect(r.body).toEqual({
       id: expect.any(String), sector: 'cocina', nombre: 'Hamburguesa doble', unidad: 'unidades', activo: true, categoriaId: 'cat-otros',
-      subcategoria: '', sinStock: false, precioVenta: null, iva: 10, codigo: '', tipo: 'elaborado',
+      subcategoria: '', sinStock: false, precioVenta: null, precioComedor: null, imagen: null, iva: 10, codigo: '', tipo: 'elaborado',
     })
     const id = r.body.id
 
@@ -62,7 +62,7 @@ describe('productos (B01)', () => {
 
   it('desactiva sin borrar: el operador deja de verlo y el administrador lo ve con todos=1', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const cocina = await p.entrar('cocina')
     const r = await p.pedir(admin, 'PATCH', '/productos/prod-cocina-10', { activo: false })
     expect(r.body).toMatchObject({ id: 'prod-cocina-10', nombre: 'Empanada frita (carne)', activo: false })
@@ -82,7 +82,7 @@ describe('productos (B01)', () => {
 
   it('el administrador ve todos los sectores o uno; el operador solo el suyo', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const todos = await p.pedir(admin, 'GET', '/productos')
     expect(new Set(todos.body.map((x: any) => x.sector))).toEqual(new Set(['chiperia', 'chipitas', 'panaderia', 'cocina']))
     const chiperia = await p.pedir(admin, 'GET', '/productos?sector=chiperia')
@@ -96,7 +96,7 @@ describe('productos (B01)', () => {
 
   it('valida, no repite nombres en el sector y es solo para el administrador', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const op = await p.entrar('cocina')
     expect((await p.pedir(op, 'POST', '/productos', { sector: 'cocina', nombre: 'Pastel' })).status).toBe(403)
     expect((await p.pedir(op, 'PATCH', '/productos/prod-cocina-01', { nombre: 'Otro' })).status).toBe(403)
@@ -116,8 +116,8 @@ describe('productos (B01)', () => {
 describe('máquinas (B02)', () => {
   it('carga una heladera de 0 °C a 5 °C y aparece en su sector con ese rango', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
-    expect((await p.pedir(admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
+    let admin = await p.entrar('admin')
+    admin = await p.entrar('dev')
     const r = await p.pedir(admin, 'POST', '/maquinas', {
       sector: 'cocina', numero: 8, nombre: 'Heladera de bebidas', tipo: 'heladera', tempMin: 0, tempMax: 5,
     })
@@ -139,8 +139,8 @@ describe('máquinas (B02)', () => {
 
   it('acepta rangos de un solo lado y "otra" sin rango; numera sola si falta el N°', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
-    expect((await p.pedir(admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
+    let admin = await p.entrar('admin')
+    admin = await p.entrar('dev')
     const freezer = await p.pedir(admin, 'POST', '/maquinas', { sector: 'chiperia', nombre: 'Freezer 2', tipo: 'congelador', tempMin: null, tempMax: -18 })
     expect(freezer.body).toMatchObject({ numero: 5, tempMin: null, tempMax: -18 })
     const buffet = await p.pedir(admin, 'POST', '/maquinas', { sector: 'cocina', numero: 9, nombre: 'Bufetera 2', tipo: 'exhibidora_caliente', tempMin: 63, tempMax: '' })
@@ -151,8 +151,8 @@ describe('máquinas (B02)', () => {
 
   it('valida tipo, rango y número', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
-    expect((await p.pedir(admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
+    let admin = await p.entrar('admin')
+    admin = await p.entrar('dev')
     const base = { sector: 'cocina', nombre: 'Heladera nueva', tipo: 'heladera', tempMin: 1, tempMax: 5 }
     const casos: [Record<string, unknown>, number, RegExp][] = [
       [{ ...base, tempMin: 8 }, 400, /mínima no puede ser mayor/],
@@ -178,8 +178,8 @@ describe('máquinas (B02)', () => {
 
   it('edita: cambia un lado del rango, pasa a "otra", desactiva y libera el número', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
-    expect((await p.pedir(admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
+    let admin = await p.entrar('admin')
+    admin = await p.entrar('dev')
     // Solo la mínima: la máxima queda como estaba.
     const a = await p.pedir(admin, 'PATCH', '/maquinas/maq-cocina-1', { tempMin: 0 })
     expect(a.body).toMatchObject({ tempMin: 0, tempMax: 5 })
@@ -212,14 +212,14 @@ describe('máquinas (B02)', () => {
 
   it('agregar, desactivar y reactivar una máquina es solo del super-administrador; editarla, del administrador', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const nueva = { sector: 'cocina', nombre: 'Heladera nueva', tipo: 'heladera', tempMin: 1, tempMax: 5 }
     expect((await p.pedir(admin, 'POST', '/maquinas', nueva)).status).toBe(403)
     expect((await p.pedir(admin, 'PATCH', '/maquinas/maq-cocina-2', { activo: false })).status).toBe(403)
     // Editar nombre o rango sigue siendo del administrador común, y mandar el mismo `activo` no cambia nada.
     expect((await p.pedir(admin, 'PATCH', '/maquinas/maq-cocina-2', { nombre: 'Heladera chica', activo: true })).status).toBe(200)
     expect((await p.pedir(await p.entrar('supervisor'), 'POST', '/maquinas', nueva)).status).toBe(403)
-    expect((await p.pedir(admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
+    admin = await p.entrar('dev')
     expect((await p.pedir(admin, 'POST', '/maquinas', nueva)).status).toBe(200)
     expect((await p.pedir(admin, 'PATCH', '/maquinas/maq-cocina-2', { activo: false })).body.activo).toBe(false)
     expect((await p.pedir(admin, 'PATCH', '/maquinas/maq-cocina-2', { activo: true })).body.activo).toBe(true)
@@ -229,7 +229,7 @@ describe('máquinas (B02)', () => {
 describe('áreas y tareas de limpieza (B03)', () => {
   it('agrega una tarea y aparece en la lista del área al reportar una limpieza', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const r = await p.pedir(admin, 'POST', '/areas/cocina/tareas', { nombre: 'Hojas de la ventana', pideNumero: false })
     expect(r.status).toBe(200)
     expect(r.body).toEqual({ id: expect.any(String), areaId: 'cocina', nombre: 'Hojas de la ventana', pideNumero: false, activo: true })
@@ -262,7 +262,7 @@ describe('áreas y tareas de limpieza (B03)', () => {
       const ids = (await p.pedir(t, 'GET', '/areas')).body.map((a: any) => a.id)
       expect(ids, u).toContain('sanitario')
     }
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const todas = (await p.pedir(admin, 'GET', '/areas')).body
     expect(todas.find((a: any) => a.id === 'sanitario').sectores).toEqual(['chiperia', 'chipitas', 'panaderia', 'cocina'])
     expect(todas).toHaveLength(11)
@@ -270,7 +270,7 @@ describe('áreas y tareas de limpieza (B03)', () => {
 
   it('crea un área con varios sectores, le cambia sectores y nombre, y la desactiva', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const r = await p.pedir(admin, 'POST', '/areas', { nombre: 'Vestuario', codigo: 'RE-09.10', sectores: ['panaderia', 'chipitas', 'chipitas'] })
     expect(r.status).toBe(200)
     expect(r.body).toEqual({ id: expect.any(String), nombre: 'Vestuario', codigo: 'RE-09.10', sectores: ['chipitas', 'panaderia'], activo: true, frecuenciaDias: null, tareas: [] })
@@ -301,7 +301,7 @@ describe('áreas y tareas de limpieza (B03)', () => {
 
   it('edita y desactiva tareas sin borrarlas', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const t = 'tarea-lavadero-05'
     expect((await p.pedir(admin, 'PATCH', `/tareas/${t}`, { pideNumero: false, nombre: 'Pileta grande' })).body)
       .toEqual({ id: t, areaId: 'lavadero', nombre: 'Pileta grande', pideNumero: false, activo: true })
@@ -317,7 +317,7 @@ describe('áreas y tareas de limpieza (B03)', () => {
 
   it('valida áreas y tareas y es solo para el administrador', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const op = await p.entrar('cocina')
     expect((await p.pedir(op, 'POST', '/areas', { nombre: 'X', sectores: ['cocina'] })).status).toBe(403)
     expect((await p.pedir(op, 'PATCH', '/areas/cocina', { nombre: 'X' })).status).toBe(403)
@@ -345,10 +345,10 @@ describe('áreas y tareas de limpieza (B03)', () => {
 describe('sucursales (B04)', () => {
   it('agrega una sucursal y aparece como destino para todos los sectores', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     // Crear sucursales es del super-administrador (Configuración → Ajustes avanzados).
     expect((await p.pedir(admin, 'POST', '/sucursales', { nombre: 'Sucursal Luque' })).status).toBe(403)
-    expect((await p.pedir(admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
+    admin = await p.entrar('dev')
     const r = await p.pedir(admin, 'POST', '/sucursales', { nombre: 'Sucursal Luque' })
     expect(r.status).toBe(200)
     expect(r.body).toEqual({ id: expect.any(String), nombre: 'Sucursal Luque', activo: true })
@@ -364,12 +364,12 @@ describe('sucursales (B04)', () => {
 
   it('renombra y desactiva: deja de ser destino pero no se borra', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const op = await p.entrar('chipitas')
     expect((await p.pedir(admin, 'PATCH', '/sucursales/suc-ruta1', { nombre: 'Sucursal Ruta 1' })).body.nombre).toBe('Sucursal Ruta 1')
     // Dar de baja es del super-administrador.
     expect((await p.pedir(admin, 'PATCH', '/sucursales/suc-ruta1', { activo: false })).status).toBe(403)
-    expect((await p.pedir(admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
+    admin = await p.entrar('dev')
     expect((await p.pedir(admin, 'PATCH', '/sucursales/suc-ruta1', { activo: false })).body.activo).toBe(false)
     expect((await p.pedir(op, 'GET', '/sucursales')).body.map((s: any) => s.id)).not.toContain('suc-ruta1')
     expect((await p.pedir(op, 'GET', '/sucursales?todos=1')).body.map((s: any) => s.id)).not.toContain('suc-ruta1')
@@ -381,11 +381,11 @@ describe('sucursales (B04)', () => {
 
   it('valida, no repite nombres y es solo para el administrador', async () => {
     const p = await nuevaPrueba()
-    const admin = await p.entrar('admin')
+    let admin = await p.entrar('admin')
     const op = await p.entrar('cocina')
     expect((await p.pedir(op, 'POST', '/sucursales', { nombre: 'X' })).status).toBe(403)
     expect((await p.pedir(op, 'PATCH', '/sucursales/suc-centro', { activo: false })).status).toBe(403)
-    expect((await p.pedir(admin, 'POST', '/auth/super', { clave: '1234' })).status).toBe(200)
+    admin = await p.entrar('dev')
     expect((await p.pedir(admin, 'POST', '/sucursales', { nombre: '' })).status).toBe(400)
     expect((await p.pedir(admin, 'POST', '/sucursales', { nombre: 'SUCURSAL centro' })).status).toBe(409)
     expect((await p.pedir(admin, 'PATCH', '/sucursales/suc-centro', { nombre: 'Sucursal Ruta 1' })).status).toBe(409)

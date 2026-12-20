@@ -1,6 +1,7 @@
 // Validación simple de cuerpos JSON. Cada función lanza un 400 con un mensaje para mostrar al usuario.
 import type { Context } from 'hono'
 import { esDiaValido } from '../shared/hora'
+import { miles } from '../shared/dinero'
 import { ErrorApi, invalido } from './errores'
 
 /** Lo más grande que se acepta: una foto de 1,5 MB en base64 (unos 2,1 MB) más el resto de la lectura. */
@@ -37,13 +38,13 @@ export function textoOpcional(v: unknown, campo: string, max = 500): string | nu
 
 export function entero(v: unknown, campo: string, { min = 0, max = 1_000_000 } = {}): number {
   if (typeof v !== 'number' || !Number.isInteger(v)) throw invalido(`${campo} debe ser un número entero.`)
-  if (v < min || v > max) throw invalido(`${campo} debe estar entre ${min} y ${max}.`)
+  if (v < min || v > max) throw invalido(`${campo} debe estar entre ${miles(min)} y ${miles(max)}.`)
   return v
 }
 
 export function numero(v: unknown, campo: string, { min = -1_000_000, max = 1_000_000 } = {}): number {
   if (typeof v !== 'number' || !Number.isFinite(v)) throw invalido(`${campo} debe ser un número.`)
-  if (v < min || v > max) throw invalido(`${campo} debe estar entre ${min} y ${max}.`)
+  if (v < min || v > max) throw invalido(`${campo} debe estar entre ${miles(min)} y ${miles(max)}.`)
   return v
 }
 

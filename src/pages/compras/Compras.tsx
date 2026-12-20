@@ -2,13 +2,17 @@
 // Pestañas: «Pendientes de pago» (el supervisor y el administrador marcan pagos parciales o totales; los sectores solo
 // miran), «Todas las compras» y, para supervisor y administrador, «Resumen» (reporte simple con Excel).
 // Los proveedores tienen su propio menú (/proveedores).
-import { Fragment, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { get, patch, post } from '../../cliente/api'
+import {
+  claveBorradorCompra, guardarBorradorCompra, leerBorradorCompra, resumenBorradorCompra, type BorradorCompra, type RenglonCompra,
+} from '../../cliente/borrador-compra'
 import { useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { celdaDia, descargarExcel, negrita } from '../../cliente/excel'
 import { usePuede, useUsuario } from '../../cliente/sesion'
+import { RangoFechas, SelectorFecha } from '../../components/Fecha'
 import Buscador, { normalizar } from '../../components/Buscador'
 import BotonIcono, { Acciones, LinkIcono } from '../../components/BotonIcono'
 import { Aviso, ConDatos } from '../../components/Estado'
@@ -17,7 +21,6 @@ import Modal from '../../components/Modal'
 import PartesPago, { faltaEnPartes, importesFinales, parteNueva, type ParteForm } from '../../components/PartesPago'
 import Volver from '../../components/Volver'
 import { gs, leerImporte, miles } from '../../shared/dinero'
-import { sectorDeRol } from '../../shared/permisos'
 import { diaLegible, diaPY, fechaHoraPY, inicioDeMes } from '../../shared/hora'
 import {
   NOMBRE_ESTADO_COMPRA, NOMBRE_MEDIO_PAGO, describirParte,
@@ -30,7 +33,13 @@ type Pestana = 'pendientes' | 'lista' | 'resumen'
 
 export default function Compras() {
   const puede = usePuede()
+  const { id: usuarioId } = useUsuario()
   const [params, setParams] = useSearchParams()
+  // Una compra que quedó a medio cargar (sesión vencida, página recargada): se ofrece seguir con ella.
+  const [sinGuardar] = useState(() => {
+    const b = leerBorradorCompra(claveBorradorCompra(usuarioId))
+    return b ? resumenBorradorCompra(b) : null
+  })
   const pestanas: [Pestana, string][] = [
     ['pendientes', 'Pendientes de pago'],
     ['lista', 'Todas las compras'],
@@ -39,13 +48,24 @@ export default function Compras() {
   const pedida = params.get('ver')
   const pestana: Pestana = pestanas.some(([p]) => p === pedida) ? (pedida as Pestana) : 'pendientes'
   const nueva = params.get('nueva')
+  // Se anuló una compra desde esta pantalla (evaluación ronda 4): el cartel de «Compra guardada» ya no vale.
+  const anulada = params.get('anulada')
   // Viene de la cuenta de un proveedor: la lista arranca filtrada por él.
   const proveedor = params.get('proveedor') ?? ''
   return (
     <>
       <Volver titulo="Compras" icono={<Icono nombre="compras" />}
         accion={<Link to="/compras/nueva" className="btn-primario btn-accion">+ Nueva compra</Link>} />
-      {nueva && pestana === 'pendientes' && (
+      {sinGuardar && !nueva && (
+        <div className="tarjeta compra-recuperada">
+          <Aviso tipo="ok">
+            Tenés una compra sin guardar ({sinGuardar.renglones} {sinGuardar.renglones === 1 ? 'renglón' : 'renglones'} · {gs(sinGuardar.total)}).
+          </Aviso>
+          <Link to="/compras/nueva" className="btn-secundario">Seguir con esa compra</Link>
+        </div>
+      )}
+      {anulada && <Aviso tipo="ok">Compra anulada: se descontó del stock.</Aviso>}
+      {nueva && !anulada && pestana === 'pendientes' && (
         <Aviso tipo="ok">
           Compra guardada: lo comprado ya suma al stock y quedó pendiente de pago
           {puede('compras.pagar') ? '. Tocala para marcar el pago.' : '. El pago lo marcan el supervisor o el administrador.'}
@@ -86,54 +106,97 @@ export function EtiquetaEstado({ c }: { c: Pick<Compra, 'estado' | 'vencida'> })
 
 // ---------- Nueva compra (página propia: /compras/nueva) ----------
 
-interface RenglonForm {
-  clave: number
-  productoId: string
-  /** Renglón de texto libre (flete, servicio…), sin stock. */
-  libre: boolean
-  detalle: string
-  cantidad: string
-  precio: number
-  lote: string
-  /** Vencimiento del lote (materia prima de Chipería). */
-  vence: string
-}
+type RenglonForm = RenglonCompra
 
 let siguienteClave = 1
-const renglonVacio = (): RenglonForm => ({ clave: siguienteClave++, productoId: '', libre: false, detalle: '', cantidad: '', precio: 0, lote: '', vence: '' })
+const renglonVacio = (): RenglonForm => ({ clave: siguienteClave++, productoId: '', libre: false, detalle: '', cantidad: '', precio: 0, lote: '', vence: '', deposito: '' })
 
+/** Depósito de venta por defecto: Venta frente si recibe el producto; si no, el único (o primero) que lo recibe. */
+const depositoInicial = (p: ProductoCompra) => p.depositosVenta?.find((d) => d.id === 'venta')?.id ?? p.depositosVenta?.[0]?.id ?? ''
+
+/**
+ * Si el producto ya está en otro renglón, el nuevo arranca en un depósito de venta que todavía no tiene (para repartir
+ * entre el frente y el comedor, ronda 3); si no queda ninguno, en el de siempre.
+ */
+const depositoLibre = (p: ProductoCompra, otros: RenglonForm[]) => {
+  const usados = new Set(otros.filter((r) => r.productoId === p.id).map((r) => r.deposito))
+  return usados.size ? p.depositosVenta?.find((d) => !usados.has(d.id))?.id ?? depositoInicial(p) : depositoInicial(p)
+}
+
+/** La unidad de medida como se muestra al cargar la factura: lo que se cuenta por unidad dice «und» (Mati, 2026-12-20). */
+export const unidadCorta = (unidad: string) => (!unidad || unidad === 'unidades' ? 'und' : unidad)
 const aCantidad = (s: string) => Number(s.replace(',', '.')) || 0
 
 /**
  * Carga de una compra. Proveedor y comprobante son opcionales (hay proveedores locales sin nombre ni factura, como el
  * del huevo o el queso). La compra se guarda siempre pendiente de pago y se pasa a «Pendientes de pago», donde el
  * supervisor o el administrador marcan el pago.
+ * Lo que se va cargando queda en un borrador local, por usuario (Mati, 10/12): si la sesión vence o se recarga la
+ * página, al volver acá se recupera. Se borra al guardar, al descartarla o al salir sin guardar.
  */
 export function NuevaCompra() {
   const u = useUsuario()
   const puede = usePuede()
   const navegar = useNavigate()
-  const libre = sectorDeRol(u.rol) === null
+  const libre = u.rol !== 'productor'
   const hoy = diaPY()
+  const claveBorrador = claveBorradorCompra(u.id)
+  const [borrador] = useState(() => {
+    const b = leerBorradorCompra(claveBorrador)
+    if (b) siguienteClave = Math.max(siguienteClave, ...b.renglones.map((r) => r.clave + 1))
+    return b
+  })
+  const [recuperada, setRecuperada] = useState(borrador !== null)
   const proveedores = useConsulta<Proveedor[]>('/proveedores')
   const productos = useConsulta<ProductoCompra[]>('/compras/productos')
-  const [proveedor, setProveedor] = useState<Proveedor | null>(null)
-  const [comprobante, setComprobante] = useState('')
-  const [diaCompra, setDiaCompra] = useState(hoy)
-  const [vencimiento, setVencimiento] = useState('')
-  const [nota, setNota] = useState('')
-  const [renglones, setRenglones] = useState<RenglonForm[]>([renglonVacio()])
-  /** Renglón con el basurero a la vista (después de un clic derecho o de mantenerlo apretado). */
+  const [proveedor, setProveedor] = useState<Proveedor | null>(borrador?.proveedor ?? null)
+  const [comprobante, setComprobante] = useState(borrador?.comprobante ?? '')
+  const [diaCompra, setDiaCompra] = useState(borrador?.diaCompra || hoy)
+  const [vencimiento, setVencimiento] = useState(borrador?.vencimiento ?? '')
+  const [nota, setNota] = useState(borrador?.nota ?? '')
+  const [renglones, setRenglones] = useState<RenglonForm[]>(() => {
+    const rs = borrador?.renglones ?? []
+    // Siempre queda una línea vacía al final para seguir cargando.
+    return rs.length && (rs[rs.length - 1].productoId || rs[rs.length - 1].libre) ? [...rs, renglonVacio()] : rs.length ? rs : [renglonVacio()]
+  })
+  /** Renglón marcado para quitar (después de un clic derecho o de mantenerlo apretado): su «Quitar» queda resaltado. */
   const [menu, setMenu] = useState<number | null>(null)
+  /** I16: adónde quería ir al salir con la compra a medio cargar (se confirma en pantalla). */
+  const [saliendo, setSaliendo] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const guardar = useAccion((p: PedidoCompra) => post<Compra>('/compras', p))
+  /** La compra ya se guardó o se descartó al salir: no se vuelve a escribir el borrador. */
+  const terminada = useRef(false)
+
+  // Cada cambio queda en el borrador (sin nada cargado, se borra). Nada se registra en el servidor hasta «Guardar compra».
+  useEffect(() => {
+    if (terminada.current) return
+    const b: BorradorCompra = { proveedor, comprobante, diaCompra, vencimiento, nota, renglones }
+    guardarBorradorCompra(claveBorrador, b)
+  }, [claveBorrador, proveedor, comprobante, diaCompra, vencimiento, nota, renglones])
+  const olvidarBorrador = () => {
+    terminada.current = true
+    guardarBorradorCompra(claveBorrador, null)
+  }
+  const descartar = () => {
+    setRecuperada(false)
+    setProveedor(null)
+    setComprobante('')
+    setDiaCompra(hoy)
+    setVencimiento('')
+    setNota('')
+    setRenglones([renglonVacio()])
+    setAviso(null)
+    guardar.limpiarError()
+    guardarBorradorCompra(claveBorrador, null)
+  }
 
   // El basurero se esconde al tocar en otro lado o con Escape.
   useEffect(() => {
     if (menu === null) return
     const cerrar = (e: Event) => {
       if (e instanceof KeyboardEvent && e.key !== 'Escape') return
-      if (e instanceof MouseEvent && (e.target as HTMLElement).closest('.btn-basurero')) return
+      if (e instanceof MouseEvent && (e.target as HTMLElement).closest('.btn-quitar-renglon')) return
       setMenu(null)
     }
     document.addEventListener('mousedown', cerrar)
@@ -148,7 +211,8 @@ export function NuevaCompra() {
   const porId = useMemo(() => new Map(lista.map((p) => [p.id, p])), [lista])
   const opciones = useMemo(() => lista.map((p) => ({
     ...p,
-    detalle: [p.categoriaNombre, p.unidad !== 'unidades' ? p.unidad : null].filter(Boolean).join(' · '),
+    // Siempre con su unidad de medida (Mati, 2026-12-20): lo que se cuenta por unidad dice «und».
+    detalle: [p.categoriaNombre, unidadCorta(p.unidad)].filter(Boolean).join(' · '),
   })), [lista])
   const opcionesProveedor = useMemo(() => (proveedores.datos ?? []).map((p) => ({ ...p, codigo: p.ruc, detalle: p.telefono })), [proveedores.datos])
 
@@ -189,9 +253,16 @@ export function NuevaCompra() {
         return setAviso(`${nombre} se vende por unidad: cargá un número entero.`)
       }
       if (r.precio <= 0) { enfocar(`precio-${r.clave}`); return setAviso(`Cargá el precio de ${nombre}.`) }
-      if (r.productoId && porId.get(r.productoId)?.loteMP && !r.vence) {
-        enfocar(`vence-${r.clave}`)
-        return setAviso(`Cargá cuándo vence ${nombre}: con eso queda su lote en «Materia prima y lotes».`)
+      // El mismo producto va en dos renglones solo si entra en depósitos de venta distintos.
+      const p = porId.get(r.productoId)
+      const repetido = p && usados.find((o) => o !== r && o.productoId === r.productoId
+        && (p.tipo !== 'reventa' || o.deposito === r.deposito))
+      if (p && repetido && usados.indexOf(repetido) < usados.indexOf(r)) {
+        enfocar(`cant-${r.clave}`)
+        const destino = (p.depositosVenta?.length ?? 0) > 1 ? p.depositosVenta!.find((d) => d.id === r.deposito)?.nombre : null
+        return setAviso(destino
+          ? `${nombre} está dos veces para ${destino}: juntá las cantidades en un solo renglón o elegí otro depósito en «Entra en».`
+          : `${nombre} está repetido en la compra: juntá las cantidades en un solo renglón.`)
       }
     }
     const r = await guardar.ejecutar({
@@ -205,19 +276,55 @@ export function NuevaCompra() {
         detalle: x.productoId ? null : x.detalle.trim(),
         cantidad: cantidadDe(x),
         precioUnitario: x.precio,
-        lote: x.lote || null,
-        vencimiento: porId.get(x.productoId)?.loteMP ? x.vence || null : null,
+        depositoId: porId.get(x.productoId)?.tipo === 'reventa' ? x.deposito || null : null,
       })),
     })
-    if (r) navegar(`/compras?ver=pendientes&nueva=${r.id}`)
+    if (r) {
+      olvidarBorrador()
+      navegar(`/compras?ver=pendientes&nueva=${r.id}`)
+    }
   }
 
   const sinProductos = productos.datos && productos.datos.length === 0
   const cargados = renglones.filter(usado).length
+  const aMedias = cargados > 0 || !!proveedor || !!comprobante.trim() || !!nota.trim()
+
+  // I16: con la compra a medio cargar, salir por un link (Volver, Cancelar, el menú) pide confirmación en pantalla. Cerrar
+  // o recargar la pestaña lo pregunta el navegador.
+  useEffect(() => {
+    if (!aMedias || guardar.enviando) return
+    const alTocar = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      const a = (e.target as HTMLElement | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+      const href = a?.getAttribute('href') ?? ''
+      if (!a || a.target === '_blank' || !href.startsWith('#/')) return
+      e.preventDefault()
+      e.stopPropagation()
+      setSaliendo(href.slice(1))
+    }
+    const alCerrar = (e: BeforeUnloadEvent) => { e.preventDefault() }
+    document.addEventListener('click', alTocar, true)
+    window.addEventListener('beforeunload', alCerrar)
+    return () => {
+      document.removeEventListener('click', alTocar, true)
+      window.removeEventListener('beforeunload', alCerrar)
+    }
+  }, [aMedias, guardar.enviando])
 
   return (
     <>
       <Volver titulo="Nueva compra" icono={<Icono nombre="compras" />} a="/compras" />
+      {recuperada && borrador && (
+        <div className="tarjeta compra-recuperada">
+          <Aviso tipo="ok">
+            {(() => {
+              const { renglones: n, total: t } = resumenBorradorCompra(borrador)
+              return <>Recuperamos la compra que quedó sin guardar ({n} {n === 1 ? 'renglón' : 'renglones'} · {gs(t)}). Todavía no se guardó: revisala y guardala, o descartala.</>
+            })()}
+          </Aviso>
+          <button type="button" className="btn-secundario" onClick={descartar}>Descartar esa compra</button>
+        </div>
+      )}
       {sinProductos && (
         <Aviso>
           {libre
@@ -229,19 +336,15 @@ export function NuevaCompra() {
         <Buscador
           etiqueta="Proveedor" opciones={opcionesProveedor} elegido={proveedor ? opcionesProveedor.find((p) => p.id === proveedor.id) ?? null : null}
           onElegir={(p) => setProveedor(p)} vaciable placeholder="Sin nombre (opcional): buscá por nombre o RUC"
+          sinResultados={puede('proveedores.gestionar') ? undefined
+            : () => <>No está cargado. Dejalo vacío y avisale al supervisor para que lo agregue.</>}
         />
         <label className="campo">
           <span>N° de factura o recibo <span className="opcional">opcional</span></span>
           <input value={comprobante} maxLength={60} onChange={(e) => setComprobante(e.target.value)} placeholder="001-001-0001234" />
         </label>
-        <label className="campo">
-          <span>Fecha de la compra</span>
-          <input type="date" value={diaCompra} max={hoy} onChange={(e) => setDiaCompra(e.target.value)} />
-        </label>
-        <label className="campo">
-          <span>Vence el pago <span className="opcional">opcional</span></span>
-          <input type="date" value={vencimiento} min={diaCompra} onChange={(e) => setVencimiento(e.target.value)} />
-        </label>
+        <SelectorFecha titulo="Fecha de la compra" valor={diaCompra} hoy={hoy} maximo={vencimiento} elegir={setDiaCompra} obligatorio />
+        <SelectorFecha titulo="Vence el pago" valor={vencimiento} hoy={hoy} minimo={diaCompra} elegir={setVencimiento} futuro opcional />
       </section>
       {puede('proveedores.gestionar') && !proveedores.cargando && !opcionesProveedor.length && (
         <p className="suave chico">Todavía no hay proveedores: la compra queda «Sin nombre», o crealos en <Link className="btn-discreto chico" to="/proveedores">Proveedores</Link>.</p>
@@ -253,6 +356,7 @@ export function NuevaCompra() {
         </div>
         {renglones.map((r, i) => {
           const p = porId.get(r.productoId)
+          const variosDepositos = (p?.depositosVenta?.length ?? 0) > 1
           const ultimo = i === renglones.length - 1
           return (
             <div key={r.clave} className={`renglon${menu === r.clave ? ' con-menu' : ''}${!usado(r) ? ' vacio' : ''}`}
@@ -260,6 +364,7 @@ export function NuevaCompra() {
                 if (!usado(r) && renglones.length === 1) return
                 e.preventDefault()
                 setMenu(r.clave)
+                e.currentTarget.querySelector<HTMLButtonElement>('.btn-quitar-renglon')?.focus()
               }}>
               {r.libre ? (
                 <label className="campo renglon-producto">
@@ -270,12 +375,12 @@ export function NuevaCompra() {
                 </label>
               ) : (
                 <Buscador
-                  className="renglon-producto" inputId={`prod-${r.clave}`} sinEtiqueta etiqueta={`Producto ${i + 1}`} opciones={opciones}
+                  className="renglon-producto" inputId={`prod-${r.clave}`} sinEtiqueta etiqueta={`Producto ${i + 1}`} opciones={opciones} alEscribir
                   elegido={opciones.find((x) => x.id === r.productoId) ?? null}
                   placeholder={ultimo && i > 0 ? 'Agregar otro producto…' : 'Buscá el producto por nombre o código…'}
                   onElegir={(x) => {
                     if (!x) return
-                    cambiar(r.clave, { productoId: x.id, libre: false, detalle: '' })
+                    cambiar(r.clave, { productoId: x.id, libre: false, detalle: '', deposito: depositoLibre(x, renglones.filter((o) => o.clave !== r.clave)) })
                     enfocar(`cant-${r.clave}`)
                   }}
                   extra={libre ? { texto: '+ Otro gasto sin stock (flete, servicio…)', alElegir: () => cambiar(r.clave, { productoId: '', libre: true }) } : undefined}
@@ -287,7 +392,7 @@ export function NuevaCompra() {
                   <input id={`cant-${r.clave}`} inputMode="decimal" value={r.cantidad} placeholder={r.libre ? '1' : '0'} disabled={!usado(r)}
                     onChange={(e) => cambiar(r.clave, { cantidad: e.target.value })}
                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); enfocar(`precio-${r.clave}`) } }} />
-                  {p && p.unidad !== 'unidades' && <span className="sufijo">{p.unidad}</span>}
+                  {p && <span className="sufijo">{unidadCorta(p.unidad)}</span>}
                 </span>
               </label>
               <label className="campo renglon-precio">
@@ -306,25 +411,31 @@ export function NuevaCompra() {
               </label>
               <output className="renglon-subtotal" aria-label="Subtotal">{usado(r) ? gs(subtotal(r)) : ''}</output>
               <div className="renglon-acciones">
-                {menu === r.clave && (
-                  <button type="button" className="btn-basurero" aria-label="Borrar esta línea" title="Borrar esta línea" autoFocus onClick={() => quitar(r.clave)}>
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" /></svg>
-                  </button>
+                {usado(r) && (
+                  <BotonIcono
+                    icono="basurero" tono="peligro" className="btn-quitar-renglon" palabra="Quitar"
+                    texto={`Quitar ${p?.nombre ?? (r.detalle.trim() || 'este renglón')} de la compra`} onClick={() => quitar(r.clave)}
+                  />
                 )}
               </div>
-              {p?.conLotes && (
+              {p && (p.conLotes || variosDepositos) && (
                 <div className="renglon-lote">
-                  <label className="campo">
-                    <span>{p.loteMP ? 'N° de lote' : 'Lote'} <span className="opcional">{p.loteMP ? 'si el envase lo trae' : 'opcional'}</span></span>
-                    <input value={r.lote} maxLength={40} onChange={(e) => cambiar(r.clave, { lote: e.target.value })} />
-                  </label>
-                  {p.loteMP && (
-                    <label className="campo">
-                      <span>Vence</span>
-                      <input id={`vence-${r.clave}`} type="date" value={r.vence} min={hoy} required onChange={(e) => cambiar(r.clave, { vence: e.target.value })} />
-                    </label>
+                  {variosDepositos && (
+                    <div className="renglon-deposito">
+                      <span id={`dep-${r.clave}`}>Entra en</span>
+                      <div className="segmentado" role="group" aria-labelledby={`dep-${r.clave}`}>
+                        {p.depositosVenta!.map((d) => (
+                          <button key={d.id} type="button" className={r.deposito === d.id ? 'activo' : ''} aria-pressed={r.deposito === d.id}
+                            onClick={() => cambiar(r.clave, { deposito: d.id })}>{d.nombre}</button>
+                        ))}
+                      </div>
+                    </div>
                   )}
-                  {p.loteMP && <span className="suave chico">Queda como lote de materia prima, para elegirlo en la amasada.</span>}
+                  {p.loteMP && (
+                    <span className="suave chico">
+                      Entra con el lote del proveedor: {proveedor?.codigo ? `${proveedor.codigo}-${hoy.slice(2).replaceAll('-', '')}-…` : `VAR-${hoy.slice(2).replaceAll('-', '')}`} (el mismo para toda esta factura).
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -332,7 +443,7 @@ export function NuevaCompra() {
         })}
         <div className="renglones-pie">
           <span className="suave chico">
-            {cargados > 0 ? `${cargados} ${cargados === 1 ? 'producto' : 'productos'} · ` : ''}Para borrar una línea: clic derecho sobre ella (en el celular, mantenela apretada).
+            {cargados > 0 ? `${cargados} ${cargados === 1 ? 'producto' : 'productos'}` : ''}
           </span>
           <div className="total-compra"><span>Total</span><strong>{gs(total)}</strong></div>
         </div>
@@ -350,8 +461,22 @@ export function NuevaCompra() {
         <button type="button" className="btn-primario" disabled={guardar.enviando || !cargados} onClick={() => void enviar()}>
           {guardar.enviando ? 'Guardando…' : `Guardar compra${total ? ` · ${gs(total)}` : ''}`}
         </button>
-        <LinkIcono to="/compras" icono="cancelar" texto="Cancelar la compra" />
+        <LinkIcono to="/compras" icono="cancelar" texto="Cancelar la compra" palabra="Cancelar" />
       </div>
+      {saliendo !== null && (
+        <Modal titulo="¿Salir sin guardar la compra?" alCerrar={() => setSaliendo(null)}>
+          <p>
+            Cargaste {cargados === 0 ? 'datos de la compra' : cargados === 1 ? '1 producto' : `${cargados} productos`}
+            {total ? <> por <strong>{gs(total)}</strong></> : null}. Si salís ahora, se pierde todo lo cargado.
+          </p>
+          <div className="fila-acciones">
+            <button type="button" className="btn-primario" autoFocus onClick={() => setSaliendo(null)}>Seguir cargando</button>
+            <button type="button" className="btn-secundario peligro" onClick={() => { const a = saliendo; setSaliendo(null); olvidarBorrador(); navegar(a) }}>
+              Salir sin guardar
+            </button>
+          </div>
+        </Modal>
+      )}
     </>
   )
 }
@@ -372,13 +497,12 @@ function ListaCompras({ soloPendientes = false, abrir = null, proveedorInicial =
     desde, hasta, proveedor, estado: soloPendientes ? 'pendiente,parcial' : estado,
   })
   const [abierta, setAbierta] = useState<string | null>(abrir)
-  const conQuien = !sectorDeRol(u.rol)
+  const conQuien = u.rol !== 'productor'
 
   return (
     <>
       <div className="tarjeta filtros">
-        <label className="campo"><span>Desde</span><input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} /></label>
-        <label className="campo"><span>Hasta</span><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} /></label>
+        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} />
         <label className="campo">
           <span>Proveedor</span>
           <select value={proveedor} onChange={(e) => setProveedor(e.target.value)}>
@@ -406,48 +530,50 @@ function ListaCompras({ soloPendientes = false, abrir = null, proveedorInicial =
                 {lista.length} {lista.length === 1 ? 'compra' : 'compras'} · Total {gs(lista.filter((c) => c.estado !== 'anulada').reduce((s, c) => s + c.total, 0))}
                 {deuda > 0 && ` · Falta pagar ${gs(deuda)}`}
               </p>
-              <table className="tabla tabla-tarjetas">
-                <thead>
-                  <tr>
-                    <th>Proveedor</th><th>Fecha</th><th>Comprobante</th>
-                    {conQuien && <th>Cargó</th>}
-                    <th className="num">Total</th><th>Estado</th><th className="num">Falta pagar</th>
-                    <th className="acciones"><span className="solo-lector">Acciones</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {lista.map((c) => {
-                    const abre = () => setAbierta(abierta === c.id ? null : c.id)
-                    return (
-                      <Fragment key={c.id}>
-                        <tr className={`se-abre${c.estado === 'anulada' ? ' apagado' : ''}${abierta === c.id ? ' con-detalle' : ''}`} onClick={abre}>
-                          <td data-etiqueta="Proveedor"><strong>{c.proveedorNombre}</strong></td>
-                          <td data-etiqueta="Fecha">
-                            {diaLegible(c.diaCompra)}
-                            {c.vencimiento && <span className="suave chico"> · vence {diaLegible(c.vencimiento)}</span>}
-                          </td>
-                          <td data-etiqueta="Comprobante" className={c.comprobante ? undefined : 'vacia'}>{c.comprobante || <span className="suave">—</span>}</td>
-                          {conQuien && <td data-etiqueta="Cargó">{c.sector ? sectores.nombre(c.sector) : c.usuarioNombre}</td>}
-                          <td data-etiqueta="Total" className="num"><strong>{gs(c.total)}</strong></td>
-                          <td data-etiqueta="Estado"><EtiquetaEstado c={c} /></td>
-                          <td data-etiqueta="Falta pagar" className={`num${c.saldo > 0 && c.estado !== 'anulada' ? '' : ' vacia'}`}>
-                            {c.saldo > 0 && c.estado !== 'anulada' ? gs(c.saldo) : <span className="suave">—</span>}
-                          </td>
-                          <td className="acciones">
-                            <BotonIcono
-                              icono="ver" texto={abierta === c.id ? 'Ocultar el detalle' : 'Ver detalle y pagos'} presionado={abierta === c.id}
-                              onClick={(e) => { e.stopPropagation(); abre() }}
-                            />
-                          </td>
-                        </tr>
-                        {abierta === c.id && (
-                          <tr className="fila-detalle"><td colSpan={conQuien ? 8 : 7}><DetalleCompra id={c.id} /></td></tr>
-                        )}
-                      </Fragment>
-                    )
-                  })}
-                </tbody>
-              </table>
+              <div className="tabla-marco">
+                <table className="tabla tabla-tarjetas">
+                  <thead>
+                    <tr>
+                      <th>Proveedor</th><th>Fecha</th><th>Comprobante</th>
+                      {conQuien && <th>Cargó</th>}
+                      <th className="num">Total</th><th>Estado</th><th className="num">Falta pagar</th>
+                      <th className="acciones"><span className="solo-lector">Acciones</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lista.map((c) => {
+                      const abre = () => setAbierta(abierta === c.id ? null : c.id)
+                      return (
+                        <Fragment key={c.id}>
+                          <tr className={`se-abre${c.estado === 'anulada' ? ' apagado' : ''}${abierta === c.id ? ' con-detalle' : ''}`} onClick={abre}>
+                            <td data-etiqueta="Proveedor"><strong>{c.proveedorNombre}</strong></td>
+                            <td data-etiqueta="Fecha">
+                              {diaLegible(c.diaCompra)}
+                              {c.vencimiento && <span className="suave chico"> · vence {diaLegible(c.vencimiento)}</span>}
+                            </td>
+                            <td data-etiqueta="Comprobante" className={c.comprobante ? undefined : 'vacia'}>{c.comprobante || <span className="suave">—</span>}</td>
+                            {conQuien && <td data-etiqueta="Cargó">{c.sector ? sectores.nombre(c.sector) : c.usuarioNombre}</td>}
+                            <td data-etiqueta="Total" className="num"><strong>{gs(c.total)}</strong></td>
+                            <td data-etiqueta="Estado"><EtiquetaEstado c={c} /></td>
+                            <td data-etiqueta="Falta pagar" className={`num${c.saldo > 0 && c.estado !== 'anulada' ? '' : ' vacia'}`}>
+                              {c.saldo > 0 && c.estado !== 'anulada' ? gs(c.saldo) : <span className="suave">—</span>}
+                            </td>
+                            <td className="acciones">
+                              <BotonIcono
+                                icono="ver" texto={abierta === c.id ? 'Ocultar el detalle' : 'Ver detalle y pagos'} palabra={abierta === c.id ? 'Ocultar' : 'Ver detalle'} presionado={abierta === c.id}
+                                onClick={(e) => { e.stopPropagation(); abre() }}
+                              />
+                            </td>
+                          </tr>
+                          {abierta === c.id && (
+                            <tr className="fila-detalle"><td colSpan={conQuien ? 8 : 7}><DetalleCompra id={c.id} /></td></tr>
+                          )}
+                        </Fragment>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </>
           )
         }}
@@ -468,7 +594,7 @@ function DetalleCompra({ id }: { id: string }) {
             <tbody>
               {compra.items.map((i) => (
                 <tr key={i.id}>
-                  <td>{i.productoNombre ?? i.detalle}{i.lote && <span className="suave"> · lote {i.lote}</span>}{i.vencimiento && <span className="suave"> · vence {diaLegible(i.vencimiento)}</span>}{!i.productoId && <span className="suave chico"> (sin stock)</span>}</td>
+                  <td>{i.productoNombre ?? i.detalle}{i.lote && <span className="suave"> · lote {i.lote}</span>}{i.vencimiento && <span className="suave"> · vence {diaLegible(i.vencimiento)}</span>}{i.depositoVenta && <span className="suave"> · entró en {i.depositoVenta}</span>}{!i.productoId && <span className="suave chico"> (sin stock)</span>}</td>
                   <td>{String(i.cantidad).replace('.', ',')}</td>
                   <td>{miles(i.precioUnitario)}</td>
                   <td>{miles(i.subtotal)}</td>
@@ -501,6 +627,8 @@ function agruparPagos(pagos: PagoProveedor[]): PagoProveedor[][] {
 }
 
 function Pagos({ compra }: { compra: Compra }) {
+  const { pathname } = useLocation()
+  const [, setParams] = useSearchParams()
   const hoy = diaPY()
   const [partes, setPartes] = useState<ParteForm[]>(() => [parteNueva()])
   const [diaPago, setDiaPago] = useState(hoy)
@@ -524,6 +652,15 @@ function Pagos({ compra }: { compra: Compra }) {
     if (await anular.ejecutar(ruta)) {
       setAnulando(null)
       setMotivo('')
+      // En Compras, la compra anulada reemplaza el cartel de «Compra guardada» (sale `nueva` de la dirección).
+      if (ruta === `/compras/${compra.id}/anular` && pathname === '/compras') {
+        setParams((p) => {
+          const q = new URLSearchParams(p)
+          q.delete('nueva')
+          q.set('anulada', compra.id)
+          return q
+        }, { replace: true })
+      }
     }
   }
   const pedirMotivo = (clave: string, ruta: string, texto: string) =>
@@ -531,7 +668,7 @@ function Pagos({ compra }: { compra: Compra }) {
       <div className="filtros anular">
         <label className="campo"><span>Motivo</span><input value={motivo} maxLength={300} autoFocus onChange={(e) => setMotivo(e.target.value)} /></label>
         <button type="button" className="btn-primario" disabled={anular.enviando || !motivo.trim()} onClick={() => void confirmarAnulacion(ruta)}>{texto}</button>
-        <BotonIcono icono="cancelar" texto="Cancelar" onClick={() => setAnulando(null)} />
+        <BotonIcono icono="cancelar" texto="Cancelar" palabra="Cancelar" onClick={() => setAnulando(null)} />
       </div>
     )
 
@@ -550,7 +687,7 @@ function Pagos({ compra }: { compra: Compra }) {
                 </span>
                 {g.anulado
                   ? <span className="chico"> (anulado: {g.motivoAnulacion})</span>
-                  : anulando !== g.id && <BotonIcono icono="anular" texto={varias ? 'Anular esta parte del pago' : 'Anular este pago'} tono="peligro" onClick={() => { setAnulando(g.id); setMotivo('') }} />}
+                  : anulando !== g.id && <BotonIcono icono="anular" texto={varias ? 'Anular esta parte del pago' : 'Anular este pago'} palabra="Anular" tono="peligro" onClick={() => { setAnulando(g.id); setMotivo('') }} />}
                 {pedirMotivo(g.id, `/pagos-proveedor/${g.id}/anular`, varias ? 'Anular esta parte' : 'Anular este pago')}
               </li>
             )
@@ -573,7 +710,7 @@ function Pagos({ compra }: { compra: Compra }) {
         <div className="tarjeta">
           <PartesPago partes={partes} onChange={setPartes} objetivo={compra.saldo} modo="compra" />
           <div className="filtros pago-datos">
-            <label className="campo"><span>Fecha del pago</span><input type="date" value={diaPago} max={hoy} onChange={(e) => setDiaPago(e.target.value)} /></label>
+            <SelectorFecha titulo="Fecha del pago" valor={diaPago} hoy={hoy} elegir={setDiaPago} obligatorio />
             <label className="campo"><span>Nota (opcional)</span><input value={nota} maxLength={300} onChange={(e) => setNota(e.target.value)} /></label>
             {hayEfectivo && (
               <label className="check">
@@ -600,7 +737,7 @@ function Pagos({ compra }: { compra: Compra }) {
       <Aviso>{pagar.error ?? anular.error}</Aviso>
       {compra.estado !== 'anulada' && compra.pagado === 0 && (
         <>
-          {anulando !== 'compra' && <div className="fila-acciones"><BotonIcono icono="anular" texto="Anular la compra" tono="peligro" onClick={() => { setAnulando('compra'); setMotivo('') }} /></div>}
+          {anulando !== 'compra' && <div className="fila-acciones"><BotonIcono icono="anular" texto="Anular la compra" palabra="Anular la compra" tono="peligro" onClick={() => { setAnulando('compra'); setMotivo('') }} /></div>}
           {pedirMotivo('compra', `/compras/${compra.id}/anular`, 'Anular la compra y descontar el stock')}
         </>
       )}
@@ -610,13 +747,28 @@ function Pagos({ compra }: { compra: Compra }) {
 
 // ---------- Proveedores ----------
 
-interface DatosProveedor { nombre: string; ruc: string; telefono: string; notas: string }
-const VACIO: DatosProveedor = { nombre: '', ruc: '', telefono: '', notas: '' }
+interface DatosProveedor { nombre: string; codigo: string; ruc: string; telefono: string; notas: string }
+const VACIO: DatosProveedor = { nombre: '', codigo: '', ruc: '', telefono: '', notas: '' }
+
+/** Las 3 primeras letras del nombre, sin acentos ni Ñ: «Lácteos Trébol» → LAC. */
+const codigoSugerido = (nombre: string) =>
+  nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3)
 
 function CamposProveedor({ d, set }: { d: DatosProveedor; set: (d: DatosProveedor) => void }) {
+  // Mientras no se toque el código, sigue al nombre.
+  const [tocado, setTocado] = useState(!!d.codigo)
   return (
     <>
-      <label className="campo"><span>Nombre</span><input value={d.nombre} maxLength={100} required autoFocus onChange={(e) => set({ ...d, nombre: e.target.value })} /></label>
+      <label className="campo"><span>Nombre</span><input value={d.nombre} maxLength={100} required autoFocus
+        onChange={(e) => set({ ...d, nombre: e.target.value, ...(tocado ? {} : { codigo: codigoSugerido(e.target.value) }) })} /></label>
+      <label className="campo">
+        <span>Código de lote (3 letras)</span>
+        <input value={d.codigo} maxLength={3} required autoCapitalize="characters" spellCheck={false} placeholder="LAC"
+          onChange={(e) => { setTocado(true); set({ ...d, codigo: e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) }) }} />
+        <span className="suave chico">
+          Va en los lotes de lo que trae: {d.codigo.length === 3 ? d.codigo : 'LAC'}-AAMMDD-1, -2… (una por factura del día, hasta 9). VAR es para lo que entra sin proveedor.
+        </span>
+      </label>
       <label className="campo"><span>RUC <span className="opcional">opcional</span></span><input value={d.ruc} maxLength={30} onChange={(e) => set({ ...d, ruc: e.target.value })} /></label>
       <label className="campo"><span>Teléfono <span className="opcional">opcional</span></span><input value={d.telefono} maxLength={40} onChange={(e) => set({ ...d, telefono: e.target.value })} /></label>
       <label className="campo"><span>Notas <span className="opcional">opcional</span></span><textarea value={d.notas} maxLength={300} rows={3} onChange={(e) => set({ ...d, notas: e.target.value })} /></label>
@@ -645,7 +797,7 @@ function Proveedores() {
         {(lista) => {
           if (!lista.length) return <p className="suave">Todavía no hay proveedores. Agregá el primero con «+ Nuevo proveedor».</p>
           const q = normalizar(busca)
-          const vistos = q ? lista.filter((p) => normalizar([p.nombre, p.ruc, p.telefono, p.notas].join(' ')).includes(q)) : lista
+          const vistos = q ? lista.filter((p) => normalizar([p.nombre, p.codigo, p.ruc, p.telefono, p.notas].join(' ')).includes(q)) : lista
           const conSaldo = lista.some((p) => p.saldo !== null)
           return (
             <>
@@ -656,20 +808,22 @@ function Proveedores() {
                 </label>
               )}
               {vistos.length ? (
-                <table className="tabla tabla-tarjetas">
-                  <thead>
-                    <tr>
-                      <th>Proveedor</th><th>RUC</th><th>Teléfono</th><th>Notas</th>
-                      {conSaldo && <th className="num">Se le debe</th>}
-                      <th className="acciones"><span className="solo-lector">Acciones</span></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {vistos.map((p) => (
-                      <FilaProveedor key={p.id} p={p} conSaldo={conSaldo} conCuenta={conCuenta} abrir={abrir} />
-                    ))}
-                  </tbody>
-                </table>
+                <div className="tabla-marco">
+                  <table className="tabla tabla-tarjetas">
+                    <thead>
+                      <tr>
+                        <th>Proveedor</th><th>Código</th><th>RUC</th><th>Teléfono</th><th>Notas</th>
+                        {conSaldo && <th className="num">Se le debe</th>}
+                        <th className="acciones"><span className="solo-lector">Acciones</span></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {vistos.map((p) => (
+                        <FilaProveedor key={p.id} p={p} conSaldo={conSaldo} conCuenta={conCuenta} abrir={abrir} />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               ) : <p className="suave">No hay proveedores con «{busca}».</p>}
             </>
           )
@@ -689,6 +843,7 @@ function FilaProveedor({ p, conSaldo, conCuenta, abrir }: {
   return (
     <tr className={p.activo ? '' : 'apagado'}>
       <td data-etiqueta="Proveedor"><strong>{p.nombre}</strong>{!p.activo && <span className="etiqueta apagada">Desactivado</span>}</td>
+      <td data-etiqueta="Código" className="sin-cortar">{p.codigo ? <strong>{p.codigo}</strong> : <span className="error">Falta</span>}</td>
       <td data-etiqueta="RUC" className={p.ruc ? 'sin-cortar' : 'vacia'}>{p.ruc || nada}</td>
       <td data-etiqueta="Teléfono" className={p.telefono ? 'sin-cortar' : 'vacia'}>{p.telefono || nada}</td>
       <td data-etiqueta="Notas" className={`texto-largo${p.notas ? '' : ' vacia'}`}>{p.notas || nada}</td>
@@ -699,11 +854,11 @@ function FilaProveedor({ p, conSaldo, conCuenta, abrir }: {
       )}
       <td className="acciones">
         <Acciones>
-          <BotonIcono icono="editar" texto={`Editar ${p.nombre}`} onClick={() => abrir({ tipo: 'editar', p })} />
+          <BotonIcono icono="editar" texto={`Editar ${p.nombre}`} palabra="Editar" onClick={() => abrir({ tipo: 'editar', p })} />
           {p.activo
-            ? <BotonIcono icono="desactivar" texto={`Desactivar ${p.nombre}`} tono="peligro" onClick={() => abrir({ tipo: 'activo', p })} />
-            : <BotonIcono icono="activar" texto={`Reactivar ${p.nombre}`} tono="positivo" onClick={() => abrir({ tipo: 'activo', p })} />}
-          {conCuenta && <LinkIcono icono="cuenta" texto={`Cuenta de ${p.nombre}`} to={`/proveedores/${p.id}`} />}
+            ? <BotonIcono icono="desactivar" texto={`Desactivar ${p.nombre}`} palabra="Desactivar" tono="peligro" onClick={() => abrir({ tipo: 'activo', p })} />
+            : <BotonIcono icono="activar" texto={`Reactivar ${p.nombre}`} palabra="Reactivar" tono="positivo" onClick={() => abrir({ tipo: 'activo', p })} />}
+          {conCuenta && <LinkIcono icono="cuenta" texto={`Cuenta de ${p.nombre}`} palabra="Cuenta" to={`/proveedores/${p.id}`} />}
         </Acciones>
       </td>
     </tr>
@@ -713,7 +868,7 @@ function FilaProveedor({ p, conSaldo, conCuenta, abrir }: {
 /** Alta y edición de un proveedor, en ventana. */
 function ModalProveedor({ original, alCerrar, alGuardar }: { original?: Proveedor; alCerrar: () => void; alGuardar: (texto: string) => void }) {
   const [d, setD] = useState<DatosProveedor>(original
-    ? { nombre: original.nombre, ruc: original.ruc, telefono: original.telefono, notas: original.notas }
+    ? { nombre: original.nombre, codigo: original.codigo, ruc: original.ruc, telefono: original.telefono, notas: original.notas }
     : VACIO)
   const guardar = useAccion((datos: DatosProveedor) =>
     original ? patch<Proveedor>(`/proveedores/${original.id}`, datos) : post<Proveedor>('/proveedores', datos))
@@ -811,7 +966,7 @@ export function PaginaCuentaProveedor() {
                       <td data-etiqueta="Pago" className={`num${m.tipo === 'pago' ? '' : ' vacia'}`}>{m.tipo === 'pago' ? miles(m.importe) : ''}</td>
                       <td data-etiqueta="Saldo" className="num"><strong>{miles(m.saldo)}</strong></td>
                       <td className="acciones">
-                        <BotonIcono icono="ver" texto={m.tipo === 'compra' ? 'Ver la compra y sus pagos' : 'Ver la compra de este pago'} onClick={() => setCompra(m.compraId)} />
+                        <BotonIcono icono="ver" texto={m.tipo === 'compra' ? 'Ver la compra y sus pagos' : 'Ver la compra de este pago'} palabra="Ver compra" onClick={() => setCompra(m.compraId)} />
                       </td>
                     </tr>
                   ))}
@@ -856,8 +1011,7 @@ function Resumen() {
   return (
     <>
       <div className="tarjeta filtros">
-        <label className="campo"><span>Desde</span><input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} /></label>
-        <label className="campo"><span>Hasta</span><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} /></label>
+        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} obligatorio />
         <button type="button" className="btn-secundario" disabled={exportar.enviando} onClick={() => void exportar.ejecutar()}>Descargar Excel</button>
       </div>
       <Aviso>{exportar.error}</Aviso>
@@ -882,10 +1036,12 @@ function Resumen() {
             )}
             <h2>Por proveedor</h2>
             {d.porProveedor.length ? (
-              <table className="tabla">
-                <thead><tr><th>Proveedor</th><th>Comprado</th><th>Pagado</th><th>Saldo</th></tr></thead>
-                <tbody>{d.porProveedor.map((p) => <tr key={p.proveedorId}><td>{p.proveedorNombre}</td><td>{miles(p.comprado)}</td><td>{miles(p.pagado)}</td><td>{miles(p.saldo)}</td></tr>)}</tbody>
-              </table>
+              <div className="marco-desliza">
+                <table className="tabla">
+                  <thead><tr><th>Proveedor</th><th>Comprado</th><th>Pagado</th><th>Saldo</th></tr></thead>
+                  <tbody>{d.porProveedor.map((p) => <tr key={p.proveedorId}><td>{p.proveedorNombre}</td><td>{miles(p.comprado)}</td><td>{miles(p.pagado)}</td><td>{miles(p.saldo)}</td></tr>)}</tbody>
+                </table>
+              </div>
             ) : <p className="suave">Sin compras ni pagos en el período.</p>}
             {d.porCategoria.length > 0 && (
               <>
