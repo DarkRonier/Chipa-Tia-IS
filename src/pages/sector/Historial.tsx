@@ -93,10 +93,12 @@ function Pantalla({ hoy }: { hoy: string }) {
   // Administrador y supervisor (sin sector propio) ven todos los sectores, también lo desactivado.
   const esAdmin = veTodosLosSectores(usuario)
   const limite = limiteEnvios(usuario, hoy)
+  const desdeInicial = limite?.desde ?? ''
+  const hastaInicial = limite?.hasta ?? ''
   const { id: sector, nombre: nombreSector } = useSectorActivo()
   const [pagina, setPagina] = useState(1)
-  const [desde, setDesde] = useState('')
-  const [hasta, setHasta] = useState('')
+  const [desde, setDesde] = useState(desdeInicial)
+  const [hasta, setHasta] = useState(hastaInicial)
   const [sucursal, setSucursal] = useState('')
   const [deposito, setDeposito] = useState('')
   const depositos = useDepositos()
@@ -109,15 +111,6 @@ function Pantalla({ hoy }: { hoy: string }) {
   const sucursales = useConsulta<Sucursal[]>('/sucursales', { todos: esAdmin })
   const productos = useConsulta<Producto[]>('/productos', { sector, todos: esAdmin })
   const stock = useStock(sector)
-  const minimo = tipo === 'envio' || sucursal ? limite?.desde : undefined
-  // Entrar en «solo envíos» con fechas antiguas no debe dejar un intervalo invertido al volver a otros tipos.
-  const ajustarFechas = (nuevoTipo: string, nuevaSucursal: string) => {
-    if (limite && (nuevoTipo === 'envio' || nuevaSucursal)) {
-      if (desde < limite.desde) setDesde(limite.desde)
-      if (hasta < limite.desde) setHasta(limite.hasta)
-    }
-    setPagina(1)
-  }
   const fechasAlReves = !!desde && !!hasta && desde > hasta
   const movimientos = useConsulta<PaginaMovimientos>(fechasAlReves ? null : '/movimientos', {
     ...(esAdmin && todosSectores ? { todos: 1 } : { sector }), desde, hasta, sucursal, producto, tipo, deposito, pagina,
@@ -133,11 +126,11 @@ function Pantalla({ hoy }: { hoy: string }) {
   for (const m of movimientos.datos?.registros ?? []) sumar(m.productoId, m.productoNombre)
   const elegido = (productos.datos ?? []).find((p) => p.id === producto)
   if (elegido) sumar(elegido.id, elegido.nombre)
-  const hayFiltros = !!(desde || hasta || sucursal || deposito || producto || tipo !== OPCIONES_TIPO[0].valor)
+  const hayFiltros = desde !== desdeInicial || hasta !== hastaInicial || !!(sucursal || deposito || producto) || tipo !== OPCIONES_TIPO[0].valor
   const limpiar = () => {
     setPagina(1)
-    setDesde('')
-    setHasta('')
+    setDesde(desdeInicial)
+    setHasta(hastaInicial)
     setSucursal('')
     setDeposito('')
     setProducto('')
@@ -148,11 +141,11 @@ function Pantalla({ hoy }: { hoy: string }) {
     <>
       <Volver titulo={esAdmin ? `Historial de salidas · ${todosSectores ? 'todos los sectores' : nombreSector}` : 'Historial de salidas'} a={inicioDe(usuario.rol)} icono={<IconoHistorial />} />
       <SelectorSector todos={{ activo: todosSectores, cambiar: (v) => { setTodosSectores(v); setPagina(1) } }} />
-      {limite && (sucursal || !tipo || tipo.split(',').includes('envio')) && (
-        <p className="suave chico">Los envíos a sucursales solo se muestran para los últimos 7 días, incluido hoy.</p>
+      {limite && (
+        <p className="suave chico">Solo podés consultar los últimos 7 días, incluido hoy.</p>
       )}
       <div className="tarjeta filtros stk-filtros">
-        <RangoFechas desde={desde} hasta={hasta} minimo={minimo} obligatorio={!!minimo}
+        <RangoFechas desde={desde} hasta={hasta} hoy={hoy} minimo={limite?.desde} obligatorio={!!limite}
           setDesde={(v) => { setDesde(v); setPagina(1) }} setHasta={(v) => { setHasta(v); setPagina(1) }} />
         <label className="campo">
           <span>Depósito</span>
@@ -163,7 +156,7 @@ function Pantalla({ hoy }: { hoy: string }) {
         </label>
         <label className="campo">
           <span>Sucursal</span>
-          <select value={sucursal} onChange={(e) => { setSucursal(e.target.value); ajustarFechas(tipo, e.target.value) }}>
+          <select value={sucursal} onChange={(e) => { setSucursal(e.target.value); setPagina(1) }}>
             <option value="">Todas</option>
             {(sucursales.datos ?? []).map((s) => <option key={s.id} value={s.id}>{s.nombre}{s.activo ? '' : ' (desactivada)'}</option>)}
           </select>
@@ -177,7 +170,7 @@ function Pantalla({ hoy }: { hoy: string }) {
         </label>
         <label className="campo">
           <span>Tipo</span>
-          <select value={tipo} onChange={(e) => { setTipo(e.target.value); ajustarFechas(e.target.value, sucursal) }}>
+          <select value={tipo} onChange={(e) => { setTipo(e.target.value); setPagina(1) }}>
             {OPCIONES_TIPO.map((o) => <option key={o.texto} value={o.valor}>{o.texto}</option>)}
           </select>
         </label>
