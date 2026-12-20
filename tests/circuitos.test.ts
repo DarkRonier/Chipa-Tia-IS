@@ -63,7 +63,9 @@ describe('circuito compra–pago', () => {
       proveedorId: proveedor.id, comprobante: '001-001-0000777',
       items: [{ productoId: queso.id, cantidad: 10.5, precioUnitario: 30_000 }, { productoId: gaseosa.id, cantidad: 24, precioUnitario: 5000 }],
     }))
-    expect(compra).toMatchObject({ sector: 'cocina', total: 435_000, pagado: 0, saldo: 435_000, estado: 'pendiente' })
+    expect(compra).toMatchObject({ sector: 'cocina', total: 435_000 })
+    expect(compra).not.toHaveProperty('estado')
+    expect(ok(await p.pedir<Compra>(sup, 'GET', `/compras/${compra.id}`))).toMatchObject({ pagado: 0, saldo: 435_000, estado: 'pendiente' })
 
     // El stock sube una sola vez y en el lugar correcto: el queso como materia prima, la gaseosa en Venta frente.
     expect(await stock(p, admin, queso.id, 'materia_prima')).toBe(10.5)

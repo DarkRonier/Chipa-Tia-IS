@@ -139,7 +139,8 @@ describe('lo comprado es de todos los sectores con su categoría habilitada', ()
     expect((await p.pedir<ProductoCompra[]>(cocina, 'GET', '/compras/productos')).body.map((x) => x.id)).not.toContain(harina.id)
     const compra = await comprar(p, chipitas, [{ productoId: harina.id, cantidad: 50, precioUnitario: 4500 }])
     expect(compra.status).toBe(200)
-    expect(compra.body).toMatchObject({ sector: 'chipitas', estado: 'pendiente' })
+    expect(compra.body.sector).toBe('chipitas')
+    expect(compra.body).not.toHaveProperty('estado')
     expect((await comprar(p, cocina, [{ productoId: harina.id, cantidad: 1, precioUnitario: 4500 }])).status).toBe(403)
 
     // Una sola harina: la ven Chipitas y Panadería con el mismo stock.
