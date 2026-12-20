@@ -67,9 +67,9 @@ describe('puntos de venta', () => {
     const stock = (await p.pedir(admin, 'GET', '/stock?sector=cocina')).body.find((f: { productoId: string }) => f.productoId === gaseosa.id)
     expect(stock.porDeposito.comedor).toBe(8)
     // La de Ana sigue en cero; la de Beto tiene su venta.
-    expect((await p.pedir<Caja>(uno, 'GET', '/caja')).body.totalVentas).toBe(0)
-    expect((await p.pedir<Caja>(dos, 'GET', '/caja')).body.totalVentas).toBe(16_000)
-    expect((await p.pedir<Caja>(dos, 'POST', '/caja/cerrar', { contado: 36_000 })).body.diferencia).toBe(0)
+    expect((await p.pedir<Caja>(admin, 'GET', '/caja?punto=comedor')).body.totalVentas).toBe(0)
+    expect((await p.pedir<Caja>(admin, 'GET', '/caja?punto=comedor-2')).body.totalVentas).toBe(16_000)
+    expect((await p.pedir<Caja>(admin, 'POST', '/caja/cerrar?punto=comedor-2', { contado: 36_000 })).body.diferencia).toBe(0)
     expect((await p.pedir<Caja>(uno, 'GET', '/caja')).body.abierta).toBe(true)
     // El historial muestra el nombre de cada caja.
     const cajas = (await p.pedir<Caja[]>(admin, 'GET', '/cajas')).body

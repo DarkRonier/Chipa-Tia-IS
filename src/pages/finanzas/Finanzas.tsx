@@ -396,7 +396,7 @@ function Reporte({ desde, hasta }: { desde: string; hasta: string }) {
                 <div className="lista">
                   {d.cajas.map((c) => (
                     <details key={c.id} className="item">
-                      <summary>{diaLegible(c.dia)} · {c.abiertaPorNombre} · ventas {gs(c.totalVentas)} · {c.diferencia === null ? 'abierta' : textoDiferencia(c.diferencia)}</summary>
+                      <summary>{diaLegible(c.dia)} · {c.abiertaPorNombre} · ventas {gs(c.totalVentas)} · {c.abierta ? 'abierta' : c.diferencia === null ? 'cerrada sin arqueo' : textoDiferencia(c.diferencia)}</summary>
                       <TablaTotales caja={c} />
                     </details>
                   ))}

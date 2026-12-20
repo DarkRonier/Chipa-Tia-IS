@@ -73,8 +73,8 @@ describe('rol Caja Comedor', () => {
     // Cada uno ve solo las ventas de su caja.
     expect((await p.pedir<Venta[]>(comedor, 'GET', '/ventas')).body.map((v) => v.id)).toEqual([venta.body.id])
     expect((await p.pedir<Venta[]>(cajero, 'GET', '/ventas')).body).toEqual([])
-    expect((await p.pedir<Caja>(cajero, 'GET', '/caja')).body.totalVentas).toBe(0)
-    expect((await p.pedir<Caja>(comedor, 'GET', '/caja')).body.totalVentas).toBe(14000)
+    expect((await p.pedir<Caja>(admin, 'GET', '/caja')).body.totalVentas).toBe(0)
+    expect((await p.pedir<Caja>(admin, 'GET', '/caja?punto=comedor')).body.totalVentas).toBe(14000)
     // El cajero no anula ventas de la otra caja; la caja del comedor anularía su última venta (tests/anular-propia.test.ts),
     // pero acá la anula el administrador.
     expect((await p.pedir(cajero, 'POST', `/ventas/${venta.body.id}/anular`, { motivo: 'x' })).status).toBe(403)
@@ -143,12 +143,9 @@ describe('rol Caja Comedor', () => {
     expect(abierta.body.punto).toBe('comedor')
     expect((await p.pedir(admin, 'GET', '/caja')).body).toBeNull()
     expect((await p.pedir<Caja>(comedor, 'GET', '/caja')).body.id).toBe(abierta.body.id)
-    const mov = await p.pedir<Caja>(comedor, 'POST', '/caja/movimientos', { tipo: 'retiro', importe: 2000, concepto: 'Hielo', medio: 'efectivo' })
-    expect(mov.body.esperadoEfectivo).toBe(8000)
-    // El cajero no toca un movimiento de la caja del comedor.
-    const movId = mov.body.movimientos![0].id
-    expect((await p.pedir(await p.entrar('cajero'), 'POST', `/caja/movimientos/${movId}/anular`, { motivo: 'x' })).status).toBe(403)
-    const cierre = await p.pedir<Caja>(admin, 'POST', '/caja/cerrar?punto=comedor', { contado: 8000 })
+    // En la caja no se cargan ingresos ni retiros (Mati, 20/12).
+    expect((await p.pedir(comedor, 'POST', '/caja/movimientos', { tipo: 'retiro', importe: 2000, concepto: 'Hielo', medio: 'efectivo' })).status).toBe(403)
+    const cierre = await p.pedir<Caja>(admin, 'POST', '/caja/cerrar?punto=comedor', { contado: 10000 })
     expect(cierre.body).toMatchObject({ abierta: false, diferencia: 0 })
     await p.pedir(admin, 'POST', '/caja/abrir', { fondoInicial: 0 })
     const cajas = (await p.pedir<Caja[]>(admin, 'GET', '/cajas')).body

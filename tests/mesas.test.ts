@@ -190,7 +190,7 @@ describe('mesas', () => {
     expect(await p.sql(`SELECT 1 FROM movimientos WHERE producto_id IN ('${BUFFET}', '${ASADOS}')`)).toEqual([])
     // La mesa quedó libre y la caja suma cada parte en su medio.
     expect((await p.pedir<Mesa[]>(comedor, 'GET', '/mesas')).body.find((m) => m.id === m1.id)?.cuenta).toBeNull()
-    const caja = (await p.pedir<Caja>(comedor, 'GET', '/caja')).body
+    const caja = (await p.pedir<Caja>(admin, 'GET', '/caja?punto=comedor')).body
     expect(caja).toMatchObject({ cantidadVentas: 1, totalVentas: 107_900, esperadoEfectivo: 83_900 })
     expect(caja.totales.find((t) => t.medio === 'tarjeta')?.ventas).toBe(70_000)
 

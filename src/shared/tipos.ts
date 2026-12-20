@@ -1093,6 +1093,12 @@ export interface Caja {
   deOtroDia?: boolean
 }
 
+/**
+ * La caja como la recibe quien la opera sin `caja.arquear` (los vendedores; Mati, 20/12): sin el fondo, lo vendido, lo
+ * esperado ni los movimientos. Cuánto dinero debería haber lo sabe solo administración.
+ */
+export type CajaSinImportes = Pick<Caja, 'id' | 'punto' | 'puntoNombre' | 'tipo' | 'abierta' | 'abiertaPorNombre' | 'abiertaEn' | 'dia' | 'cerradaPorNombre' | 'cerradaEn' | 'deOtroDia'>
+
 // ---------- Ventas (M11) y factura (M12) ----------
 
 export interface ProductoVenta {
@@ -1194,8 +1200,8 @@ export interface Venta {
   anuladaEn: string | null
   motivoAnulacion: string | null
   /**
-   * Solo para las cajas, en GET /ventas: hasta cuándo (ISO) pueden anular esta venta ellas mismas (su última venta,
-   * dentro de los 15 minutos). null o ausente: la anula el administrador.
+   * Solo para las cajas, en GET /ventas: hasta cuándo (ISO) pueden anular esta venta ellas mismas (frente: la última de
+   * la caja, 5 minutos; comedor: su última venta, 15). null o ausente: la anula el administrador.
    */
   anulableHasta?: string | null
   /** Por qué se hizo el descuento (obligatorio con descuento o venta de Gs. 0). */

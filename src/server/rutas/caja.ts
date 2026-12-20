@@ -18,13 +18,13 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import type { Alerta } from '../../shared/alertas'
 import { diaLegible, diaPY } from '../../shared/hora'
 import { MAX_PESO_PLATO, montoPlato } from '../../shared/mesas'
-import { anulablePropiaHasta, limiteEnvios, MINUTOS_ANULAR_PROPIA, puede } from '../../shared/permisos'
+import { anulablePropiaHasta, limiteEnvios, MINUTOS_ANULAR_FRENTE, MINUTOS_ANULAR_PROPIA, puede } from '../../shared/permisos'
 import {
   DEPOSITO, MEDIO_CON_BANCO, MEDIOS_PAGO, NOMBRE_TIPO_PUNTO, TALONARIOS, USOS_FACTURA, tipoDePunto,
-  type Arqueo, type Caja, type ConfigFactura, type EnvioHoy, type Factura, type Iva, type MedioPago, type MovimientoCaja, type PartePago, type ProductoVenta,
+  type Arqueo, type Caja, type CajaSinImportes, type ConfigFactura, type EnvioHoy, type Factura, type Iva, type MedioPago, type MovimientoCaja, type PartePago, type ProductoVenta,
   type PuntoCaja, type PuntoVenta, type SectorId, type TipoPunto, type TalonarioId, type TotalesMedio, type UsoFactura, type UsosFactura, type Venta, type VentaItem,
 } from '../../shared/tipos'
-import { sentenciaAuditoria } from '../auditoria'
+import { sentenciaAuditoria, sentenciaAuditoriaSi } from '../auditoria'
 import { ahora, ejecutar, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1, UsuarioSesion, ValorSQL } from '../entorno'
 import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
@@ -96,7 +96,7 @@ export const esDeOtroDia = (caja: { dia: string }) => caja.dia < ahora().dia
  */
 export function controlarCajaDelDia(caja: { dia: string }, para = 'vender hoy') {
   if (!esDeOtroDia(caja)) return
-  throw conflicto('caja_de_otro_dia', `Esta caja se abrió el ${diaLegible(caja.dia).slice(0, 5)}. Cerrala (contá el efectivo) y abrí una nueva para ${para}.`)
+  throw conflicto('caja_de_otro_dia', `Esta caja se abrió el ${diaLegible(caja.dia).slice(0, 5)}. Cerrala y abrí una nueva para ${para}.`)
 }
 
 /** El punto de venta del pedido (?punto=<id>); ver `puntoDe`. */
@@ -300,11 +300,22 @@ async function mesasAlCerrar(db: BaseD1, cajaId: string): Promise<SentenciaD1[]>
 }
 
 const SOLO_CAJA = 'La caja la manejan los vendedores y el administrador.'
+const SOLO_ADMIN = 'El dinero de la caja lo controla administración.'
+
+/**
+ * La caja como la ve quien pide (Mati, 20/12): cuánto dinero debería haber lo sabe solo administración (`caja.arquear`).
+ * El vendedor recibe quién la abrió y cuándo, sin el fondo, lo vendido, lo esperado, los movimientos ni los arqueos.
+ */
+function paraQuien(u: UsuarioSesion, caja: Caja): Caja | CajaSinImportes {
+  if (puede(u, 'caja.arquear')) return caja
+  const { id, punto, puntoNombre, tipo, abierta, abiertaPorNombre, abiertaEn, dia, cerradaPorNombre, cerradaEn, deOtroDia } = caja
+  return { id, punto, puntoNombre, tipo, abierta, abiertaPorNombre, abiertaEn, dia, cerradaPorNombre, cerradaEn, deOtroDia }
+}
 
 /** La caja abierta con sus movimientos y arqueos, o null si está cerrada. */
 rutasCaja.get('/caja', requiere('caja.operar', SOLO_CAJA), async (c) => {
   const abierta = await cajaAbierta(c.env.DB, (await puntoDelPedido(c)).id)
-  return c.json<Caja | null>(abierta ? { ...await detalleCaja(c.env.DB, abierta.id), deOtroDia: esDeOtroDia(abierta) } : null)
+  return c.json(abierta ? paraQuien(c.get('usuario'), { ...await detalleCaja(c.env.DB, abierta.id), deOtroDia: esDeOtroDia(abierta) }) : null)
 })
 
 rutasCaja.post('/caja/abrir', requiere('caja.operar', SOLO_CAJA), async (c) => {
@@ -325,38 +336,15 @@ rutasCaja.post('/caja/abrir', requiere('caja.operar', SOLO_CAJA), async (c) => {
     if (e instanceof Error && /UNIQUE/i.test(e.message)) throw conflicto('caja_abierta', 'La caja ya está abierta.')
     throw e
   }
-  return c.json<Caja>(await detalleCaja(db, id))
+  return c.json(paraQuien(u, await detalleCaja(db, id)))
 })
 
-rutasCaja.post('/caja/movimientos', requiere('caja.operar', SOLO_CAJA), async (c) => {
-  const db = c.env.DB
-  const u = c.get('usuario')
-  const b = await cuerpo(c)
-  const caja = await cajaAbiertaObligatoria(db, await puntoDelPedido(c))
-  if (b.tipo !== 'ingreso' && b.tipo !== 'retiro') throw invalido('Elegí si es un ingreso o un retiro.')
-  const importe = importeGs(b.importe, 'el importe')
-  const medio = vacio(b.medio) ? 'efectivo' : medioPago(b.medio)
-  const concepto = texto(b.concepto, 'el concepto', { max: 200 })
-  // Un cero de más no se guarda sin que nadie lo note (revisión 2026-11-30, I9): no sale más efectivo del que hay.
-  if (b.tipo === 'retiro' && medio === 'efectivo') {
-    const [actual] = await leerCajas(db, 'WHERE c.id = ?', caja.id)
-    if (importe > actual.esperadoEfectivo) {
-      throw invalido(`En la caja hay ${gs(Math.max(0, actual.esperadoEfectivo))}. No se pueden retirar ${gs(importe)}. Revisá el importe.`)
-    }
-  }
-  const { fecha, dia } = ahora()
-  try {
-    await db.batch([sentenciaMovimientoCaja(db, {
-      id: nuevoId(), cajaId: caja.id, tipo: b.tipo, medio, importe, concepto, origen: 'manual', origenId: null, usuarioId: u.id, fecha, dia,
-    })])
-  } catch (e) {
-    if (esCajaCerrada(e)) throw cajaCerradaError()
-    throw e
-  }
-  return c.json<Caja>(await detalleCaja(db, caja.id))
+// Mati (20/12): en la caja no se cargan ingresos ni retiros a mano; los pagos van desde y hacia administración.
+rutasCaja.post('/caja/movimientos', requiere('caja.operar', SOLO_CAJA), () => {
+  throw prohibido('En la caja no se cargan ingresos ni retiros: los pagos se hacen desde administración.')
 })
 
-rutasCaja.post('/caja/movimientos/:id/anular', requiere('caja.operar', SOLO_CAJA), async (c) => {
+rutasCaja.post('/caja/movimientos/:id/anular', requiere('caja.arquear', SOLO_ADMIN), async (c) => {
   const db = c.env.DB
   const u = c.get('usuario')
   const m = await una<{ caja_id: string; origen: string; anulado_en: string | null; cerrada_en: string | null; punto: PuntoCaja; punto_nombre: string | null }>(
@@ -412,12 +400,36 @@ async function arquear(db: BaseD1, punto: PuntoVenta, usuarioId: string, b: Reco
   return detalleCaja(db, caja.id)
 }
 
-rutasCaja.post('/caja/arqueos', requiere('caja.operar', SOLO_CAJA), async (c) => {
+/**
+ * Cierre del vendedor (Mati, 20/12): queda la hora y quién cerró, sin contar el efectivo. Lo esperado se guarda para
+ * administración y no se le informa.
+ */
+async function cerrarSinContar(db: BaseD1, punto: PuntoVenta, u: UsuarioSesion) {
+  const caja = await cajaAbiertaObligatoria(db, punto)
+  const pasarMesas = punto.tipo === 'comedor' ? await mesasAlCerrar(db, caja.id) : []
+  const [actual] = await leerCajas(db, 'WHERE c.id = ?', caja.id)
+  const esperado = actual.esperadoEfectivo
+  const [, cierre] = await db.batch([
+    // Antes del cierre y solo si sigue abierta: dos cierres a la vez dejan una sola línea.
+    sentenciaAuditoriaSi(db, { tabla: 'cajas', registroId: caja.id, accion: 'cerrar', usuarioId: u.id, antes: actual, despues: { esperado, contado: null, diferencia: null, nota: '' } },
+      'SELECT 1 FROM cajas WHERE id = ? AND cerrada_en IS NULL', caja.id),
+    sentencia(db, 'UPDATE cajas SET cerrada_por = ?, cerrada_en = ?, esperado_efectivo = ?, resumen_cierre = ? WHERE id = ? AND cerrada_en IS NULL',
+      u.id, ahora().fecha, esperado, JSON.stringify(actual.totales), caja.id),
+    ...pasarMesas,
+  ])
+  if (!cierre.meta.changes) throw cajaCerradaError()
+  return paraQuien(u, await detalleCaja(db, caja.id))
+}
+
+rutasCaja.post('/caja/arqueos', requiere('caja.arquear', SOLO_ADMIN), async (c) => {
   return c.json<Caja>(await arquear(c.env.DB, await puntoDelPedido(c), c.get('usuario').id, await cuerpo(c), false))
 })
 
 rutasCaja.post('/caja/cerrar', requiere('caja.operar', SOLO_CAJA), async (c) => {
-  return c.json<Caja>(await arquear(c.env.DB, await puntoDelPedido(c), c.get('usuario').id, await cuerpo(c), true))
+  const u = c.get('usuario')
+  const punto = await puntoDelPedido(c)
+  if (!puede(u, 'caja.arquear')) return c.json(await cerrarSinContar(c.env.DB, punto, u))
+  return c.json<Caja>(await arquear(c.env.DB, punto, u.id, await cuerpo(c), true))
 })
 
 /** Historial de cajas (administrador). */
@@ -432,7 +444,7 @@ rutasCaja.get('/cajas', requiere('reportes.detallados', 'El historial de cajas l
   return c.json<Caja[]>(await leerCajas(c.env.DB, partes.length ? `WHERE ${partes.join(' AND ')}` : '', ...params))
 })
 
-rutasCaja.get('/cajas/:id', requiere('caja.operar', SOLO_CAJA), async (c) => {
+rutasCaja.get('/cajas/:id', requiere('caja.arquear', SOLO_ADMIN), async (c) => {
   return c.json<Caja>(await detalleCaja(c.env.DB, c.req.param('id')))
 })
 
@@ -447,7 +459,7 @@ export async function alertasCaja(db: BaseD1, u: Pick<UsuarioSesion, 'rol' | 'pu
     if (!c || c.dia >= hoy) continue
     const cual = varias ? `La caja ${punto.nombre}` : 'La caja'
     r.push({
-      tipo: 'caja_sin_cerrar', sector: null, texto: `${cual} está abierta desde el ${diaLegible(c.dia)}: arqueala y cerrala.`,
+      tipo: 'caja_sin_cerrar', sector: null, texto: `${cual} está abierta desde el ${diaLegible(c.dia)}: cerrala.`,
       enlace: varias && punto.id !== puntos[0].id ? `/caja?punto=${encodeURIComponent(punto.id)}` : '/caja',
     })
   }
@@ -787,44 +799,62 @@ export async function unaVenta(db: BaseD1, id: string): Promise<Venta> {
 rutasCaja.get('/ventas', verVentas, async (c) => {
   const q = c.req.query()
   const db = c.env.DB
+  const u = c.get('usuario')
+  const todasLasCajas = puede(u, 'reportes.detallados')
   const partes: string[] = []
   const params: ValorSQL[] = []
-  if (!vacio(q.caja)) {
+  // El vendedor ve las ventas de la caja abierta de su punto y de ninguna otra; en el frente, las últimas 5 (Mati, 20/12).
+  let suCaja: { id: string; tipo: TipoPunto } | null = null
+  if (!todasLasCajas) {
+    const punto = await puntoDelPedido(c)
+    const abierta = await cajaAbierta(db, punto.id)
+    if (!abierta) return c.json<Venta[]>([])
+    suCaja = { id: abierta.id, tipo: punto.tipo }
+    partes.push(punto.tipo === 'frente' ? `v.id IN (SELECT id FROM ventas WHERE caja_id = ? ORDER BY numero DESC LIMIT ${VENTAS_RECIENTES_FRENTE})` : 'v.caja_id = ?')
+    params.push(abierta.id)
+  } else if (!vacio(q.caja)) {
     partes.push('v.caja_id = ?')
     params.push(texto(q.caja, 'la caja', { max: 100 }))
-  } else if (!puede(c.get('usuario'), 'reportes.detallados')) {
-    // El cajero (o la caja del comedor) ve las ventas de su caja abierta.
-    const abierta = await cajaAbierta(db, (await puntoDelPedido(c)).id)
-    if (!abierta) return c.json<Venta[]>([])
-    partes.push('v.caja_id = ?')
-    params.push(abierta.id)
   }
   const desde = diaOpcional(q.desde, 'La fecha desde')
   const hasta = diaOpcional(q.hasta, 'La fecha hasta')
   if (desde) { partes.push('v.dia >= ?'); params.push(desde) }
   if (hasta) { partes.push('v.dia <= ?'); params.push(hasta) }
   // El administrador filtra todas las ventas por quién vendió y por caja (Mati, 2026-12-18).
-  if (puede(c.get('usuario'), 'reportes.detallados')) {
+  if (todasLasCajas) {
     if (!vacio(q.usuario)) { partes.push('v.usuario_id = ?'); params.push(texto(q.usuario, 'el usuario', { max: 100 })) }
     if (!vacio(q.cajaDe)) { partes.push('k.punto = ?'); params.push(texto(q.cajaDe, 'la caja', { max: 100 })) }
   }
   const ventas = await leerVentas(db, partes.length ? `WHERE ${partes.join(' AND ')}` : '', ...params)
-  // Las cajas (Mati, 10/12): en su última venta, hasta cuándo la pueden anular ellas mismas.
-  const u = c.get('usuario')
-  if (puede(u, 'ventas.anular_propia') && !puede(u, 'ventas.anular')) {
-    const abierta = await cajaAbierta(db, (await puntoDelPedido(c)).id)
-    const ultima = abierta ? await ultimaVentaPropia(db, abierta.id, u.id) : null
-    for (const v of ventas) v.anulableHasta = v.cajaId === abierta?.id ? anulablePropiaHasta(v, ultima) : null
+  // Las cajas: hasta cuándo pueden anular ellas mismas la venta que les toca (ver `anulablePorLaCaja`).
+  if (suCaja && puede(u, 'ventas.anular_propia') && !puede(u, 'ventas.anular')) {
+    const { ultima, minutos } = await anulablePorLaCaja(db, suCaja.id, suCaja.tipo, u.id)
+    for (const v of ventas) v.anulableHasta = anulablePropiaHasta(v, ultima, new Date(), minutos)
   }
   return c.json<Venta[]>(ventas)
 })
 
-/** La última venta (anulada o no) que registró un usuario en una caja, o null. */
-async function ultimaVentaPropia(db: BaseD1, cajaId: string, usuarioId: string): Promise<string | null> {
-  return (await una<{ id: string }>(db, 'SELECT id FROM ventas WHERE caja_id = ? AND usuario_id = ? ORDER BY numero DESC LIMIT 1', cajaId, usuarioId))?.id ?? null
+/** Cuántas ventas ve el vendedor del frente al lado de la venta en curso. */
+const VENTAS_RECIENTES_FRENTE = 5
+
+/**
+ * La venta que una caja anula sin el administrador, y por cuántos minutos. Sigue siendo solo una venta propia (Mati,
+ * 10/12). Comedor: la última del usuario, 15 minutos. Frente (Mati, 20/12): además tiene que ser la última de la caja
+ * (cualquier venta nueva en esa caja, de quien sea, termina la oportunidad) y son 5 minutos. Cuentan también las
+ * anuladas: anulada la última, la anterior no pasa a ser anulable.
+ */
+async function anulablePorLaCaja(db: BaseD1, cajaId: string, tipo: TipoPunto, usuarioId: string) {
+  if (tipo !== 'frente') {
+    const f = await una<{ id: string }>(db, 'SELECT id FROM ventas WHERE caja_id = ? AND usuario_id = ? ORDER BY numero DESC LIMIT 1', cajaId, usuarioId)
+    return { ultima: f?.id ?? null, minutos: MINUTOS_ANULAR_PROPIA }
+  }
+  const f = await una<{ id: string; usuario_id: string }>(db, 'SELECT id, usuario_id FROM ventas WHERE caja_id = ? ORDER BY numero DESC LIMIT 1', cajaId)
+  return { ultima: f?.usuario_id === usuarioId ? f.id : null, minutos: MINUTOS_ANULAR_FRENTE }
 }
 
-export const MENSAJE_ANULAR_PROPIA = `Solo podés anular tu última venta durante ${MINUTOS_ANULAR_PROPIA} minutos. Pedile al administrador que la anule.`
+const mensajeAnularPropia = (tipo: TipoPunto) => tipo === 'frente'
+  ? `Solo podés anular la última venta de la caja durante ${MINUTOS_ANULAR_FRENTE} minutos. Pedile al administrador que la anule.`
+  : `Solo podés anular tu última venta durante ${MINUTOS_ANULAR_PROPIA} minutos. Pedile al administrador que la anule.`
 
 /** Anular: el administrador cualquier venta (`ventas.anular`); las cajas, solo su última y por poco tiempo (`ventas.anular_propia`). */
 const puedeAnular: MiddlewareHandler<Entorno> = async (c, next) => {
@@ -906,8 +936,10 @@ rutasCaja.post('/ventas/:id/anular', puedeAnular, async (c) => {
   )
   if (caja) soloSuCaja(u, { id: caja.punto, nombre: caja.punto_nombre ?? caja.punto })
   if (caja?.cerrada_en) throw conflicto('caja_cerrada', 'Esa venta es de una caja que ya se cerró: no se puede anular.')
-  if (!puede(u, 'ventas.anular') && !anulablePropiaHasta(venta, await ultimaVentaPropia(db, venta.cajaId, u.id))) {
-    throw prohibido(MENSAJE_ANULAR_PROPIA)
+  if (!puede(u, 'ventas.anular')) {
+    const tipo = tipoDePunto(venta.punto)
+    const { ultima, minutos } = await anulablePorLaCaja(db, venta.cajaId, tipo, u.id)
+    if (!anulablePropiaHasta(venta, ultima, new Date(), minutos)) throw prohibido(mensajeAnularPropia(tipo))
   }
   const movs = await todas<{ sector: SectorId; producto_id: string; deposito_id: string; lote: string | null; cantidad: number }>(
     db, `SELECT sector, producto_id, deposito_id, lote, cantidad FROM movimientos WHERE venta_id = ? AND tipo = 'venta'`, venta.id,

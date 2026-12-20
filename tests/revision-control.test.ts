@@ -229,6 +229,13 @@ describe('menores', () => {
     }, sector)
     expect(cierre.titulo).toBe('Cerró la caja del frente')
     expect(cierre.detalle).toEqual(['Ventas: Gs. 24.000 (2 ventas).', 'Efectivo que tenía que haber: Gs. 24.000. Contó Gs. 23.000.', 'Faltaron Gs. 1.000.'])
+    // Mati (20/12): el vendedor cierra marcando la hora, sin contar el efectivo.
+    const sinContar = describirCambio({
+      ...base,
+      antes: JSON.stringify({ puntoNombre: 'Frente', totalVentas: 24000, cantidadVentas: 2 }),
+      despues: JSON.stringify({ esperado: 24000, contado: null, diferencia: null, nota: '' }),
+    }, sector)
+    expect(sinContar.detalle).toEqual(['Ventas: Gs. 24.000 (2 ventas).', 'Efectivo que tenía que haber: Gs. 24.000. Cerró sin contar el efectivo.'])
 
     const producto = describirCambio({
       ...base, tabla: 'productos', accion: 'crear',

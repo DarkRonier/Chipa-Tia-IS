@@ -14,7 +14,7 @@ afterEach(() => {
 // 20:00 del 10/12 y 08:00 del 11/12 en Paraguay.
 const NOCHE = new Date('2026-12-10T23:00:00Z')
 const MANANA = new Date('2026-12-11T11:00:00Z')
-const MENSAJE_VENDER = 'Esta caja se abrió el 10/12. Cerrala (contá el efectivo) y abrí una nueva para vender hoy.'
+const MENSAJE_VENDER = 'Esta caja se abrió el 10/12. Cerrala y abrí una nueva para vender hoy.'
 
 async function escenario() {
   vi.useFakeTimers({ toFake: ['Date'], now: NOCHE })
@@ -43,12 +43,11 @@ describe('caja abierta del día anterior (ronda 4, hallazgo 1)', () => {
     const r = await p.pedir(cajero, 'POST', '/ventas', venta)
     expect(r.status).toBe(409)
     expect(r.body.error).toEqual({ codigo: 'caja_de_otro_dia', mensaje: MENSAJE_VENDER })
-    // Lo que hace falta para cerrarla sigue andando: un retiro, el arqueo y el cierre.
-    expect((await p.pedir(cajero, 'POST', '/caja/movimientos', { tipo: 'retiro', importe: 1000, concepto: 'Banco' })).status).toBe(200)
-    expect((await p.pedir(cajero, 'POST', '/caja/arqueos', { contado: 15_000 })).status).toBe(200)
-    const cierre = await p.pedir<Caja>(cajero, 'POST', '/caja/cerrar', { contado: 15_000 })
+    // Cerrarla sigue andando: administración puede arquearla y el vendedor la cierra marcando la hora.
+    expect((await p.pedir(admin, 'POST', '/caja/arqueos', { contado: 16_000 })).status).toBe(200)
+    const cierre = await p.pedir<Caja>(cajero, 'POST', '/caja/cerrar', {})
     expect(cierre.status, JSON.stringify(cierre.body)).toBe(200)
-    expect(cierre.body.diferencia).toBe(0)
+    expect(cierre.body.abierta).toBe(false)
 
     // Caja nueva: se vende y cada día cuadra con su caja en el reporte detallado.
     expect((await p.pedir<Caja>(cajero, 'POST', '/caja/abrir', { fondoInicial: 0 })).body.dia).toBe('2026-12-11')
@@ -71,7 +70,7 @@ describe('caja abierta del día anterior (ronda 4, hallazgo 1)', () => {
     vi.setSystemTime(MANANA)
     const cargar = await p.pedir(comedor, 'POST', `/mesas/${otra.id}/items`, { productoId: 'prod-kilo-buffet', pesoGramos: 500 })
     expect(cargar.status).toBe(409)
-    expect(cargar.body.error.mensaje).toBe('Esta caja se abrió el 10/12. Cerrala (contá el efectivo) y abrí una nueva para cargar las mesas de hoy.')
+    expect(cargar.body.error.mensaje).toBe('Esta caja se abrió el 10/12. Cerrala y abrí una nueva para cargar las mesas de hoy.')
     expect((await p.pedir(comedor, 'POST', `/mesas/${mesa.id}/items`, { productoId: 'prod-kilo-buffet', pesoGramos: 500 })).status).toBe(409)
     expect((await p.pedir(comedor, 'POST', '/ventas', { items: [{ productoId: 'prod-kilo-buffet', pesoGramos: 500 }], medio: 'efectivo' })).body.error?.codigo)
       .toBe('caja_de_otro_dia')

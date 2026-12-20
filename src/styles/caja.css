@@ -18,7 +18,7 @@
 .contenido:has(.pos-frente) { max-width: none; padding-bottom: 1rem; }
 .pos-frente { grid-template-columns: minmax(0, 1fr); }
 .pos-frente .pos-productos, .pos-frente .pos-carrito { min-width: 0; }
-.frente-selector .prod-cuadros { grid-template-columns: repeat(auto-fill, minmax(min(130px, 100%), 1fr)); gap: 0.65rem; }
+.frente-selector .prod-cuadros { grid-template-columns: repeat(auto-fill, minmax(min(100px, 100%), 1fr)); gap: 0.65rem; }
 .frente-selector .prod-cuadro { align-content: start; }
 .frente-selector .prod-categoria { align-content: center; }
 .frente-selector .prod-cuadro:hover { border-color: var(--acento); }
@@ -35,10 +35,31 @@
 .pos-frente .linea-carrito > :nth-child(2) { justify-content: center; text-align: center; }
 .pos-frente .linea-carrito > :last-child { text-align: right; }
 .pos-frente .cantidad-carrito button { cursor: pointer; }
+/* Con el panel angosto (tres columnas en una pantalla chica, o el celular) la cantidad baja debajo del nombre. Depende del
+   ancho del panel y no de la ventana: el menú lateral se pliega y cambia el espacio. */
+.pos-frente .pos-carrito { container: carrito / inline-size; }
+@container carrito (max-width: 360px) {
+  .pos-frente .linea-carrito { grid-template-columns: minmax(0, 1fr) auto; }
+  .pos-frente .linea-carrito > :nth-child(2) { grid-row: 2; justify-self: start; }
+  .pos-frente .linea-carrito > :last-child { grid-column: 2; grid-row: 1; }
+  .pos-frente .frente-columnas > :nth-child(2) { display: none; }
+}
 .pos-frente .frente-cantidad { min-width: 0; width: 4.25rem; min-height: 40px; padding: 0.25rem; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
 .frente-columnas { margin-top: 0.6rem; }
 .frente-pie { display: grid; gap: 0.65rem; padding-top: 0.8rem; border-top: 2px dashed var(--borde); }
 .frente-pie .btn-primario { margin: 0; width: 100%; font-size: 1.15rem; }
+/* Facturas recientes: las últimas ventas de la caja, con imprimir y, en la última, anular mientras dure el plazo. */
+.frente-recientes { min-width: 0; margin: 0; align-content: start; grid-template-columns: minmax(0, 1fr); box-shadow: none; font-variant-numeric: tabular-nums; }
+.frente-recientes ul { list-style: none; margin: 0; padding: 0; display: grid; }
+.frente-recientes li { padding: 0.65rem 0; border-bottom: 1px solid var(--borde); }
+.frente-recientes li:first-child { padding-top: 0; }
+.frente-reciente { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
+.frente-reciente-pie { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.35rem 0.75rem; }
+.frente-reciente-pie > :first-child { flex: 1 1 9rem; min-width: 0; overflow-wrap: anywhere; }
+.frente-reciente-pie > :last-child { margin-left: auto; }
+.frente-reciente .acciones-icono { justify-content: flex-end; }
+.frente-anular { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0.4rem; margin-top: 0.5rem; }
+.frente-anular :is(.btn-primario, .btn-secundario) { width: auto; min-height: 48px; margin: 0; padding-inline: 0.8rem; }
 .frente-cobro, .frente-datos, .frente-pago, .frente-cliente, .frente-descuento { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
 .frente-cobro { margin: 0; padding: 0; min-width: 0; border: 0; gap: 0.85rem; }
 .frente-cobro :is(.chips, .fila-acciones, .vuelto, .filtros, .btn-primario, .btn-secundario) { margin: 0; }
@@ -94,9 +115,15 @@
 .frente-resultados button { width: 100%; min-height: 46px; border: none; border-bottom: 1px solid var(--borde); padding: 0.5rem; color: var(--texto); background: var(--fondo); cursor: pointer; }
 .frente-resultados button:hover { background: var(--marca-claro); }
 @media (min-width: 900px) {
-  .pos-frente { grid-template-columns: minmax(0, 3fr) minmax(390px, 2fr); align-items: stretch; }
-  .pos-frente .pos-carrito, .frente-selector { height: max(460px, calc(100dvh - 10rem)); }
+  .pos-frente { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: stretch; }
+  .pos-frente .pos-carrito, .frente-selector { height: max(460px, calc(100dvh - 8.5rem)); }
+  .pos-frente .frente-recientes { grid-column: 1 / -1; }
   .frente-selector .prod-selector-cuerpo { max-height: none; }
+}
+/* Tres columnas: productos 25 %, venta en curso 40 %, facturas recientes 35 % (las proporciones se toman después de los espacios). */
+@media (min-width: 1100px) {
+  .pos-frente { grid-template-columns: minmax(0, 25fr) minmax(0, 40fr) minmax(0, 35fr); }
+  .pos-frente .frente-recientes { grid-column: auto; height: max(460px, calc(100dvh - 8.5rem)); overflow-y: auto; }
 }
 @media (max-width: 560px) {
   .modal.modal-grande:has(.frente-cobro) { width: 100vw; }

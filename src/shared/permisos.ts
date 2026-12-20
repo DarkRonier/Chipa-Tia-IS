@@ -11,9 +11,11 @@
 //   da el visto bueno de la limpieza. No carga producción ni mueve stock, pero registra mermas y vencimientos en
 //   cualquier depósito (`stock.merma`, Mati 10/12). Gestiona proveedores, registra compras de
 //   cualquier categoría, marca pagos y ve los reportes simples de compras y pagos. Ve, crea y edita productos.
-// - Vendedor (antes Cajero y Caja Comedor): abre, arquea y cierra la caja, registra ventas e imprime facturas, en las
+// - Vendedor (antes Cajero y Caja Comedor): abre y cierra la caja (sin ver cuánto dinero debería haber: arquear es de
+//   administración, `caja.arquear`; Mati, 20/12), registra ventas e imprime facturas, en las
 //   cajas que tiene permitidas (frente, comedor o las dos). Caja y nada más: nunca entra a las pantallas de
-//   administración ni al historial de salidas. Anula SU última venta durante 15 minutos (`ventas.anular_propia`) y ve el
+//   administración ni al historial de salidas. Anula SU última venta durante 15 minutos (5 en el frente, y solo mientras
+//   sea la última de la caja; `ventas.anular_propia`) y ve el
 //   stock del depósito de su caja en solo lectura (`stock.ver_caja`). Con el comedor, además maneja las mesas y el
 //   pesaje del buffet por kilo (`mesas.operar`). Es el único que vende.
 // - Productor (antes un rol por sector): carga y ve lo de los sectores que tiene permitidos (uno o varios), siempre por
@@ -96,8 +98,10 @@ export type Permiso =
   /** Reportes simples de compras y pagos a proveedores. */
   | 'reportes.compras'
   // Caja, ventas y facturas (M11–M13)
-  /** Abrir la caja, cargar ingresos y retiros, arquear y cerrar. */
+  /** Abrir y cerrar la caja. */
   | 'caja.operar'
+  /** Ver cuánto dinero debería haber en una caja, arquearla y cerrarla contando el efectivo. Solo administración (Mati, 20/12). */
+  | 'caja.arquear'
   /** Registrar ventas (con la caja abierta). Solo el cajero y la caja del comedor. */
   | 'ventas.registrar'
   /** Anular cualquier venta de la caja abierta. Solo el administrador. */
@@ -126,7 +130,7 @@ export const PERMISOS: readonly Permiso[] = [
   'reportes.ver', 'reportes.correo',
   'catalogos.editar', 'productos.editar', 'usuarios.gestionar', 'datos.gestionar',
   'compras.registrar', 'compras.pagar', 'proveedores.gestionar', 'reportes.compras',
-  'caja.operar', 'ventas.registrar', 'ventas.anular', 'ventas.anular_propia', 'mesas.operar', 'facturas.generar', 'facturas.configurar',
+  'caja.operar', 'caja.arquear', 'ventas.registrar', 'ventas.anular', 'ventas.anular_propia', 'mesas.operar', 'facturas.generar', 'facturas.configurar',
   'ie.egresos_proveedores', 'ie.completo', 'reportes.detallados',
 ]
 
@@ -143,6 +147,7 @@ const DE_SECTOR: Permiso[] = [
  * Lo que hacen el cajero y la caja del comedor, cada uno en su caja (acordado con Mati: caja y nada más). Sin
  * `ventas.anular` (cualquier venta la anula el administrador) ni `stock.ver` (no ven Depósitos completo). Mati (10/12):
  * anulan su última venta durante 15 minutos (`ventas.anular_propia`) y ven el stock de su depósito (`stock.ver_caja`).
+ * Mati (20/12): sin `caja.arquear`; no saben cuánto dinero debería haber en la caja.
  */
 const DE_CAJA: Permiso[] = ['caja.operar', 'ventas.registrar', 'ventas.anular_propia', 'facturas.generar', 'stock.ver_caja']
 
@@ -239,8 +244,10 @@ export function puedeCorregirPropia(carga: { usuarioId: string; fecha: string; d
   return pasaron >= -60_000 && pasaron <= MINUTOS_CORRECCION_PROPIA * 60_000
 }
 
-/** Minutos que tiene una caja para anular su última venta (Mati, 10/12). */
+/** Minutos que tiene una caja del comedor para anular su última venta (Mati, 10/12). */
 export const MINUTOS_ANULAR_PROPIA = 15
+/** En el frente (Mati, 20/12): la última venta de la caja, durante 5 minutos o hasta que se haga otra venta. */
+export const MINUTOS_ANULAR_FRENTE = 5
 
 /**
  * Hasta cuándo (ISO) quien tiene `ventas.anular_propia` puede anular esta venta, o null si ya no puede: es la ÚLTIMA
@@ -248,9 +255,11 @@ export const MINUTOS_ANULAR_PROPIA = 15
  * ser anulable), no está anulada y no pasaron más de MINUTOS_ANULAR_PROPIA minutos. Que la caja siga abierta lo controla
  * quien llama. El administrador anula cualquiera (`ventas.anular`).
  */
-export function anulablePropiaHasta(venta: { id: string; fecha: string; anulada: boolean }, ultimaId: string | null, ahora = new Date()): string | null {
+export function anulablePropiaHasta(
+  venta: { id: string; fecha: string; anulada: boolean }, ultimaId: string | null, ahora = new Date(), minutos = MINUTOS_ANULAR_PROPIA,
+): string | null {
   if (venta.anulada || venta.id !== ultimaId) return null
-  const hasta = Date.parse(venta.fecha) + MINUTOS_ANULAR_PROPIA * 60_000
+  const hasta = Date.parse(venta.fecha) + minutos * 60_000
   return ahora.getTime() <= hasta ? new Date(hasta).toISOString() : null
 }
 
