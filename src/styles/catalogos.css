@@ -14,6 +14,18 @@
 .fila-cat.inactiva .nombre { color: var(--suave); }
 .fila-cat .cabeza { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.5rem; }
 .fila-cat .nombre { font-weight: 600; overflow-wrap: anywhere; }
+.cat-miniatura { width: 40px; flex: none; }
+.cat-miniatura .img-producto { border-radius: 8px; }
+.modal:has(.cat-portada) {
+  width: min(26rem, calc(100vw - 2rem)); height: fit-content; max-height: calc(100dvh - 2rem); margin: auto; border-radius: 16px;
+}
+.cat-portada { display: grid; gap: 1rem; padding-top: 0.25rem; }
+.cat-portada-vista { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1rem; align-items: center; }
+.cat-portada-opciones { display: grid; gap: 0.5rem; }
+.cat-portada-opciones :is(.ctl-archivo, .btn-discreto) { width: 100%; min-height: 44px; padding: 0.5rem; }
+.cat-portada p { margin: 0; line-height: 1.45; font-size: 0.94rem; }
+.cat-portada .botones-par { margin: 0; }
+.cat-portada .botones-par > button { min-height: 48px; padding-inline: 0.5rem; }
 .fila-cat .detalle { color: var(--suave); font-size: 0.85rem; overflow-wrap: anywhere; }
 .fila-cat .numero-maq {
   display: inline-flex; align-items: center; justify-content: center; min-width: 2rem; height: 2rem; padding: 0 0.4rem;

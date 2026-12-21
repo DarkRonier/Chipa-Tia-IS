@@ -32,7 +32,7 @@ export function CatalogoFrente({ productos, carrito, agregar }: {
     <section className="prod-selector frente-selector" aria-label="Productos">
       <ConDatos consulta={categorias}>{() => (
         !visibles.length ? <p className="prod-tabla-nota">No hay productos con stock en esta caja.</p> : (
-          <SelectorProductos categorias={activas.filter((c) => usadas.has(c.id) || (c.sistema && usadas.has(null)))}
+          <SelectorProductos conPortadas categorias={activas.filter((c) => usadas.has(c.id) || (c.sistema && usadas.has(null)))}
             productos={visibles} elegir={(p) => agregar(p.id)} buscarGlobal={buscarEnCaja}
             marca={(id) => carrito.has(id) ? `× ${carrito.get(id)}` : null}
             detalle={(p) => p.sinStock ? '' : quedan(p) > 0 ? `Quedan ${miles(quedan(p))}` : 'Sin stock cargado'} />

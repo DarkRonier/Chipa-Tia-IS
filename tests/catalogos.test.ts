@@ -1,9 +1,38 @@
 import { describe, expect, it } from 'vitest'
 import { buscarEnCaja, productoConCodigo } from '../src/cliente/productos'
-import type { Maquina, Producto, ProductoVenta } from '../src/shared/tipos'
-import { nuevaPrueba } from './ayuda'
+import type { Categoria, Maquina, Producto, ProductoVenta } from '../src/shared/tipos'
+import { JPEG_1PX, nuevaPrueba, ok } from './ayuda'
 
 describe('catálogos', () => {
+  it('admin y dev cambian la portada de la categoría; caja la ve y el supervisor no la edita', async () => {
+    const { entrar, pedir } = await nuevaPrueba()
+    const admin = await entrar('admin')
+    const dev = await entrar('dev')
+    const supervisor = await entrar('supervisor')
+    const caja = await entrar('cajero')
+    const k = ok(await pedir<Categoria>(admin, 'POST', '/categorias', { nombre: 'Jugos', sectores: ['cocina'] }))
+    const ruta = `/categorias/${k.id}/imagen`
+    const foto = { foto: JPEG_1PX }
+    const listar = async () => ok(await pedir<Categoria[]>(caja, 'GET', '/categorias')).find((x) => x.id === k.id)
+    expect(k.imagen).toBeNull()
+    expect((await pedir(caja, 'GET', ruta)).status).toBe(404)
+    expect((await pedir(supervisor, 'PUT', ruta, foto)).status).toBe(403)
+    expect((await pedir(caja, 'PUT', ruta, foto)).status).toBe(403)
+    expect((await pedir(admin, 'PUT', ruta, { foto: 'no es una foto' })).status).toBe(400)
+    const primera = ok(await pedir(admin, 'PUT', ruta, foto)).imagen
+    expect(primera).toMatch(/^fotos\/categorias\//)
+    expect(await listar()).toEqual({ ...k, imagen: primera })
+    expect(ok(await pedir(caja, 'GET', ruta))).toEqual({ dataUrl: JPEG_1PX })
+    expect((await pedir(supervisor, 'DELETE', ruta)).status).toBe(403)
+    const otra = ok(await pedir(dev, 'PUT', ruta, foto)).imagen
+    expect(otra).toMatch(/^fotos\/categorias\//)
+    expect(otra).not.toBe(primera)
+    expect(await listar()).toEqual({ ...k, imagen: otra })
+    ok(await pedir(dev, 'DELETE', ruta))
+    expect(await listar()).toEqual(k)
+    expect((await pedir(caja, 'GET', ruta)).status).toBe(404)
+  })
+
   it('el supervisor da de alta el producto y administración fija precios, IVA y un código único para caja', async () => {
     const p = await nuevaPrueba()
     const supervisor = await p.entrar('supervisor')
@@ -15,12 +44,17 @@ describe('catálogos', () => {
     expect(alta.body).toMatchObject({ ...producto, categoriaId: 'cat-otros', precioVenta: null, precioComedor: null, iva: 10 })
 
     const ruta = `/productos/${alta.body.id}`
+    // La portada de la categoría es de administración, pero la foto del producto sigue a cargo del supervisor.
+    const imagen = ok(await p.pedir<Producto>(supervisor, 'PUT', `${ruta}/imagen`, { foto: JPEG_1PX })).imagen
+    expect(imagen).toMatch(/^fotos\/productos\//)
+    expect(ok(await p.pedir(admin, 'GET', `${ruta}/imagen`))).toEqual({ dataUrl: JPEG_1PX })
     expect((await p.pedir(supervisor, 'PATCH', ruta, { precioComedor: 6000 })).status).toBe(403)
     expect((await p.pedir(supervisor, 'PATCH', ruta, { iva: 5 })).status).toBe(403)
     const venta = { precioVenta: 5000, precioComedor: 6000, iva: 5, codigo: '00Ab12' }
     expect((await p.pedir(admin, 'PATCH', ruta, venta)).body).toMatchObject(venta)
     const caja = await p.pedir<ProductoVenta[]>(await p.entrar('cajero'), 'GET', '/ventas/productos')
-    expect(caja.body.find((x) => x.id === alta.body.id)).toMatchObject({ codigo: '00Ab12', precio: 5000, iva: 5 })
+    expect(caja.body.find((x) => x.id === alta.body.id)).toMatchObject({ codigo: '00Ab12', precio: 5000, iva: 5, imagen })
+    expect(ok(await p.pedir(supervisor, 'DELETE', `${ruta}/imagen`)).imagen).toBeNull()
 
     // La baja no libera el código, ni para otro sector ni cambiando las mayúsculas.
     expect((await p.pedir(admin, 'PATCH', ruta, { activo: false })).body.activo).toBe(false)

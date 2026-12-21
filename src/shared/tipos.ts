@@ -832,6 +832,8 @@ export function describirParte(p: Pick<PartePago, 'medio' | 'banco' | 'chequeNum
 export interface Categoria {
   id: string
   nombre: string
+  /** Clave versionada de la portada; sin foto se muestran las iniciales. */
+  imagen: string | null
   activo: boolean
   /** Sectores que pueden cargar compras de los productos de esta categoría. */
   sectores: SectorId[]
