@@ -1,5 +1,4 @@
-// Frente (Mati, 20/12): las últimas ventas de la caja. Todas se pueden imprimir (no es
-// obligatorio). La última se anula durante 5 minutos o hasta que se haga otra venta; el servidor vuelve a controlarlo.
+// Frente y Comedor: las últimas ventas de la caja. El servidor indica cuál se puede anular y hasta cuándo.
 import { useEffect, useState } from 'react'
 import { post } from '../../cliente/api'
 import { useAccion, useConsulta } from '../../cliente/consultas'

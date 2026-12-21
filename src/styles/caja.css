@@ -14,8 +14,8 @@
   .pos-carrito { scroll-margin-top: 0.5rem; }
 }
 
-/* El cierre sin arqueo es una confirmación breve, también en celular. */
-.modal:has(.cierre-vendedor) {
+/* Diálogos breves de caja, también en celular. */
+.modal:has(.cierre-vendedor, .pesar) {
   width: min(27rem, calc(100vw - 2rem)); height: fit-content; max-height: calc(100dvh - 2rem); margin: auto; border-radius: 16px;
 }
 .modal:has(.cierre-vendedor) .modal-cabeza { border: 0; margin-bottom: 0; padding-bottom: 1rem; }
@@ -27,8 +27,9 @@
 .cierre-vendedor .botones-par { margin: 0.25rem 0 0; gap: 0.75rem; }
 .cierre-vendedor .botones-par > button { min-height: 48px; padding-inline: 0.5rem; }
 
-/* Frente: selector de Producción y detalle con los importes alineados. */
+/* Venta de Frente y Comedor: selector de Producción y detalle con los importes alineados. */
 .contenido:has(.pos-frente) { max-width: none; padding-bottom: 1rem; }
+.titulo-accion.acciones-comedor { display: flex; gap: 0.5rem; }
 .pos-frente { grid-template-columns: minmax(0, 1fr); }
 .pos-frente .pos-productos, .pos-frente .pos-carrito { min-width: 0; }
 /* El ancho real del selector cambia al plegar el menú. Tanto en categorías como en productos, hasta cuatro por fila. */
@@ -213,8 +214,8 @@
 .tipo-kilo:disabled { opacity: 0.55; cursor: not-allowed; }
 .precios-kilo { list-style: none; padding: 0; margin: 0.5rem 0; }
 .precios-kilo li { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.3rem 0; border-bottom: 1px solid var(--borde); }
-.buffet-kilo h2 { margin: 0; }
-.buffet-kilo { border-top: 4px solid var(--acento); }
+.modal .pesar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.8rem; }
+.modal .pesar .btn-primario { min-height: 48px; }
 
 /* ---------- Tablero de mesas ---------- */
 .tablero-mesas { display: grid; gap: 0.75rem; align-items: start; }

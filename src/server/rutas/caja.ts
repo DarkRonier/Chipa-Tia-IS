@@ -649,7 +649,7 @@ rutasCaja.get('/ventas/productos', requiere('ventas.registrar'), async (c) => {
 
 async function puntoClientes(c: Context<Entorno>) {
   const punto = await puntoDelPedido(c)
-  if (punto.tipo !== 'frente' || !punto.activo) throw prohibido('Solo para cajas del frente activas.')
+  if (!punto.activo) throw prohibido('Solo para cajas activas.')
   return punto.id
 }
 
@@ -667,9 +667,8 @@ rutasCaja.post('/ventas/clientes/nuevo', requiere('ventas.registrar'), async (c)
   const resultado = await ejecutar(c.env.DB, `
     INSERT INTO clientes (documento, nombre, ruc, punto, usuario_id, creado_en)
     SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
-      SELECT 1 FROM ventas v JOIN cajas k ON k.id = v.caja_id
-      JOIN puntos_venta p ON p.id = k.punto
-      WHERE p.tipo = 'frente' AND v.anulada_en IS NULL AND v.cliente_nombre <> '' AND ${documentoVenta} = ?
+      SELECT 1 FROM ventas v
+      WHERE v.anulada_en IS NULL AND v.cliente_nombre <> '' AND ${documentoVenta} = ?
     ) ON CONFLICT(documento) DO NOTHING`,
     documento, nombre, ruc, punto, c.get('usuario').id, ahora().fecha, documento)
   if (!resultado.meta.changes) throw conflicto('cliente_duplicado', 'El RUC o CI ya está registrado.')
@@ -803,14 +802,14 @@ rutasCaja.get('/ventas', verVentas, async (c) => {
   const todasLasCajas = puede(u, 'reportes.detallados')
   const partes: string[] = []
   const params: ValorSQL[] = []
-  // El vendedor ve las ventas de la caja abierta de su punto y de ninguna otra; en el frente, las últimas 5 (Mati, 20/12).
+  // El vendedor ve las últimas cinco de la caja abierta de su punto y de ninguna otra.
   let suCaja: { id: string; tipo: TipoPunto } | null = null
   if (!todasLasCajas) {
     const punto = await puntoDelPedido(c)
     const abierta = await cajaAbierta(db, punto.id)
     if (!abierta) return c.json<Venta[]>([])
     suCaja = { id: abierta.id, tipo: punto.tipo }
-    partes.push(punto.tipo === 'frente' ? `v.id IN (SELECT id FROM ventas WHERE caja_id = ? ORDER BY numero DESC LIMIT ${VENTAS_RECIENTES_FRENTE})` : 'v.caja_id = ?')
+    partes.push(`v.id IN (SELECT id FROM ventas WHERE caja_id = ? ORDER BY numero DESC LIMIT ${VENTAS_RECIENTES})`)
     params.push(abierta.id)
   } else if (!vacio(q.caja)) {
     partes.push('v.caja_id = ?')
@@ -834,8 +833,8 @@ rutasCaja.get('/ventas', verVentas, async (c) => {
   return c.json<Venta[]>(ventas)
 })
 
-/** Cuántas ventas ve el vendedor del frente al lado de la venta en curso. */
-const VENTAS_RECIENTES_FRENTE = 5
+/** Cuántas ventas ve el vendedor al lado de la venta en curso. */
+const VENTAS_RECIENTES = 5
 
 /**
  * La venta que una caja anula sin el administrador, y por cuántos minutos. Sigue siendo solo una venta propia (Mati,
