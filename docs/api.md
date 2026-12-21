@@ -3,7 +3,7 @@
 Todo vive bajo `/api` y responde JSON. Los tipos de cada cuerpo y respuesta están en
 [`src/shared/tipos.ts`](../src/shared/tipos.ts). La misma app de Hono (`src/server/app.ts`) corre en
 Cloudflare Workers (D1 + R2), dentro del navegador en la demo de GitHub Pages (sql.js) y en las pruebas.
-La planilla de comprobación del anexo está escrita como prueba en [`tests/anexo.test.ts`](../tests/anexo.test.ts).
+Las [pruebas de la API](../tests/) se agrupan por módulo. Los flujos entre módulos y los reintentos simultáneos se prueban en [`flujo-y-concurrencia.test.ts`](../tests/flujo-y-concurrencia.test.ts).
 
 ## Reglas generales
 
