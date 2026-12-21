@@ -1,17 +1,49 @@
-// Lectura de datos con recarga automática: después de cualquier acción que cambia algo (useAccion),
-// todas las pantallas abiertas vuelven a pedir sus datos.
+// Lecturas compartidas por URL e invalidadas después de una operación exitosa.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, conConsulta, ErrorDeApi } from './api'
+import { alCambiarContexto, api, conConsulta, ErrorDeApi } from './api'
 
 type Consulta = Record<string, string | number | boolean | null | undefined>
 
-let version = 0
-const oyentes = new Set<() => void>()
+// Prefijos de lecturas afectadas. Los cambios transversales (cuentas, permisos y
+// configuración) siguen usando invalidar() sin filtro. No se cachean saldos ni ventas.
+const cambios = {
+  venta: ['/ventas', '/caja', '/cajas', '/mesas', '/stock', '/alertas', '/ie', '/reportes'],
+  caja: ['/caja', '/cajas', '/mesas', '/ventas', '/alertas', '/ie', '/reportes'],
+  factura: ['/ventas', '/envios', '/factura', '/mesas'],
+  inventario: ['/stock', '/producciones', '/lotes-mp', '/lotes-chipa', '/movimientos', '/envios', '/alertas', '/ventas/productos', '/reportes'],
+  compra: ['/compras', '/proveedores', '/stock', '/lotes-mp', '/movimientos', '/ie', '/caja', '/alertas', '/reportes'],
+  finanzas: ['/ie', '/gastos-fijos', '/caja', '/alertas', '/reportes'],
+  limpieza: ['/limpiezas', '/limpieza', '/alertas', '/reportes'],
+  maquinas: ['/maquinas', '/lecturas', '/incidencias', '/alertas', '/reportes'],
+  lectura: [],
+}
+type Cambio = keyof typeof cambios
+const oyentes = new Set<(afecta: (clave: string) => boolean) => void>()
+const lecturas = new Map<string, Promise<unknown>>()
+alCambiarContexto(() => lecturas.clear())
 
-/** Avisa a todas las consultas abiertas que los datos cambiaron. */
-export function invalidar() {
-  version++
-  for (const o of oyentes) o()
+export function invalidar(cambio?: Cambio) {
+  if (cambio === 'lectura') return
+  const afecta = (clave: string) => {
+    const ruta = clave.split('?')[0]
+    return !cambio || cambios[cambio].some((p) => ruta === p || ruta.startsWith(p + '/'))
+  }
+  for (const clave of lecturas.keys()) if (afecta(clave)) lecturas.delete(clave)
+  for (const avisar of oyentes) avisar(afecta)
+}
+
+/** Comparte GET en curso. Solo los catálogos comunes sobreviven al montaje escalonado del menú y la pantalla. */
+export function consultar<T>(clave: string): Promise<T> {
+  const anterior = lecturas.get(clave)
+  if (anterior) return anterior as Promise<T>
+  const pedido = api<T>(clave)
+  lecturas.set(clave, pedido)
+  const olvidar = () => {
+    if (lecturas.get(clave) === pedido) lecturas.delete(clave)
+  }
+  const catalogo = ['/sectores', '/puntos-venta', '/categorias', '/depositos'].includes(clave)
+  pedido.then(() => { if (catalogo) setTimeout(olvidar, 2000); else olvidar() }, olvidar)
+  return pedido
 }
 
 export interface EstadoConsulta<T> {
@@ -25,26 +57,24 @@ export interface EstadoConsulta<T> {
 export function useConsulta<T>(ruta: string | null, consulta?: Consulta): EstadoConsulta<T> {
   const clave = ruta === null ? null : conConsulta(ruta, consulta)
   const [estado, setEstado] = useState<{ clave: string | null; datos?: T; error: string | null }>({ clave: null, error: null })
-  const [v, setV] = useState(version)
-  const pedido = useRef(0)
-
-  useEffect(() => {
-    const o = () => setV(version)
-    oyentes.add(o)
-    return () => {
-      oyentes.delete(o)
-    }
-  }, [])
+  const [v, setV] = useState(0)
+  const recargar = useCallback(() => {
+    if (clave !== null) lecturas.delete(clave)
+    setV((x) => x + 1)
+  }, [clave])
 
   useEffect(() => {
     if (clave === null) return
-    const n = ++pedido.current
-    api<T>(clave)
-      .then((datos) => n === pedido.current && setEstado({ clave, datos, error: null }))
-      .catch((e: unknown) => n === pedido.current && setEstado((s) => ({ clave, datos: s.clave === clave ? s.datos : undefined, error: mensajeDe(e) })))
+    let vigente = true
+    const avisar = (afecta: (ruta: string) => boolean) => {
+      if (afecta(clave)) { vigente = false; setV((x) => x + 1) }
+    }
+    oyentes.add(avisar)
+    consultar<T>(clave)
+      .then((datos) => vigente && setEstado({ clave, datos, error: null }))
+      .catch((e: unknown) => vigente && setEstado((s) => ({ clave, datos: s.clave === clave ? s.datos : undefined, error: mensajeDe(e) })))
+    return () => { vigente = false; oyentes.delete(avisar) }
   }, [clave, v])
-
-  const recargar = useCallback(() => setV((x) => x + 1), [])
   const vigente = estado.clave === clave
   return {
     datos: vigente ? estado.datos : undefined,
@@ -61,9 +91,9 @@ export function mensajeDe(e: unknown): string {
 
 /**
  * Acción que cambia datos (POST/PATCH). Mientras corre, `enviando` evita doble envío;
- * si sale bien recarga todas las consultas; si falla deja el mensaje en `error`.
+ * si sale bien recarga las consultas afectadas; si falla deja el mensaje en `error`.
  */
-export function useAccion<A extends unknown[], R>(f: (...args: A) => Promise<R>) {
+export function useAccion<A extends unknown[], R>(f: (...args: A) => Promise<R>, cambio?: Cambio) {
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const ref = useRef(f)
@@ -73,7 +103,7 @@ export function useAccion<A extends unknown[], R>(f: (...args: A) => Promise<R>)
     setError(null)
     try {
       const r = await ref.current(...args)
-      invalidar()
+      invalidar(cambio)
       return r
     } catch (e) {
       setError(mensajeDe(e))
@@ -81,8 +111,9 @@ export function useAccion<A extends unknown[], R>(f: (...args: A) => Promise<R>)
     } finally {
       setEnviando(false)
     }
-  }, [])
-  return { ejecutar, enviando, error, limpiarError: () => setError(null) }
+  }, [cambio])
+  const limpiarError = useCallback(() => setError(null), [])
+  return { ejecutar, enviando, error, limpiarError }
 }
 
 /** Lo que necesita `programarRefresco` del documento: si la pestaña está a la vista y avisar cuando cambia. */

@@ -15,23 +15,25 @@ export interface OpcionBuscador {
 /** Minúsculas y sin tildes, para comparar «quesu» con «Quesú». */
 export const normalizar = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
 
-/** Las opciones que contienen todas las palabras buscadas (en el nombre o el código); primero las que empiezan igual. */
-export function filtrarOpciones<T extends OpcionBuscador>(opciones: T[], texto: string, maximo = 30): T[] {
-  const palabras = normalizar(texto).split(/\s+/).filter(Boolean)
-  if (!palabras.length) return opciones.slice(0, maximo)
-  const q = palabras.join(' ')
-  const con = opciones
-    .map((o) => {
-      const nombre = normalizar(o.nombre)
-      const codigo = normalizar(o.codigo ?? '')
-      const todo = `${nombre} ${codigo}`
-      if (!palabras.every((p) => todo.includes(p))) return null
+/** Normalizar y ordenar una sola vez al abrir el buscador, no por pulsación. */
+function indexarOpciones<T extends OpcionBuscador>(opciones: T[]) {
+  const indice = opciones.map((opcion) => {
+    const nombre = normalizar(opcion.nombre)
+    const codigo = normalizar(opcion.codigo ?? '')
+    return { opcion, nombre, codigo, todo: `${nombre} ${codigo}` }
+  }).sort((a, b) => a.opcion.nombre.localeCompare(b.opcion.nombre, 'es'))
+  return (texto: string, maximo = 30): T[] => {
+    const palabras = normalizar(texto).split(/\s+/).filter(Boolean)
+    if (!palabras.length) return opciones.slice(0, maximo)
+    const q = palabras.join(' ')
+    const grupos: T[][] = [[], [], [], []]
+    for (const { opcion, nombre, codigo, todo } of indice) {
+      if (!palabras.every((p) => todo.includes(p))) continue
       const puntos = codigo === q ? 0 : codigo.startsWith(q) ? 1 : nombre.startsWith(q) ? 2 : 3
-      return { o, puntos }
-    })
-    .filter((x): x is { o: T; puntos: number } => x !== null)
-  con.sort((a, b) => a.puntos - b.puntos || a.o.nombre.localeCompare(b.o.nombre, 'es'))
-  return con.slice(0, maximo).map((x) => x.o)
+      if (grupos[puntos].length < maximo) grupos[puntos].push(opcion)
+    }
+    return grupos.flat().slice(0, maximo)
+  }
 }
 
 interface Props<T extends OpcionBuscador> {
@@ -68,7 +70,8 @@ function BuscadorBase<T extends OpcionBuscador>(
   const lista = useRef<HTMLUListElement>(null)
   // Con `alEscribir`, la lista no se muestra hasta que hay algo escrito.
   const visible = abierto && (!alEscribir || !!texto?.trim())
-  const resultados = useMemo(() => (visible ? filtrarOpciones(opciones, texto ?? '') : []), [opciones, texto, visible])
+  const filtrar = useMemo(() => visible ? indexarOpciones(opciones) : null, [opciones, visible])
+  const resultados = useMemo(() => filtrar?.(texto ?? '') ?? [], [filtrar, texto])
   const filas = visible ? resultados.length + (extra ? 1 : 0) : 0
 
   useEffect(() => setMarcado(0), [texto])

@@ -12,7 +12,7 @@
 // - Hay varias cajas del comedor (Comedor 1, Comedor 2…): cualquiera abierta carga y cobra cualquier mesa. El tablero
 //   manda en cada carga y cobro la caja en la que se está (?punto=). Una mesa con pagos parciales se termina de cobrar en
 //   la caja que los recibió (lo controla el servidor).
-import { createContext, useContext, useEffect, useRef, useState, type FormEvent } from 'react'
+import { createContext, useContext, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { patch, post } from '../../cliente/api'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
@@ -34,14 +34,11 @@ import '../../styles/caja.css'
 const PuntoDeMesas = createContext<string | undefined>(undefined)
 const conPunto = (ruta: string, punto: string | undefined) => (punto ? `${ruta}?punto=${encodeURIComponent(punto)}` : ruta)
 
-/** Minutos desde `iso`, que se actualizan solos cada minuto. */
-function useMinutos(iso: string | null): number | null {
-  const [ahora, setAhora] = useState(() => Date.now())
-  useEffect(() => {
-    const t = setInterval(() => setAhora(Date.now()), 60_000)
-    return () => clearInterval(t)
-  }, [])
-  return iso ? Math.max(0, Math.floor((ahora - Date.parse(iso)) / 60_000)) : null
+/** La hora de la mesa no necesita redibujar los productos ni la cuenta. */
+function TiempoMesa({ desde }: { desde: string }) {
+  const [, actualizar] = useState(0)
+  useRefresco(() => actualizar((n) => n + 1), 60_000)
+  return textoMinutos(Math.max(0, Math.floor((Date.now() - Date.parse(desde)) / 60_000)))
 }
 
 const textoMinutos = (n: number) => (n < 1 ? 'recién' : n < 60 ? `hace ${n} min` : `hace ${Math.floor(n / 60)} h ${n % 60} min`)
@@ -191,7 +188,6 @@ function Tablero({ soloCobrar }: { soloCobrar: boolean }) {
 }
 
 function TarjetaMesa({ mesa, elegida, alElegir }: { mesa: Mesa; elegida: boolean; alElegir: () => void }) {
-  const minutos = useMinutos(mesa.cuenta?.abiertaEn ?? null)
   const c = mesa.cuenta
   return (
     <button type="button" className={`mesa${c ? ' ocupada' : ' libre'}${elegida ? ' elegida' : ''}`} aria-pressed={elegida} onClick={alElegir}>
@@ -199,7 +195,7 @@ function TarjetaMesa({ mesa, elegida, alElegir }: { mesa: Mesa; elegida: boolean
       {c ? (
         <>
           <span className="mesa-total">{gs(c.total)}</span>
-          <span className="suave chico">{c.renglones} {c.renglones === 1 ? 'renglón' : 'renglones'} · {textoMinutos(minutos ?? 0)}</span>
+          <span className="suave chico">{c.renglones} {c.renglones === 1 ? 'renglón' : 'renglones'} · <TiempoMesa desde={c.abiertaEn} /></span>
           {c.pagado > 0 && <span className="etq-compra parcial">Pagó {gs(c.pagado)}</span>}
         </>
       ) : <span className="suave">Libre</span>}
@@ -222,7 +218,7 @@ export function EnviarAMesa({ punto, items, cantidad, subtotal, descuento, conCl
   const [destino, setDestino] = useState<Mesa | null>(null)
   const enviar = useAccion((mesa: Mesa) => post<CuentaMesa>(conPunto(`/mesas/${mesa.id}/items`, punto), {
     items, subtotal, cuentaId: mesa.cuenta?.id ?? null,
-  }))
+  }), 'venta')
   const confirmar = async () => {
     if (!destino || enviar.enviando) return
     const cuenta = await enviar.ejecutar(destino)
@@ -280,13 +276,12 @@ function CuentaDeMesa({ mesa, config, opera, soloCobrar, alVolver, alCobrar }: {
   const [nombreNuevo, setNombreNuevo] = useState<string | null>(null)
   const [quitando, setQuitando] = useState<string | null>(null)
   const ruta = `/mesas/${mesa.id}`
-  const cargar = useAccion((cuerpo: object) => post<CuentaMesa>(conPunto(`${ruta}/items`, punto), cuerpo))
-  const pasar = useAccion((item: string, comensal: string) => patch<CuentaMesa>(`${ruta}/items/${item}`, { comensal }))
-  const quitar = useAccion((item: string) => post<CuentaMesa>(`${ruta}/items/${item}/quitar`))
-  const liberar = useAccion(() => post<Mesa>(`${ruta}/liberar`))
+  const cargar = useAccion((cuerpo: object) => post<CuentaMesa>(conPunto(`${ruta}/items`, punto), cuerpo), 'venta')
+  const pasar = useAccion((item: string, comensal: string) => patch<CuentaMesa>(`${ruta}/items/${item}`, { comensal }), 'venta')
+  const quitar = useAccion((item: string) => post<CuentaMesa>(`${ruta}/items/${item}/quitar`), 'venta')
+  const liberar = useAccion(() => post<Mesa>(`${ruta}/liberar`), 'venta')
   const cuenta = consulta.datos ?? null
   const comensales = [...new Set([...(cuenta?.comensales ?? []), ...extras])]
-  const minutos = useMinutos(cuenta?.abiertaEn ?? null)
   const unidades = (productos.datos ?? []).filter((p) => !p.porKilo)
 
   const agregarPersona = () => {
@@ -302,7 +297,7 @@ function CuentaDeMesa({ mesa, config, opera, soloCobrar, alVolver, alCobrar }: {
         <button type="button" className="btn-discreto volver-mesas" onClick={alVolver}>← Todas las mesas</button>
         <h2>{mesa.nombre}</h2>
         {cuenta
-          ? <span className="suave chico">Abierta a las {fechaHoraPY(cuenta.abiertaEn).slice(11)} ({textoMinutos(minutos ?? 0)}) por {cuenta.abiertaPorNombre}</span>
+          ? <span className="suave chico">Abierta a las {fechaHoraPY(cuenta.abiertaEn).slice(11)} (<TiempoMesa desde={cuenta.abiertaEn} />) por {cuenta.abiertaPorNombre}</span>
           : <span className="suave chico">Libre</span>}
       </div>
       {cuenta && (
@@ -414,7 +409,7 @@ function CuentaDeMesa({ mesa, config, opera, soloCobrar, alVolver, alCobrar }: {
 function PagosHechos({ ruta, pagos, opera }: { ruta: string; pagos: PagoMesa[]; opera: boolean }) {
   const [anulando, setAnulando] = useState<string | null>(null)
   const [motivo, setMotivo] = useState('')
-  const anular = useAccion((registro: string) => post<CuentaMesa>(`${ruta}/pagos/${registro}/anular`, { motivo }))
+  const anular = useAccion((registro: string) => post<CuentaMesa>(`${ruta}/pagos/${registro}/anular`, { motivo }), 'venta')
   return (
     <>
       <h3>Ya pagaron</h3>
@@ -494,7 +489,7 @@ function FormCobro({ ruta, comensal, debe, completa, alCobrar }: {
   const [conCliente, setConCliente] = useState(false)
   const [cliente, setCliente] = useState({ nombre: '', ruc: '', direccion: '' })
   const punto = useContext(PuntoDeMesas)
-  const pagar = useAccion((p: PedidoPagoMesa) => post<ResultadoPagoMesa>(conPunto(`${ruta}/pagos`, punto), p))
+  const pagar = useAccion((p: PedidoPagoMesa) => post<ResultadoPagoMesa>(conPunto(`${ruta}/pagos`, punto), p), 'venta')
   const finales = importesFinales(partes, debe, 'venta')
   const efectivo = finales.filter((x) => x.medio === 'efectivo').reduce((s, x) => s + x.importe, 0)
   const problema = faltaEnPartes(partes, debe, 'venta')

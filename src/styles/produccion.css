@@ -141,6 +141,8 @@
   display: grid; gap: 0.35rem; justify-items: center; align-content: start; padding: 0.5rem; min-height: 64px;
   background: var(--fondo); border: 1px solid var(--borde); border-radius: 12px; text-align: center; cursor: pointer; color: inherit;
 }
+/* Las filas alejadas del área visible conservan su lugar y siguen accesibles por teclado. */
+.prod-cuadros > .prod-cuadro:not(.prod-categoria) { content-visibility: auto; contain-intrinsic-block-size: auto 148px; }
 .prod-cuadro .img-producto { width: 100%; max-width: 76px; }
 .prod-cuadro-nombre { font-size: 0.88rem; line-height: 1.2; overflow-wrap: anywhere; }
 .prod-cuadro-marca { font-size: 0.78rem; color: #15803d; font-weight: 600; }

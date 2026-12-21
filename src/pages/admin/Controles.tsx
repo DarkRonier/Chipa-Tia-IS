@@ -178,7 +178,7 @@ function BotonControlar({ l, alControlar }: { l: Limpieza; alControlar: (l: Limp
       if (e instanceof ErrorDeApi && e.codigo === 'ya_controlada') invalidar()
       throw e
     }
-  })
+  }, 'limpieza')
   return (
     <>
       <Aviso>{controlar.error}</Aviso>
@@ -216,7 +216,7 @@ function ControlarTodas({ lista, alTerminar }: { lista: Limpieza[]; alTerminar: 
       throw e
     }
     return n
-  })
+  }, 'limpieza')
   const n = lista.length
 
   if (!confirmar) {

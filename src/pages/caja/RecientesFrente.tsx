@@ -1,7 +1,7 @@
 // Frente y Comedor: las últimas ventas de la caja. El servidor indica cuál se puede anular y hasta cuándo.
-import { useEffect, useState } from 'react'
+import { memo, useState } from 'react'
 import { post } from '../../cliente/api'
-import { useAccion, useConsulta } from '../../cliente/consultas'
+import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import BotonIcono from '../../components/BotonIcono'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { gs, miles } from '../../shared/dinero'
@@ -20,7 +20,20 @@ export function restoParaAnular(hasta: string, ahora = Date.now()) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-export default function RecientesFrente({ punto, imprimir, ocupado, error, recuperada }: {
+function BotonAnular({ hasta, numero, presionado, alVencer, onClick }: {
+  hasta: string; numero: number; presionado: boolean; alVencer: () => void; onClick: () => void
+}) {
+  const [ahora, setAhora] = useState(() => Date.now())
+  useRefresco(() => {
+    const t = Date.now()
+    if (t >= Date.parse(hasta)) alVencer()
+    else setAhora(t)
+  }, 1000)
+  return <BotonIcono icono="anular" texto={`Anular la venta N° ${numero}`} palabra={`Anular ${restoParaAnular(hasta, ahora)}`}
+    tono="peligro" presionado={presionado} onClick={onClick} />
+}
+
+function RecientesFrente({ punto, imprimir, ocupado, error, recuperada }: {
   punto: PuntoCaja
   recuperada: { cantidad: number; total: number; revisarDescuento: boolean; descartar: () => void } | null
   imprimir: (ruta: string) => void
@@ -30,19 +43,10 @@ export default function RecientesFrente({ punto, imprimir, ocupado, error, recup
   const ventas = useConsulta<Venta[]>('/ventas', { punto })
   const [anulando, setAnulando] = useState<string | null>(null)
   const [motivo, setMotivo] = useState('')
-  const anular = useAccion((id: string) => post<Venta>(`/ventas/${id}/anular`, { motivo: motivo.trim() }))
-  // El reloj corre solo mientras haya una venta que todavía se puede anular.
-  const limite = ventas.datos?.find((v) => v.anulableHasta)?.anulableHasta ?? null
-  const [ahora, setAhora] = useState(() => Date.now())
-  useEffect(() => {
-    if (!limite) return
-    setAhora(Date.now())
-    const t = setInterval(() => {
-      setAhora(Date.now())
-      if (Date.now() > Date.parse(limite)) clearInterval(t)
-    }, 1000)
-    return () => clearInterval(t)
-  }, [limite])
+  const anular = useAccion((id: string) => post<Venta>(`/ventas/${id}/anular`, { motivo: motivo.trim() }), 'venta')
+  // Solo el botón se actualiza cada segundo. Al vencer se ocultan también los campos de anulación.
+  const [, revisar] = useState(0)
+  const ahora = Date.now()
   return (
     <section className="tarjeta frente-recientes" aria-label="Facturas recientes">
       <h2>Facturas recientes</h2>
@@ -82,8 +86,8 @@ export default function RecientesFrente({ punto, imprimir, ocupado, error, recup
                       <span className="acciones-icono">
                         <BotonIcono icono="imprimir" texto={`${v.factura ? 'Reimprimir' : 'Imprimir'} la factura de la venta N° ${v.numero}`} palabra="Imprimir"
                           disabled={ocupado} onClick={() => imprimir(`/ventas/${v.id}/factura`)} />
-                        {anulable && (
-                          <BotonIcono icono="anular" texto={`Anular la venta N° ${v.numero}`} palabra={`Anular ${restoParaAnular(v.anulableHasta!, ahora)}`} tono="peligro"
+                        {anulable && v.anulableHasta && (
+                          <BotonAnular key={v.anulableHasta} hasta={v.anulableHasta} numero={v.numero} alVencer={() => revisar((n) => n + 1)}
                             presionado={anulando === v.id} onClick={() => { setAnulando(anulando === v.id ? null : v.id); setMotivo(''); anular.limpiarError() }} />
                         )}
                       </span>
@@ -107,3 +111,5 @@ export default function RecientesFrente({ punto, imprimir, ocupado, error, recup
     </section>
   )
 }
+
+export default memo(RecientesFrente)

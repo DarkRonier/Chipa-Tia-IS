@@ -12,15 +12,22 @@ export function productoConCodigo<T extends { id: string; codigo: string }>(list
   return clave ? lista.find((p) => p.id !== propio && claveCodigo(p.codigo) === clave) : undefined
 }
 
-export function buscarEnCaja<T extends { id: string; nombre: string; codigo: string }>(lista: T[], texto: string): T[] {
-  if (!texto.trim()) return lista
-  const exacto = productoConCodigo(lista, texto)
-  if (exacto) {
-    // Si una base anterior tenía dos códigos iguales, no elegir uno al azar.
-    return productoConCodigo(lista, texto, exacto.id) ? [] : [exacto]
+/** Un índice por lista visible (respeta categoría, punto de venta y stock). */
+export function indexarCaja<T extends { id: string; nombre: string; codigo: string }>(lista: T[]) {
+  const codigos = new Map<string, T | null>()
+  const nombres = lista.map((p) => {
+    const codigo = claveCodigo(p.codigo)
+    // Un código repetido en una base anterior nunca elige el primer producto por azar.
+    if (codigo) codigos.set(codigo, codigos.has(codigo) ? null : p)
+    return normalizar(p.nombre)
+  })
+  return (texto: string): T[] => {
+    if (!texto.trim()) return lista
+    const exacto = codigos.get(claveCodigo(texto))
+    if (exacto !== undefined) return exacto ? [exacto] : []
+    const nombre = normalizar(texto)
+    return lista.filter((_, i) => nombres[i].includes(nombre))
   }
-  const nombre = normalizar(texto)
-  return lista.filter((p) => normalizar(p.nombre).includes(nombre))
 }
 
 export const POR_PAGINA = 10

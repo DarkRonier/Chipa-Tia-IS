@@ -2,7 +2,7 @@
 // La misma pantalla, en /sector/registros, es «Mis cargas» de cada sector: ve lo suyo y corrige solo lo que cargó él
 // mismo, el mismo día y dentro del plazo de `puedeCorregirPropia` en src/shared/permisos.ts.
 import { cifra } from '../../shared/dinero'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { patch } from '../../cliente/api'
 import { useCategorias, useDepositos, useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
@@ -151,16 +151,21 @@ function Tarjeta({ p, nombreSector, productos, conLotes, noRecibe, nombreDeposit
   const [aviso, setAviso] = useState<string | null>(null)
   const [hecho, setHecho] = useState(false)
   const corregir = useAccion((items: { productoId: string; cocinado: number; guardado: number }[]) =>
-    patch<Produccion>(`/producciones/${p.id}`, { items }))
+    patch<Produccion>(`/producciones/${p.id}`, { items }), 'inventario')
   const [colCocinado, colGuardado] = columnas(conLotes)
   const puede = usePuede()
   const usuario = useUsuario()
   const propia = puede('produccion.corregir_propia')
   const libre = puede('produccion.corregir')
   const puedeCorregir = libre || (propia && puedeCorregirPropia(p, usuario.id))
-  // Revisar el reloj mientras siga editable, sin volver a pedir datos ni perder el borrador al plegar.
+  // Una sola alarma al vencer el plazo. El cambio de día lo controla la pantalla de registros.
   const [, actualizar] = useState(0)
-  useRefresco(() => actualizar((n) => n + 1), 1000, !libre && puedeCorregir)
+  useEffect(() => {
+    if (libre || !puedeCorregir) return
+    const vence = Date.parse(p.fecha) + MINUTOS_CORRECCION_PROPIA * 60_000 + 1
+    const alarma = setTimeout(() => actualizar((n) => n + 1), Math.max(0, vence - Date.now()))
+    return () => clearTimeout(alarma)
+  }, [libre, puedeCorregir, p.fecha])
   const editando = filas !== null && puedeCorregir
   const resumen = (
     <button type="button" className="carga-resumen" aria-expanded={abierta} onClick={() => setAbierta(!abierta)}>

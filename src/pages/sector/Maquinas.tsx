@@ -177,7 +177,7 @@ function Formulario({ maquina, deHoy }: { maquina: Maquina; deHoy: Lectura[] | n
   const [achicando, setAchicando] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [listo, setListo] = useState<Lectura | null>(null)
-  const guardarLectura = useAccion((p: PedidoLectura) => post<Lectura>('/lecturas', p))
+  const guardarLectura = useAccion((p: PedidoLectura) => post<Lectura>('/lecturas', p), 'maquinas')
 
   const momento = momentoElegido ?? momentoSugerido(maquina, deHoy)
   const numero = temp === '' ? null : Number(temp.replace(',', '.'))
@@ -345,8 +345,8 @@ function Incidencias({ maquina, reportar, resolver: puedeResolver }: { maquina: 
   const [descripcion, setDescripcion] = useState('')
   const [aviso, setAviso] = useState<string | null>(null)
   const [listo, setListo] = useState<string | null>(null)
-  const crear = useAccion((p: PedidoIncidencia) => post<Incidencia>('/incidencias', p))
-  const resolver = useAccion((id: string, resolucion: string) => post<Incidencia>(`/incidencias/${id}/resolver`, { resolucion }))
+  const crear = useAccion((p: PedidoIncidencia) => post<Incidencia>('/incidencias', p), 'maquinas')
+  const resolver = useAccion((id: string, resolucion: string) => post<Incidencia>(`/incidencias/${id}/resolver`, { resolucion }), 'maquinas')
   const [resolviendo, setResolviendo] = useState<string | null>(null)
   const [resolucion, setResolucion] = useState('')
 

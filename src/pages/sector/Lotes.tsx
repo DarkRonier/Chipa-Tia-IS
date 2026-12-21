@@ -94,7 +94,7 @@ function ListaLotesMP({ lotes, esAdmin }: { lotes: LoteMP[]; esAdmin: boolean })
   const [cuantos, setCuantos] = useState(POR_PAGINA)
   const [confirmando, setConfirmando] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
-  const cambiar = useAccion((id: string, bloqueado: boolean) => patch<LoteMP>(`/lotes-mp/${encodeURIComponent(id)}`, { bloqueado }))
+  const cambiar = useAccion((id: string, bloqueado: boolean) => patch<LoteMP>(`/lotes-mp/${encodeURIComponent(id)}`, { bloqueado }), 'inventario')
 
   if (!lotes.length) return <p className="lot-vacio">Todavía no hay lotes de materia prima: aparecen al cargar la primera factura de compra.</p>
 

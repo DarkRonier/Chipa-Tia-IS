@@ -28,7 +28,14 @@ function leerToken(): string | null {
 let token: string | null = leerToken()
 let alPerderSesion: (() => void) | null = null
 
+// Registro de los cachés del cliente, no de componentes. Nunca usar el token como clave de caché.
+const cambiosContexto = new Set<() => void>()
+export function alCambiarContexto(limpiar: () => void) {
+  cambiosContexto.add(limpiar)
+}
+
 export function fijarToken(t: string | null) {
+  if (token !== t) for (const limpiar of cambiosContexto) limpiar()
   token = t
   try {
     if (t) localStorage.setItem(CLAVE_TOKEN, t)
@@ -46,6 +53,7 @@ export const hayToken = () => token !== null
  */
 let sectorPedido: string | null = null
 export function fijarSectorPedido(s: string | null) {
+  if (sectorPedido !== s) for (const limpiar of cambiosContexto) limpiar()
   sectorPedido = s
 }
 
@@ -76,11 +84,12 @@ async function transportar(pedido: Request): Promise<Response> {
   return fetch(pedido)
 }
 
-export async function api<T>(ruta: string, opciones: { metodo?: string; cuerpo?: unknown; consulta?: Consulta } = {}): Promise<T> {
+export async function api<T>(ruta: string, opciones: { metodo?: string; cuerpo?: unknown; consulta?: Consulta; signal?: AbortSignal } = {}): Promise<T> {
   const { metodo = 'GET', cuerpo, consulta } = opciones
   const base = esDemo ? 'http://demo.local' : location.origin
   const headers: Record<string, string> = {}
-  if (token) headers.Authorization = `Bearer ${token}`
+  const sesion = token
+  if (sesion) headers.Authorization = `Bearer ${sesion}`
   if (sectorPedido) headers['X-Sector'] = sectorPedido
   if (cuerpo !== undefined) headers['Content-Type'] = 'application/json'
   let r: Response
@@ -88,6 +97,7 @@ export async function api<T>(ruta: string, opciones: { metodo?: string; cuerpo?:
     r = await transportar(
       new Request(`${base}/api${conConsulta(ruta, consulta)}`, {
         method: metodo,
+        signal: opciones.signal,
         headers,
         body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
       }),
@@ -98,7 +108,8 @@ export async function api<T>(ruta: string, opciones: { metodo?: string; cuerpo?:
   const datos = (await r.json().catch(() => null)) as T | ErrorRespuesta | null
   if (!r.ok) {
     const e = (datos as ErrorRespuesta | null)?.error
-    if (r.status === 401 && ruta !== '/auth/login') alPerderSesion?.()
+    // Una respuesta demorada de la cuenta anterior no debe cerrar la sesión nueva.
+    if (r.status === 401 && sesion === token && ruta !== '/auth/login') alPerderSesion?.()
     throw new ErrorDeApi(r.status, e?.codigo ?? 'error', e?.mensaje ?? `Error ${r.status}`)
   }
   return datos as T

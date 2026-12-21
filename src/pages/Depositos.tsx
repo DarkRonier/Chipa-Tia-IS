@@ -691,7 +691,7 @@ function Transferir({ desde, filas, alGuardar }: { desde: Deposito; filas: Stock
   const [lote, setLote] = useState('')
   const [cantidad, setCantidad] = useState(0)
   const [aviso, setAviso] = useState<string | null>(null)
-  const registrar = useAccion((p: PedidoTransferencia) => post<Movimiento[]>('/transferencias', p))
+  const registrar = useAccion((p: PedidoTransferencia) => post<Movimiento[]>('/transferencias', p), 'inventario')
 
   const hay = (f: { porDeposito: Record<string, number> }) => f.porDeposito[desde.id] ?? 0
   const conStock = filas.filter((f) => hay(f) > 0 || f.productoId === productoId)
@@ -799,7 +799,7 @@ function AjusteStock({ deposito, filas, alGuardar }: { deposito: Deposito; filas
   const [cantidad, setCantidad] = useState(0)
   const [motivo, setMotivo] = useState('')
   const [aviso, setAviso] = useState<string | null>(null)
-  const guardarAjuste = useAccion((p: PedidoAjuste) => post<Movimiento>('/ajustes', p))
+  const guardarAjuste = useAccion((p: PedidoAjuste) => post<Movimiento>('/ajustes', p), 'inventario')
 
   // La materia prima entra solo con facturas de compra (Mati, 2026-12-20): acá el ajuste solo resta.
   const soloResta = deposito.id === DEPOSITO.materiaPrima

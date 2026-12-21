@@ -5,7 +5,7 @@
 // Hay varios puntos de venta (Mati, 2026-12-18): Frente, Comedor 1, Comedor 2… (los crea el usuario Dev). Cada uno es
 // una caja con su apertura y su cierre. Los del comedor venden de Venta comedor al precio comedor y tienen además las
 // mesas (./Mesas.tsx). El peso se carga en el detalle de venta. Con varias cajas se elige arriba en cuál se está.
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router-dom'
 import { ErrorDeApi, post } from '../../cliente/api'
 import { claveBorradorVenta, descuentoFrente, guardarBorradorVenta, leerBorradorVenta, type PlatoVenta } from '../../cliente/borrador-venta'
@@ -81,14 +81,12 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
   // La caja del comedor la abre otro usuario: el aviso «está cerrada» se vuelve a pedir al entrar a Mesas, cada 15 s y al
   // volver a la pestaña del navegador (ronda 3). El tablero hace lo mismo con las mesas (TableroMesas).
   const recargarCaja = caja.recargar
-  const primera = useRef(true)
+  const anterior = useRef({ punto, mesasSinCaja })
   useEffect(() => {
-    if (primera.current) {
-      primera.current = false
-      return
-    }
-    if (mesasSinCaja) recargarCaja()
-  }, [mesasSinCaja, recargarCaja])
+    // Si cambió el punto la consulta ya se vuelve a pedir por su nueva URL.
+    if (mesasSinCaja && !anterior.current.mesasSinCaja && anterior.current.punto === punto) recargarCaja()
+    anterior.current = { punto, mesasSinCaja }
+  }, [punto, mesasSinCaja, recargarCaja])
   useRefresco(recargarCaja, SEGUNDOS_REFRESCO_MESAS * 1000, mesasSinCaja)
   if (enMesas && !operaMesas) return <Navigate to="/caja" replace />
   if (!enMesas && operaMesas && pedida === 'mesas') return <Navigate to={`/mesas?punto=${encodeURIComponent(punto)}`} replace />
@@ -206,7 +204,7 @@ const conImportes = (c: TipoCaja | CajaSinImportes): c is TipoCaja => 'totales' 
  * eso lo controla administración.
  */
 function CerrarSinContar({ caja, alCerrar, alVolver }: { caja: CajaSinImportes; alCerrar: (c: CajaSinImportes) => void; alVolver: () => void }) {
-  const cerrar = useAccion(() => post<CajaSinImportes>(deCaja('/caja/cerrar', caja.punto), {}))
+  const cerrar = useAccion(() => post<CajaSinImportes>(deCaja('/caja/cerrar', caja.punto), {}), 'caja')
   return (
     <Modal titulo="¿Cerrar caja?" alCerrar={() => { if (!cerrar.enviando) alVolver() }} mostrarCerrar={!cerrar.enviando}>
       <div className="cierre-vendedor">
@@ -237,7 +235,7 @@ function AbrirCaja({ punto }: { punto: PuntoCaja }) {
   const puntos = usePuntos()
   const comedor = tipoDePunto(punto) === 'comedor'
   const [fondo, setFondo] = useState(0)
-  const abrir = useAccion(() => post<TipoCaja | CajaSinImportes>(deCaja('/caja/abrir', punto), { fondoInicial: fondo }))
+  const abrir = useAccion(() => post<TipoCaja | CajaSinImportes>(deCaja('/caja/abrir', punto), { fondoInicial: fondo }), 'caja')
   return (
     <div className="tarjeta abrir-caja">
       <p>
@@ -291,7 +289,7 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
     // La caja quedó de ayer mientras la pantalla estaba abierta: se recarga y aparece el aviso con el botón al cierre.
     if (e instanceof ErrorDeApi && e.codigo === 'caja_de_otro_dia') alCajaDeOtroDia()
     throw e
-  }))
+  }), 'venta')
   // Cada cambio de la venta en curso queda en el borrador; vacía (cobrada o descartada), se borra.
   useEffect(() => {
     const hay = carrito.size > 0 || platos.length > 0
@@ -303,18 +301,21 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
 
   const todos = productos.datos ?? []
   const porId = useMemo(() => new Map(todos.map((p) => [p.id, p])), [todos])
-  const lineas = [...carrito.entries()].map(([id, n]) => ({ p: porId.get(id)!, n })).filter((l) => l.p && !l.p.porKilo)
-  const pesados = platos.map((x) => {
-    const p = porId.get(x.productoId)
-    const precio = p?.porKilo ? p.precio : null
-    const error = precio === null && productos.datos ? 'Producto no disponible.' : problemaPeso(x.peso)
-    const gramos = error ? null : leerPeso(x.peso)
-    const monto = gramos !== null && precio !== null ? montoPlato(gramos, precio) : null
-    return { ...x, precio, error, gramos, monto }
-  })
-  const subtotal = lineas.reduce((s, l) => s + l.n * l.p.precio, 0) + pesados.reduce((s, x) => s + (x.monto ?? 0), 0)
-  const cantidad = lineas.reduce((s, l) => s + l.n, 0) + platos.length
-  const completo = cantidad > 0 && pesados.every((x) => x.monto !== null)
+  const { lineas, pesados, subtotal, cantidad, completo } = useMemo(() => {
+    const lineas = [...carrito.entries()].map(([id, n]) => ({ p: porId.get(id)!, n })).filter((l) => l.p && !l.p.porKilo)
+    const pesados = platos.map((x) => {
+      const p = porId.get(x.productoId)
+      const precio = p?.porKilo ? p.precio : null
+      const error = precio === null && productos.datos ? 'Producto no disponible.' : problemaPeso(x.peso)
+      const gramos = error ? null : leerPeso(x.peso)
+      const monto = gramos !== null && precio !== null ? montoPlato(gramos, precio) : null
+      return { ...x, precio, error, gramos, monto }
+    })
+    const subtotal = lineas.reduce((s, l) => s + l.n * l.p.precio, 0) + pesados.reduce((s, x) => s + (x.monto ?? 0), 0)
+    const cantidad = lineas.reduce((s, l) => s + l.n, 0) + platos.length
+    const completo = cantidad > 0 && pesados.every((x) => x.monto !== null)
+    return { lineas, pesados, subtotal, cantidad, completo }
+  }, [carrito, platos, porId, productos.datos])
   const descuento = descuentoFrente(subtotal, porcentaje)
   const total = subtotal - descuento
   const cobroFrente = calcularCobroFrente(partes, total)
@@ -327,8 +328,7 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
 
   const puedeConfirmar = completo && !ocupado && estadoCliente === 'listo' && !problema && cobroFrente.valido && (!pideMotivo || !!motivoDescuento.trim())
   const abrirCobro = () => { vender.limpiarError(); setEstadoCliente('listo'); setFacturando(true) }
-  const sumar = (id: string, d: number) => {
-    if (d < 0 && cantidad === 1) { limpiar(); return }
+  const modificar = useCallback((id: string, d: number) => {
     setCarrito((c) => {
       const m = new Map(c)
       const n = (m.get(id) ?? 0) + d
@@ -336,8 +336,12 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
       else m.set(id, Math.min(n, 100_000))
       return m
     })
+  }, [])
+  const sumar = (id: string, d: number) => {
+    if (d < 0 && cantidad === 1) limpiar()
+    else modificar(id, d)
   }
-  const agregar = (p: ProductoVenta) => {
+  const agregar = useCallback((p: ProductoVenta) => {
     setEnviadaA('')
     if (p.porKilo) {
       const clave = siguientePlato++
@@ -345,9 +349,9 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
       setPlatos((l) => [...l, { clave, productoId: p.id, nombre: p.nombre, peso: '' }])
     } else {
       if (operaMesas) enfocar.current = `cantidad-${p.id}`
-      sumar(p.id, 1)
+      modificar(p.id, 1)
     }
-  }
+  }, [modificar, operaMesas])
   const limpiar = () => {
     setRecuperada(false)
     setRevision((r) => r + 1)
@@ -471,7 +475,7 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
             {operaMesas ? <div className="acciones-comedor">{botonMesa}{botonCobrar}</div> : botonCobrar}
           </div>
         </div>
-        <RecientesFrente punto={punto} imprimir={(ruta) => void factura.imprimir(ruta)} ocupado={factura.enviando} error={factura.error}
+        <RecientesFrente punto={punto} imprimir={factura.imprimir} ocupado={factura.enviando} error={factura.error}
           recuperada={recuperada && cantidad > 0 ? {
             cantidad, total, descartar: limpiar, revisarDescuento: !!borrador?.descuento && borrador.porcentaje === undefined,
           } : null} />
@@ -539,16 +543,14 @@ function VentasDeLaCaja({ cajaId, punto }: { cajaId: string; punto: PuntoCaja })
   const factura = useFactura()
   const [anulando, setAnulando] = useState<string | null>(null)
   const [motivo, setMotivo] = useState('')
-  const anular = useAccion((id: string) => post<Venta>(`/ventas/${id}/anular`, { motivo }))
+  const anular = useAccion((id: string) => post<Venta>(`/ventas/${id}/anular`, { motivo }), 'venta')
   // El reloj de la pantalla avanza cada 15 s para que el botón y
   // el «quedan N min» se actualicen solos (el servidor vuelve a controlar al anular).
   const anulaTodas = puede('ventas.anular')
-  const [ahora, setAhora] = useState(() => Date.now())
-  useEffect(() => {
-    if (anulaTodas) return
-    const t = setInterval(() => setAhora(Date.now()), 15_000)
-    return () => clearInterval(t)
-  }, [anulaTodas])
+  const [, actualizar] = useState(0)
+  const ahora = Date.now()
+  const conPlazo = !anulaTodas && ventas.datos?.some((v) => v.anulableHasta && Date.parse(v.anulableHasta) > ahora)
+  useRefresco(() => actualizar((n) => n + 1), 15_000, !!conPlazo)
   const anulable = (v: Venta) => anulaTodas || (!!v.anulableHasta && Date.parse(v.anulableHasta) > ahora)
   return (
     <>
@@ -651,7 +653,7 @@ function TodasLasVentas() {
   const factura = useFactura()
   const [anulando, setAnulando] = useState<string | null>(null)
   const [motivo, setMotivo] = useState('')
-  const anular = useAccion((id: string) => post<Venta>(`/ventas/${id}/anular`, { motivo }))
+  const anular = useAccion((id: string) => post<Venta>(`/ventas/${id}/anular`, { motivo }), 'venta')
   const vendedores = (usuarios.datos ?? []).filter((x) => x.rol === 'vendedor')
   const lista = ventas.datos ?? []
   const validas = lista.filter((v) => !v.anulada)
@@ -736,7 +738,7 @@ function TodasLasVentas() {
                               <span>¿Anular la venta N° {v.numero} por {gs(v.total)}? Lo vendido vuelve al stock.</span>
                               <label className="campo"><span>Motivo</span><input value={motivo} maxLength={300} autoFocus onChange={(e) => setMotivo(e.target.value)} /></label>
                               <button type="button" className="btn-primario" disabled={anular.enviando || !motivo.trim()}
-                                onClick={() => void anular.ejecutar(v.id).then((r) => { if (r) { setAnulando(null); ventas.recargar() } })}>Sí, anular</button>
+                                onClick={() => void anular.ejecutar(v.id).then((r) => { if (r) setAnulando(null) })}>Sí, anular</button>
                               <button type="button" className="btn-secundario" onClick={() => setAnulando(null)}>No</button>
                             </div>
                           </td>
@@ -790,8 +792,8 @@ function EstadoCaja({ caja, alCerrar }: { caja: TipoCaja; alCerrar: (c: TipoCaja
   const [anulandoMov, setAnulandoMov] = useState<MovimientoCaja | null>(null)
   const [motivoMov, setMotivoMov] = useState('')
   const mesas = useConsulta<Mesa[]>(caja.tipo === 'comedor' ? '/mesas' : null)
-  const anularMov = useAccion((id: string) => post<TipoCaja>(`/caja/movimientos/${id}/anular`, { motivo: motivoMov }))
-  const arqueo = useAccion((cierre: boolean) => post<TipoCaja>(deCaja(cierre ? '/caja/cerrar' : '/caja/arqueos', caja.punto), { contado, nota }))
+  const anularMov = useAccion((id: string) => post<TipoCaja>(`/caja/movimientos/${id}/anular`, { motivo: motivoMov }), 'caja')
+  const arqueo = useAccion((cierre: boolean) => post<TipoCaja>(deCaja(cierre ? '/caja/cerrar' : '/caja/arqueos', caja.punto), { contado, nota }), 'caja')
   const diferencia = (contado ?? 0) - caja.esperadoEfectivo
   const abiertas = (mesas.datos ?? []).filter((m) => m.cuenta)
   const pagadoEnMesas = abiertas.reduce((s, m) => s + (m.cuenta?.pagado ?? 0), 0)

@@ -1,5 +1,5 @@
 // Un mismo tablero para sacar de un almacén a venta o enviar a una sucursal.
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { claveCarga, esSalida, useCarga, type CargaSalida, type Linea } from '../../cliente/borrador-carga'
 import { useUsuario } from '../../cliente/sesion'
 import LimpiarCarga from './LimpiarCarga'
@@ -115,16 +115,18 @@ export function TableroSalida({ envio }: { envio?: EnvioSucursal }) {
   const categorias = useCategorias()
   const [listo, setListo] = useState('')
   const [aviso, setAviso] = useState('')
-  const saldos = new Map((stock.datos ?? []).map((f) => [f.productoId, f]))
+  const saldos = useMemo(() => new Map((stock.datos ?? []).map((f) => [f.productoId, f])), [stock.datos])
   const otros = categorias.lista.find((c) => c.sistema)?.id ?? ''
   const almacenes = depositos.almacenes.filter((d) => d.id !== DEPOSITO.materiaPrima)
-  const catalogo = (productos.datos ?? []).filter((p) => !p.sinStock)
+  const catalogo = useMemo(() => (productos.datos ?? []).filter((p) => !p.sinStock), [productos.datos])
   const ventas = envio ? [] : depositos.venta.filter((d) => catalogo.some((p) => d.categorias.includes(p.categoriaId ?? otros)))
   const venta = ventas.find((d) => d.id === hacia) ?? (hacia ? undefined : ventas[0])
   const destinos = envio ? (sucursales.datos ?? []).filter((s) => s.activo) : ventas
   const destino = envio ? destinos.find((d) => d.id === hacia) : venta
-  const lista = envio ? catalogoEnvio(productos.datos ?? [], stock.datos ?? [])
-    : catalogo.filter((p) => venta?.categorias.includes(p.categoriaId ?? otros))
+  const esEnvio = !!envio
+  const lista = useMemo(() => esEnvio ? catalogoEnvio(productos.datos ?? [], stock.datos ?? [])
+    : catalogo.filter((p) => venta?.categorias.includes(p.categoriaId ?? otros)),
+  [esEnvio, productos.datos, stock.datos, catalogo, venta, otros])
   const porLote = (p: ProductoSalida) => conLotes && (p.tipo === 'elaborado' || p.tipo === null)
   const hay = (p: ProductoSalida) => disponibleEn(saldos.get(p.id), desde, porLote(p))
   const lotesDe = (f?: StockFila) => (f?.lotes ?? []).map((l) => ({ lote: l.lote, hay: en(l, desde) })).filter((l) => l.hay > 0)
@@ -147,7 +149,7 @@ export function TableroSalida({ envio }: { envio?: EnvioSucursal }) {
       return post<RespuestaEnvio>('/envios', pedido)
     }
     return post<{ productos: number }>('/salidas', { sector, desde, hacia: destino.id, items })
-  })
+  }, 'inventario')
   const limpiar = () => {
     setListo('')
     setAviso('')

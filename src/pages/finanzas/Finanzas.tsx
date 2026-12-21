@@ -75,7 +75,7 @@ function IngresosEgresos({ desde, hasta, completo }: { desde: string; hasta: str
   const r = useConsulta<ResumenIE>('/ie', { desde, hasta })
   const [anulando, setAnulando] = useState<string | null>(null)
   const [motivo, setMotivo] = useState('')
-  const anular = useAccion((id: string) => post(`/ie/${id}/anular`, { motivo }))
+  const anular = useAccion((id: string) => post(`/ie/${id}/anular`, { motivo }), 'finanzas')
   const exportar = useAccion(async () => {
     const d = await get<ResumenIE>('/ie', { desde, hasta })
     await descargarExcel(`ingresos-egresos-${d.desde}-a-${d.hasta}.xlsx`, [{
@@ -87,7 +87,7 @@ function IngresosEgresos({ desde, hasta, completo }: { desde: string; hasta: str
         m.tipo === 'ingreso' ? m.importe : -m.importe, ORIGEN[m.origen], m.anulado ? 'Sí' : '',
       ]),
     }])
-  })
+  }, 'lectura')
   return (
     <>
       {completo && <NuevoMovimiento />}
@@ -172,7 +172,7 @@ function NuevoMovimiento() {
   const vacio = { tipo: 'egreso' as 'ingreso' | 'egreso', dia: diaPY(), concepto: '', categoria: '', importe: 0, medio: 'efectivo' as MedioPago, desdeCaja: false }
   const [d, setD] = useState(vacio)
   const [ok, setOk] = useState(false)
-  const guardar = useAccion(() => post('/ie', d))
+  const guardar = useAccion(() => post('/ie', d), 'finanzas')
   const opciones = categorias.datos?.[d.tipo] ?? []
   return (
     <details className="tarjeta">
@@ -227,7 +227,7 @@ function GastosFijos() {
   const [periodo, setPeriodo] = useState(diaPY().slice(0, 7))
   const c = useConsulta<GastoFijoMes[]>('/gastos-fijos', { periodo })
   const [nuevo, setNuevo] = useState({ nombre: '', categoria: '', importe: 0, diaDelMes: 5, esSueldo: false })
-  const crear = useAccion(() => post<GastoFijo>('/gastos-fijos', nuevo))
+  const crear = useAccion(() => post<GastoFijo>('/gastos-fijos', nuevo), 'finanzas')
   return (
     <>
       <p className="suave">
@@ -274,8 +274,8 @@ function FilaGasto({ g }: { g: GastoFijoMes }) {
   const [medio, setMedio] = useState<MedioPago>('transferencia')
   const [desdeCaja, setDesdeCaja] = useState(false)
   const [pagando, setPagando] = useState(false)
-  const guardar = useAccion((cambios: Partial<GastoFijo>) => patch<GastoFijo>(`/gastos-fijos/${g.id}`, cambios))
-  const pagar = useAccion(() => post(`/gastos-fijos/${g.id}/pagar`, { periodo: g.periodo, medio, desdeCaja }))
+  const guardar = useAccion((cambios: Partial<GastoFijo>) => patch<GastoFijo>(`/gastos-fijos/${g.id}`, cambios), 'finanzas')
+  const pagar = useAccion(() => post(`/gastos-fijos/${g.id}/pagar`, { periodo: g.periodo, medio, desdeCaja }), 'finanzas')
   const estado = g.pagado ? 'pagada' : g.vence < diaPY() ? 'vencida' : 'pendiente'
   const abierto = editando || pagando
   return (
@@ -365,7 +365,7 @@ function Reporte({ desde, hasta }: { desde: string; hasta: string }) {
       },
     ]
     await descargarExcel(`reporte-detallado-${d.desde}-a-${d.hasta}.xlsx`, hojas)
-  })
+  }, 'lectura')
   return (
     <>
       <button type="button" className="btn-secundario" disabled={exportar.enviando} onClick={() => void exportar.ejecutar()}>Descargar Excel</button>

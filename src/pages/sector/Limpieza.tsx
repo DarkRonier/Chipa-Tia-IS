@@ -101,7 +101,7 @@ function AnularLimpieza({ l }: { l: Limpieza }) {
       if (e instanceof ErrorDeApi && e.codigo === 'ya_anulada') invalidar()
       throw e
     }
-  })
+  }, 'limpieza')
   if (!abierto) {
     return (
       <button type="button" className="btn-discreto chico rojo ctl-anular" onClick={() => setAbierto(true)}>
@@ -219,7 +219,7 @@ function Planilla({ area, sector, borrador, cambiar }: {
   borrador: Borrador
   cambiar: (f: (b: Borrador) => Borrador) => void
 }) {
-  const guardarLimpieza = useAccion((p: PedidoLimpieza) => post<Limpieza>('/limpiezas', p))
+  const guardarLimpieza = useAccion((p: PedidoLimpieza) => post<Limpieza>('/limpiezas', p), 'limpieza')
   // Al tocar «Guardar» con tareas sin marcar, se pintan las que faltan.
   const [resaltar, setResaltar] = useState(false)
   const [listo, setListo] = useState<Limpieza | null>(null)
