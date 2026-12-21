@@ -1,6 +1,6 @@
 // Caja del comedor: mesas y pesaje (acordado con Mati). Buffet por kilo, autoservicio, sin mozos ni comandas: la caja
 // pesa cada plato y lo carga a la mesa; también suma lo que se vende por unidad (gaseosas, jugos, postres). Al cobrar,
-// cada uno paga lo suyo o todo junto; al completar el total queda UNA venta con todos los renglones y una factura.
+// por defecto se factura todo junto. En cuentas separadas se factura cada selección de renglones.
 // Tipos y cuentas compartidos por la API y las pantallas (sin React, para probarlos solos).
 import type { Iva, MedioPago, PartePago, Venta } from './tipos'
 
@@ -94,7 +94,7 @@ export interface CuentaMesa extends ResumenCuenta {
   falta: number
 }
 
-/** Respuesta de un cobro: la cuenta sigue abierta (pago parcial) o se completó y quedó la venta. */
+/** Una venta separada puede dejar una cuenta abierta con los renglones pendientes. */
 export interface ResultadoPagoMesa {
   cuenta: CuentaMesa | null
   venta: Venta | null
@@ -110,6 +110,9 @@ export interface PedidoItemMesa {
 }
 
 export interface PedidoPagoMesa {
+  cuentaId: string
+  /** Solo en cuentas separadas: renglones completos, no productos ni cantidades sueltas. */
+  itemIds?: string[]
   /** De quién es el pago ('' o ausente = lo que falta de la mesa, todo junto). */
   comensal?: string
   medio?: MedioPago

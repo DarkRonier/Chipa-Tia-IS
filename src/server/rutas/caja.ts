@@ -874,27 +874,20 @@ rutasCaja.post('/ventas', requiere('ventas.registrar'), async (c) => {
   const crudos = (b.items as unknown[]).map((x) => (x && typeof x === 'object' ? x : {}) as Record<string, unknown>)
   const ids = crudos.map((x) => texto(x.productoId, 'el producto', { max: 100 }))
   const productos = await productosDeVenta(db, punto.tipo, ids)
-  // Un mismo producto en varias líneas se junta; cada plato pesado va en su renglón.
-  const juntas = new Map<string, number>()
-  const platos: LineaVenta[] = []
-  crudos.forEach((x, i) => {
+  // Cada renglón se factura por separado. Solo la salida de stock se agrupa en sentenciasVenta.
+  const lineas = crudos.map((x, i): LineaVenta => {
     const p = productos.get(ids[i])
     if (!p) throw invalido('Ese producto no existe. Recargá la página y probá de nuevo.')
     controlarVendible(p, punto.tipo)
     if (p.por_kilo) {
       const gramos = pesoPlato(x.pesoGramos)
-      platos.push({ p, cantidad: 1, precioUnitario: p.precio_venta!, subtotal: montoPlato(gramos, p.precio_venta!), pesoGramos: gramos, comensal: '' })
-      return
+      return { p, cantidad: 1, precioUnitario: p.precio_venta!, subtotal: montoPlato(gramos, p.precio_venta!), pesoGramos: gramos, comensal: '' }
     }
     if (!vacio(x.pesoGramos)) throw invalido(`${p.nombre} se vende por unidad, no por peso.`)
     const n = x.cantidad
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 100_000) throw invalido(`La cantidad de ${p.nombre} tiene que ser un número entero mayor que cero.`)
-    juntas.set(p.id, (juntas.get(p.id) ?? 0) + n)
+    return { p, cantidad: n, precioUnitario: p.precio_venta!, subtotal: n * p.precio_venta!, pesoGramos: null, comensal: '' }
   })
-  const lineas: LineaVenta[] = [...juntas.entries()].map(([id, cantidad]): LineaVenta => {
-    const p = productos.get(id)!
-    return { p, cantidad, precioUnitario: p.precio_venta!, subtotal: cantidad * p.precio_venta!, pesoGramos: null, comensal: '' }
-  }).concat(platos)
   const subtotal = lineas.reduce((s, l) => s + l.subtotal, 0)
   const descuento = vacio(b.descuento) ? 0 : importeGs(b.descuento, 'el descuento', 0)
   if (descuento > subtotal) throw invalido('El descuento no puede ser mayor que el total.')

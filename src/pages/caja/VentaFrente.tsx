@@ -7,7 +7,8 @@ import { Aviso, ConDatos } from '../../components/Estado'
 import BotonIcono from '../../components/BotonIcono'
 import { Icono } from '../../components/Iconos'
 import { parteNueva, type ParteForm } from '../../components/PartesPago'
-import { leerImporte, miles } from '../../shared/dinero'
+import type { calcularCobroFrente } from '../../cliente/cobro-frente'
+import { gs, leerImporte, miles } from '../../shared/dinero'
 import { MEDIOS_PAGO, NOMBRE_MEDIO_PAGO, type MedioPago, type ProductoVenta, type PuntoCaja } from '../../shared/tipos'
 import SelectorProductos from '../sector/SelectorProductos'
 import '../../styles/produccion.css'
@@ -169,10 +170,13 @@ export function ClienteFrente({ punto, cliente, elegir, estado, setEstado }: {
 
 const mediosFrente = MEDIOS_PAGO.filter((m) => m !== 'cheque')
 
-export function PagosFrente({ partes, cambiar }: { partes: ParteForm[]; cambiar: (partes: ParteForm[]) => void }) {
+function PagosFrente({ partes, cambiar, enMesa }: {
+  partes: ParteForm[]; cambiar: (partes: ParteForm[]) => void; enMesa: boolean
+}) {
+  const medios = enMesa ? MEDIOS_PAGO : mediosFrente
   const editar = (i: number, cambio: Partial<ParteForm>) => cambiar(partes.map((p, j) => i === j ? { ...p, ...cambio } : p))
   const agregar = () => {
-    const medio = mediosFrente.find((m) => !partes.some((p) => p.medio === m)) ?? 'tarjeta'
+    const medio = medios.find((m) => !partes.some((p) => p.medio === m)) ?? 'tarjeta'
     cambiar([...partes, parteNueva(medio)])
   }
   return (
@@ -180,20 +184,47 @@ export function PagosFrente({ partes, cambiar }: { partes: ParteForm[]; cambiar:
       <div className="frente-medio suave chico" aria-hidden="true"><span>Medio de pago</span><span>Monto</span></div>
       {partes.map((p, i) => (
         <div className="frente-medio" key={p.clave}>
-          <select aria-label={`Medio de pago ${i + 1}`} value={p.medio} onChange={(e) => editar(i, { medio: e.target.value as MedioPago })}>
-            {mediosFrente.map((m) => <option key={m} value={m}>{NOMBRE_MEDIO_PAGO[m]}</option>)}
+          <select aria-label={`Medio de pago ${i + 1}`} value={p.medio} onChange={(e) => editar(i, { medio: e.target.value as MedioPago, banco: '', chequeNumero: '' })}>
+            {medios.map((m) => <option key={m} value={m}>{NOMBRE_MEDIO_PAGO[m]}</option>)}
           </select>
           <input aria-label={`Monto ${i + 1}`} inputMode="numeric" autoComplete="off" placeholder="0"
             value={p.importe ? miles(p.importe) : ''} onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => editar(i, { importe: leerImporte(e.target.value) })} />
           {partes.length > 1 && <BotonIcono icono="cancelar" texto={`Quitar medio de pago ${i + 1}`}
             onClick={() => cambiar(partes.filter((x) => x.clave !== p.clave))} />}
+          {enMesa && (p.medio === 'cheque' || p.medio === 'transferencia') && (
+            <div className="frente-banco">
+              <label className="campo"><span>Banco{p.medio === 'transferencia' && ' (opcional)'}</span>
+                <input required={p.medio === 'cheque'} value={p.banco} maxLength={60} onChange={(e) => editar(i, { banco: e.target.value })} />
+              </label>
+              {p.medio === 'cheque' && <label className="campo"><span>N° de cheque</span>
+                <input value={p.chequeNumero} maxLength={30} onChange={(e) => editar(i, { chequeNumero: e.target.value })} />
+              </label>}
+            </div>
+          )}
         </div>
       ))}
       <button type="button" className="btn-discreto" disabled={partes.length >= 10} onClick={agregar}>
         <Icono nombre="mas" /> Agregar medio de pago
       </button>
     </div>
+  )
+}
+
+/** La venta directa y el cobro de una mesa usan los mismos importes y cálculo de vuelto. */
+export function PagoFacturacion({ total, cobro, partes, cambiar, enMesa = false }: {
+  total: number; cobro: ReturnType<typeof calcularCobroFrente>; partes: ParteForm[]; cambiar: (partes: ParteForm[]) => void; enMesa?: boolean
+}) {
+  return (
+    <>
+      <div className="total-compra" aria-live="polite"><span>Total a cobrar</span><strong>{gs(total)}</strong></div>
+      {total > 0 && <PagosFrente partes={partes} cambiar={cambiar} enMesa={enMesa} />}
+      <div className="frente-resumen" aria-live="polite">
+        <div className="frente-par frente-abonado"><span>Total abonado</span><strong>{gs(cobro.abonado)}</strong></div>
+        <div className="frente-par vuelto"><span>Vuelto</span><strong>{gs(cobro.vuelto)}</strong></div>
+        {cobro.exceso && <Aviso>El pago sin efectivo supera el total.</Aviso>}
+      </div>
+    </>
   )
 }
 
