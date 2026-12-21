@@ -540,7 +540,7 @@ function VentasDeLaCaja({ cajaId, punto }: { cajaId: string; punto: PuntoCaja })
   const [anulando, setAnulando] = useState<string | null>(null)
   const [motivo, setMotivo] = useState('')
   const anular = useAccion((id: string) => post<Venta>(`/ventas/${id}/anular`, { motivo }))
-  // Las cajas anulan su última venta durante 15 minutos: el reloj de la pantalla avanza cada 15 s para que el botón y
+  // El reloj de la pantalla avanza cada 15 s para que el botón y
   // el «quedan N min» se actualicen solos (el servidor vuelve a controlar al anular).
   const anulaTodas = puede('ventas.anular')
   const [ahora, setAhora] = useState(() => Date.now())
