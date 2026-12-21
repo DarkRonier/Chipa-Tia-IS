@@ -262,7 +262,7 @@ export async function resumenIE(db: BaseD1, desde: string, hasta: string, soloPr
     const [ventas, manuales] = await Promise.all([
       todas<{ dia: string; medio: MedioPago; total: number; cantidad: number }>(
         db,
-        `SELECT v.dia, p.medio, SUM(p.importe) AS total, COUNT(DISTINCT v.id) AS cantidad
+        `SELECT v.dia, p.medio, SUM(p.importe * p.signo) AS total, COUNT(DISTINCT v.id) AS cantidad
            FROM venta_pagos p JOIN ventas v ON v.id = p.venta_id
           WHERE v.anulada_en IS NULL AND v.dia >= ? AND v.dia <= ? GROUP BY v.dia, p.medio`,
         desde, hasta,

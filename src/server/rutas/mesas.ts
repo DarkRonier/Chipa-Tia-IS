@@ -4,9 +4,8 @@
 //   plato (Mati, 10/12: no hay tara en el sistema). Va al precio del kilo vigente (el precio de venta de ese producto).
 //   Suma también lo que se vende
 //   por unidad (gaseosas, jugos, postres), que sale de Venta comedor. Cada renglón puede ser de un comensal.
-// - Al cobrar: todo junto o cada uno lo suyo (cada pago con su medio, o en partes). Los pagos parciales quedan en la
-//   cuenta; al completar el total se registra UNA venta con todos los renglones (cada plato con su peso y su monto) y
-//   todas las partes de cobro, y la mesa queda libre. La factura es una por mesa (la de esa venta).
+// - Por defecto, una venta por mesa, incluso si hubo pagos por comensal. En cuentas separadas se registra una
+//   venta por selección y quedan abiertos solo los renglones pendientes.
 // - Hay varias cajas del comedor (Comedor 1, Comedor 2…; Mati 2026-12-18): cualquiera abierta carga y cobra cualquier
 //   mesa. La caja se elige con ?punto=<id> (si no se dice, la primera del comedor abierta de quien pide). Cada pago
 //   parcial queda en la caja que lo cobró, y una mesa con pagos parciales se termina de cobrar en esa misma caja (así
@@ -27,7 +26,7 @@ import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
 import { requiere, soloDev } from '../sesion'
 import { booleano, cuerpo, lista, texto, textoOpcional } from '../validar'
 import {
-  cajaAbierta, cajaCerradaError, controlarCajaDelDia, controlarVendible, esDeOtroDia, esCajaCerrada, leerCliente, leerCobro, medioPrincipal, pesoPlato,
+  cajaAbierta, cajaCerradaError, controlarCajaDelDia, controlarVendible, esDeOtroDia, esCajaCerrada, leerCliente, leerCobro, leerDescuento, medioPrincipal, pesoPlato,
   productosDeVenta, sentenciasVenta, unaVenta, type LineaVenta,
 } from './caja'
 import { leerPuntos, puntoDe } from './puntos'
@@ -75,7 +74,7 @@ async function leerMesas(db: BaseD1, todasLasMesas: boolean, id?: string): Promi
     `SELECT m.id, m.nombre, m.orden, m.activa, mc.id AS cuenta_id, mc.abierta_en, u.nombre AS abierta_por,
             COALESCE((SELECT SUM(i.subtotal) FROM mesa_items i WHERE i.cuenta_id = mc.id AND i.quitado_en IS NULL), 0) AS total,
             COALESCE((SELECT COUNT(*) FROM mesa_items i WHERE i.cuenta_id = mc.id AND i.quitado_en IS NULL), 0) AS renglones,
-            COALESCE((SELECT SUM(p.importe) FROM mesa_pagos p WHERE p.cuenta_id = mc.id AND p.anulado_en IS NULL), 0) AS pagado
+            COALESCE((SELECT SUM(p.importe * p.signo) FROM mesa_pagos p WHERE p.cuenta_id = mc.id AND p.anulado_en IS NULL), 0) AS pagado
        FROM mesas m
        LEFT JOIN mesa_cuentas mc ON mc.mesa_id = m.id AND mc.cerrada_en IS NULL
        LEFT JOIN usuarios u ON u.id = mc.abierta_por
@@ -178,7 +177,7 @@ async function detalleCuenta(db: BaseD1, cuentaId: string): Promise<CuentaMesa> 
     ),
     todas<{ registro: string; comensal: string; medio: MedioPago; importe: number; banco: string; cheque_numero: string; recibido: number | null; usuario: string; fecha: string }>(
       db,
-      `SELECT p.registro, p.comensal, p.medio, p.importe, p.banco, p.cheque_numero, p.recibido, u.nombre AS usuario, p.fecha
+      `SELECT p.registro, p.comensal, p.medio, p.importe * p.signo AS importe, p.banco, p.cheque_numero, p.recibido, u.nombre AS usuario, p.fecha
          FROM mesa_pagos p JOIN usuarios u ON u.id = p.usuario_id WHERE p.cuenta_id = ? AND p.anulado_en IS NULL ORDER BY p.fecha, p.orden`,
       cuentaId,
     ),
@@ -313,6 +312,31 @@ rutasMesas.post('/mesas/:id/items', operar, async (c) => {
   return c.json<CuentaMesa>(await detalleCuenta(db, cuentaId))
 })
 
+const cuentaCambio = () => conflicto('cuenta_modificada', 'La cuenta cambió. Volvé a elegir los consumos de la mesa.')
+
+/** El cobro puede trasladar los pendientes a otra cuenta. Validar la cuenta leída dentro de la misma
+ * transacción que la modifica, antes de tocar consumos, auditoría, dinero o stock. Los importes son
+ * inmutables: identificamos los consumos por ID y comensal, y los pagos vigentes por registro.
+ * Si algo cambió, el NOT NULL de caja_id aborta el lote entero. Solo el cobro cambia la caja a cargo. */
+async function aplicarEnCuenta(db: BaseD1, cuenta: CuentaMesa, cambios: SentenciaD1[], cajaId?: string) {
+  const verificar = sentencia(db, `UPDATE mesa_cuentas SET caja_id = CASE WHEN cerrada_en IS NULL AND
+    (SELECT json_group_array(json_array(id, comensal)) FROM (
+      SELECT id, comensal FROM mesa_items WHERE cuenta_id = ? AND quitado_en IS NULL ORDER BY orden
+    )) = ? AND (SELECT json_group_array(registro) FROM (
+      SELECT DISTINCT registro FROM mesa_pagos WHERE cuenta_id = ? AND anulado_en IS NULL ORDER BY registro
+    )) = ? THEN COALESCE(?, caja_id) END WHERE id = ?`,
+    cuenta.id, JSON.stringify(cuenta.items.map((i) => [i.id, i.comensal])),
+    cuenta.id, JSON.stringify(cuenta.pagos.map((p) => p.registro).sort()), cajaId, cuenta.id)
+  try {
+    await db.batch([verificar, ...cambios])
+  } catch (e) {
+    if (e instanceof Error && e.message.includes('NOT NULL constraint failed: mesa_cuentas.caja_id')) throw cuentaCambio()
+    if (esMesaCerrada(e)) throw mesaCerradaError()
+    if (esCajaCerrada(e)) throw cajaCerradaError()
+    throw e
+  }
+}
+
 /** Que al sacarle un renglón a `comensal` no quede habiendo pagado más de lo suyo (o la mesa, más que el total). */
 function controlarQuitar(cuenta: CuentaMesa, item: ItemMesa, que: string) {
   if (cuenta.total - item.subtotal < cuenta.pagado) throw conflicto('ya_pagado', `No se puede ${que}: la mesa quedaría debiendo menos de lo que ya pagó. Anulá primero el pago.`)
@@ -338,7 +362,7 @@ rutasMesas.patch('/mesas/:id/items/:item', operar, async (c) => {
   const comensal = leerComensal(b.comensal)
   if (comensal !== item.comensal) {
     controlarQuitar(cuenta, item, `pasar ese renglón a otra persona`)
-    await db.batch([sentencia(db, 'UPDATE mesa_items SET comensal = ? WHERE id = ? AND quitado_en IS NULL', comensal, item.id)])
+    await aplicarEnCuenta(db, cuenta, [sentencia(db, 'UPDATE mesa_items SET comensal = ? WHERE id = ? AND quitado_en IS NULL', comensal, item.id)])
   }
   return c.json<CuentaMesa>(await detalleCuenta(db, cuenta.id))
 })
@@ -350,7 +374,7 @@ rutasMesas.post('/mesas/:id/items/:item/quitar', operar, async (c) => {
   const { cuenta, item } = await itemDe(db, c.req.param('id'), c.req.param('item'))
   controlarQuitar(cuenta, item, 'quitar ese renglón')
   const { fecha } = ahora()
-  await db.batch([
+  await aplicarEnCuenta(db, cuenta, [
     sentencia(db, 'UPDATE mesa_items SET quitado_por = ?, quitado_en = ? WHERE id = ? AND quitado_en IS NULL', u.id, fecha, item.id),
     sentenciaAuditoria(db, { tabla: 'mesa_items', registroId: item.id, accion: 'quitar', usuarioId: u.id, antes: { mesa: cuenta.mesaNombre, ...item } }),
   ])
@@ -364,20 +388,17 @@ rutasMesas.post('/mesas/:id/liberar', operar, async (c) => {
   if (cuenta.items.length || cuenta.pagos.length) {
     throw conflicto('mesa_con_cuenta', 'La mesa tiene cosas cargadas o pagos: cobrala, o quitá cada renglón y anulá los pagos antes de liberarla.')
   }
-  await db.batch([sentencia(db, "UPDATE mesa_cuentas SET cerrada_en = ?, estado = 'liberada' WHERE id = ? AND cerrada_en IS NULL", ahora().fecha, cuenta.id)])
+  await aplicarEnCuenta(db, cuenta, [sentencia(db, "UPDATE mesa_cuentas SET cerrada_en = ?, estado = 'liberada' WHERE id = ? AND cerrada_en IS NULL", ahora().fecha, cuenta.id)])
   return c.json<Mesa>(await unaMesa(db, cuenta.mesaId))
 })
 
-/**
- * Cobra a la mesa: lo de un comensal (`comensal`) o todo lo que falta (sin comensal: todo junto). El importe es justo lo
- * que debe (en un medio o en partes). Si con este pago se completa el total, se registra la venta de la mesa con todos
- * los renglones y todas las partes de cobro, y la mesa queda libre.
- */
+/** Se cobra el saldo, lo de una persona a cuenta o una selección para una factura independiente. */
 rutasMesas.post('/mesas/:id/pagos', operar, async (c) => {
   const db = c.env.DB
   const u = c.get('usuario')
   const b = await cuerpo(c)
   const cuenta = await cuentaObligatoria(db, c.req.param('id'))
+  if ((b.cuentaId !== undefined || b.itemIds !== undefined) && b.cuentaId !== cuenta.id) throw cuentaCambio()
   if (!cuenta.items.length) throw invalido('La mesa no tiene nada cargado para cobrar.')
   const caja = await cajaDelComedor(c)
   if (!caja) throw cajaCerradaError()
@@ -392,9 +413,27 @@ rutasMesas.post('/mesas/:id/pagos', operar, async (c) => {
   const comensal = leerComensal(b.comensal)
   const suyo = comensal ? cuenta.porComensal.find((x) => x.comensal === comensal) : null
   if (comensal && !suyo) throw invalido(`No hay nada cargado a nombre de ${comensal}.`)
-  const debe = suyo ? suyo.debe : cuenta.falta
+  let items = cuenta.items
+  if (b.itemIds !== undefined) {
+    if (comensal) throw invalido('Elegí los consumos o el pago por persona, no ambos.')
+    if (cuenta.pagado) throw conflicto('ya_pagado', 'La mesa ya tiene pagos parciales. Cobrá el saldo o anulá esos pagos antes de separar las cuentas.')
+    const ids = lista<unknown>(b.itemIds, 'Los consumos', { min: 1 }).map((id) => texto(id, 'el consumo', { max: 100 }))
+    const elegidos = new Set(ids)
+    if (elegidos.size !== ids.length) throw invalido('Hay consumos repetidos en la selección.')
+    items = cuenta.items.filter((i) => elegidos.has(i.id))
+    if (items.length !== ids.length) throw cuentaCambio()
+  }
+  const separar = items.length < cuenta.items.length
+  const debe = separar ? items.reduce((s, i) => s + i.subtotal, 0) : suyo ? suyo.debe : cuenta.falta
+  if (separar && debe === cuenta.total) {
+    throw invalido('Incluí también los consumos sin importe para que no queden solos en la mesa.')
+  }
   if (debe <= 0) throw invalido(comensal ? `${comensal} ya pagó lo suyo.` : 'La mesa ya está paga.')
-  const { partes, recibido } = leerCobro(b, debe)
+  const factura = separar || debe === cuenta.falta
+  // Los pagos a cuenta ya recibidos no se descuentan de nuevo.
+  const { descuento, motivoDescuento, total } = leerDescuento(b, debe)
+  if (!factura && descuento) throw invalido('El descuento se aplica al facturar, no al registrar un pago parcial.')
+  const { partes, medio, recibido } = leerCobro(b, total)
   const registro = nuevoId()
   // Una mesa que quedó abierta en la caja de ayer se cobra igual (para poder cerrarla), y la venta va al día de esa caja:
   // así «Cajas» y «Ventas» de ese día coinciden (evaluación ronda 4, hallazgo 1).
@@ -402,18 +441,16 @@ rutasMesas.post('/mesas/:id/pagos', operar, async (c) => {
   const dia = esDeOtroDia(caja) ? caja.dia : hoy
   const sentencias: SentenciaD1[] = partes.map((x, i) => sentencia(
     db,
-    `INSERT INTO mesa_pagos (id, cuenta_id, caja_id, registro, orden, comensal, medio, importe, banco, cheque_numero, recibido, usuario_id, fecha)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    nuevoId(), cuenta.id, caja.id, registro, i, comensal, x.medio, x.importe, x.banco, x.chequeNumero, i === 0 ? recibido : null, u.id, fecha,
+    `INSERT INTO mesa_pagos (id, cuenta_id, caja_id, registro, orden, comensal, medio, importe, signo, banco, cheque_numero, recibido, usuario_id, fecha)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    nuevoId(), cuenta.id, caja.id, registro, i, comensal, x.medio, Math.abs(x.importe), Math.sign(x.importe), x.banco, x.chequeNumero, i === 0 ? recibido : null, u.id, fecha,
   ))
-  // La mesa queda a cargo de la caja que la cobra.
-  sentencias.push(sentencia(db, 'UPDATE mesa_cuentas SET caja_id = ? WHERE id = ? AND cerrada_en IS NULL', caja.id, cuenta.id))
-  const completa = cuenta.pagado + debe === cuenta.total
+  const pendienteId = separar ? nuevoId() : null
   let ventaId: string | null = null
-  if (completa) {
+  if (factura) {
     // La venta de la mesa: cada plato con su peso y su monto, y todas las partes de cobro (las de antes y esta).
-    const productos = await productosDeVenta(db, 'comedor', [...new Set(cuenta.items.map((i) => i.productoId))])
-    const lineas: LineaVenta[] = cuenta.items.map((i) => {
+    const productos = await productosDeVenta(db, 'comedor', [...new Set(items.map((i) => i.productoId))])
+    const lineas: LineaVenta[] = items.map((i) => {
       const p = productos.get(i.productoId)
       if (!p) throw invalido(`${i.nombre} ya no existe en el catálogo.`)
       return { p, nombre: i.nombre, iva: i.iva, cantidad: i.cantidad, precioUnitario: i.precioUnitario, subtotal: i.subtotal, pesoGramos: i.pesoGramos, comensal: i.comensal }
@@ -423,22 +460,27 @@ rutasMesas.post('/mesas/:id/pagos', operar, async (c) => {
     const unSoloPago = cuenta.pagos.length === 0
     sentencias.push(
       ...await sentenciasVenta(db, {
-        id: ventaId, cajaId: caja.id, usuarioId: u.id, fecha, dia, lineas, descuento: 0, motivoDescuento: '',
-        partes: cobro, medio: medioPrincipal(cobro), recibido: unSoloPago ? recibido : null, cliente: leerCliente(b),
+        id: ventaId, cajaId: caja.id, usuarioId: u.id, fecha, dia, lineas, descuento, motivoDescuento,
+        partes: cobro, medio: unSoloPago ? medio : medioPrincipal(cobro), recibido: unSoloPago ? recibido : null, cliente: leerCliente(b),
       }),
       sentencia(db, "UPDATE mesa_cuentas SET cerrada_en = ?, estado = 'cobrada', venta_id = ? WHERE id = ? AND cerrada_en IS NULL", fecha, ventaId, cuenta.id),
     )
+    if (pendienteId) {
+      // Una cuenta cerrada por venta. El saldo conserva la apertura original, los precios y los IDs de consumo.
+      sentencias.push(
+        sentencia(db, `INSERT INTO mesa_cuentas (id, mesa_id, caja_id, abierta_por, abierta_en)
+          SELECT ?, mesa_id, caja_id, abierta_por, abierta_en FROM mesa_cuentas WHERE id = ?`, pendienteId, cuenta.id),
+        sentencia(db, `UPDATE mesa_items SET cuenta_id = ? WHERE cuenta_id = ? AND quitado_en IS NULL
+          AND id NOT IN (SELECT value FROM json_each(?))`, pendienteId, cuenta.id, JSON.stringify(items.map((i) => i.id))),
+      )
+    }
   }
-  try {
-    await db.batch(sentencias)
-  } catch (e) {
-    if (esMesaCerrada(e)) throw mesaCerradaError()
-    if (esCajaCerrada(e)) throw cajaCerradaError()
-    throw e
-  }
-  return c.json<ResultadoPagoMesa>(ventaId
-    ? { cuenta: null, venta: await unaVenta(db, ventaId) }
-    : { cuenta: await detalleCuenta(db, cuenta.id), venta: null })
+  await aplicarEnCuenta(db, cuenta, sentencias, caja.id)
+  const abiertaId = ventaId ? pendienteId : cuenta.id
+  return c.json<ResultadoPagoMesa>({
+    cuenta: abiertaId ? await detalleCuenta(db, abiertaId) : null,
+    venta: ventaId ? await unaVenta(db, ventaId) : null,
+  })
 })
 
 /** Anula un pago parcial cargado por error (con motivo), mientras la mesa sigue abierta. */
@@ -451,7 +493,7 @@ rutasMesas.post('/mesas/:id/pagos/:registro/anular', operar, async (c) => {
   const pago = cuenta.pagos.find((x) => x.registro === c.req.param('registro'))
   if (!pago) throw noEncontrado('Ese pago ya no está en la mesa. Recargá el tablero.')
   const { fecha } = ahora()
-  await db.batch([
+  await aplicarEnCuenta(db, cuenta, [
     sentencia(db, 'UPDATE mesa_pagos SET anulado_por = ?, anulado_en = ?, motivo_anulacion = ? WHERE cuenta_id = ? AND registro = ? AND anulado_en IS NULL',
       u.id, fecha, motivo, cuenta.id, pago.registro),
     sentenciaAuditoria(db, { tabla: 'mesa_pagos', registroId: pago.registro, accion: 'anular', usuarioId: u.id, antes: { mesa: cuenta.mesaNombre, ...pago }, despues: { motivo } }),

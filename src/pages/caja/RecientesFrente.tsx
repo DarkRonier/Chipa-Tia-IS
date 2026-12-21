@@ -1,5 +1,5 @@
 // Frente y Comedor: las últimas ventas de la caja. El servidor indica cuál se puede anular y hasta cuándo.
-import { memo, useState } from 'react'
+import { memo, useState, type ReactNode } from 'react'
 import { post } from '../../cliente/api'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import BotonIcono from '../../components/BotonIcono'
@@ -9,9 +9,18 @@ import { fechaHoraPY } from '../../shared/hora'
 import { NOMBRE_MEDIO_PAGO, describirParte, type PuntoCaja, type Venta } from '../../shared/tipos'
 
 /** Cómo se cobró: «Efectivo» o, si fue en partes, «Efectivo 40.000 + Tarjeta 20.000». */
-export function detalleCobro(v: Pick<Venta, 'medio' | 'pagos'>): string {
+export function detalleCobro(v: Pick<Venta, 'medio' | 'pagos' | 'recibido' | 'vuelto'>): string {
+  // Si hubo vuelto, mostrar lo entregado y lo devuelto, no descontar dos veces el efectivo.
+  if (v.vuelto && v.recibido !== null) {
+    const partes = v.pagos.filter((x) => x.medio !== 'efectivo').map((x) => `${describirParte(x)} ${miles(x.importe)}`)
+    if (v.recibido) partes.push(`Efectivo ${miles(v.recibido)}`)
+    return `${partes.join(' + ')}, vuelto ${gs(v.vuelto)}`
+  }
   if (v.pagos.length <= 1) return v.pagos[0] ? describirParte(v.pagos[0]) : NOMBRE_MEDIO_PAGO[v.medio]
-  return v.pagos.map((x) => `${describirParte(x)} ${miles(x.importe)}`).join(' + ')
+  return v.pagos.map((x, i) => {
+    const signo = x.importe < 0 ? ' − ' : i ? ' + ' : ''
+    return `${signo}${describirParte(x)} ${miles(Math.abs(x.importe))}`
+  }).join('')
 }
 
 /** Lo que queda para anular, en minutos y segundos: «4:32». */
@@ -33,9 +42,11 @@ function BotonAnular({ hasta, numero, presionado, alVencer, onClick }: {
     tono="peligro" presionado={presionado} onClick={onClick} />
 }
 
-function RecientesFrente({ punto, imprimir, ocupado, error, recuperada }: {
+function RecientesFrente({ punto, imprimir, ocupado, error, recuperada, enviadaA, children }: {
   punto: PuntoCaja
-  recuperada: { cantidad: number; total: number; revisarDescuento: boolean; descartar: () => void } | null
+  children?: ReactNode
+  enviadaA?: string
+  recuperada?: { cantidad: number; total: number; revisarDescuento: boolean; descartar?: () => void } | null
   imprimir: (ruta: string) => void
   ocupado: boolean
   error: string | null
@@ -48,10 +59,14 @@ function RecientesFrente({ punto, imprimir, ocupado, error, recuperada }: {
   const [, revisar] = useState(0)
   const ahora = Date.now()
   return (
-    <section className="tarjeta frente-recientes" aria-label="Facturas recientes">
-      <h2>Facturas recientes</h2>
+    <section className="tarjeta frente-recientes" aria-label="Actividad reciente">
+      <h2>Actividad reciente</h2>
+      {children}
+      {enviadaA && (
+        <p className="frente-aviso" role="status">Pedido enviado a <strong>{enviadaA}</strong>. Pendiente de cobro.</p>
+      )}
       {recuperada && (
-        <div className="frente-recuperada">
+        <div className="frente-aviso frente-recuperada">
           <div role="status">
             <strong>Venta recuperada sin cobrar</strong>
             <div className="frente-par">
@@ -60,7 +75,7 @@ function RecientesFrente({ punto, imprimir, ocupado, error, recuperada }: {
             </div>
             {recuperada.revisarDescuento && <span>Volvé a elegir el descuento en porcentaje antes de cobrar.</span>}
           </div>
-          <button type="button" className="btn-discreto" onClick={recuperada.descartar}>Descartar venta</button>
+          {recuperada.descartar && <button type="button" className="btn-discreto" onClick={recuperada.descartar}>Descartar venta</button>}
         </div>
       )}
       <Aviso>{error ?? anular.error}</Aviso>
@@ -79,8 +94,8 @@ function RecientesFrente({ punto, imprimir, ocupado, error, recuperada }: {
                     {/* Si los botones no entran al lado del cliente, bajan de renglón en vez de aplastar el texto. */}
                     <div className="frente-reciente-pie">
                     <span className="suave chico">
-                      {v.clienteNombre || 'Varios'}<br />
-                      {v.total === 0 ? 'Sin cobro' : detalleCobro(v)}{!!v.vuelto && `, vuelto ${gs(v.vuelto)}`}
+                      {v.mesa && `${v.mesa} · `}{v.clienteNombre || 'Varios'}<br />
+                      {v.total === 0 ? 'Sin cobro' : detalleCobro(v)}
                     </span>
                     {v.anulada ? <span className="etq-compra anulada">Anulada</span> : (
                       <span className="acciones-icono">

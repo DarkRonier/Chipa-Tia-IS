@@ -1,33 +1,33 @@
-// Caja del comedor: mesas y pesaje (acordado con Mati). Buffet por kilo, autoservicio, sin mozos ni comandas.
-// - Tablero de mesas: libres u ocupadas, con su total y cuánto hace que se abrieron. Al tocar una mesa: pesar un plato
-//   (el monto sale al instante), sumar productos por unidad, decir de quién es cada cosa, quitar un renglón (con
-//   confirmación) y cobrar: todo junto o cada uno lo suyo, cada pago con su medio. Al completar el total queda UNA venta
-//   y se ofrece imprimir UNA factura de la mesa con cada plato.
-// - Se pesan tres cosas, cada una con su precio del kilo (Mati, 10/12): Buffet general, Buffet Asados y Ensaladas. El
-//   cajero elige cuál (queda elegido el último usado) y escribe a mano lo que marca la balanza (no hay conexión), en
-//   gramos (452) o en kilos (0,452). La balanza ya descuenta el plato (el cajero pone en tara el tipo de plato antes de
-//   pesar), así que el sistema no resta nada: el peso escrito es el final.
+// Comedor: las mesas se eligen acá y los productos se cargan en Caja con la mesa preseleccionada.
+// - Cobrar reúne los consumos en una factura. Cuentas separadas factura solo los renglones marcados.
 // - El administrador mira el tablero (no vende) y ve los precios del kilo (se cambian en Productos); las mesas se crean
 //   en Configuración, solo para el usuario Dev: `GestionMesas`.
 // - Hay varias cajas del comedor (Comedor 1, Comedor 2…): cualquiera abierta carga y cobra cualquier mesa. El tablero
 //   manda en cada carga y cobro la caja en la que se está (?punto=). Una mesa con pagos parciales se termina de cobrar en
 //   la caja que los recibió (lo controla el servidor).
-import { createContext, useContext, useRef, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { createContext, useContext, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { patch, post } from '../../cliente/api'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
-import { usePuede, useUsuario } from '../../cliente/sesion'
-import PartesPago, { faltaEnPartes, importesFinales, parteNueva, type ParteForm } from '../../components/PartesPago'
+import { usePuede } from '../../cliente/sesion'
+import { parteNueva, type ParteForm } from '../../components/PartesPago'
 import Modal from '../../components/Modal'
 import { Aviso, ConDatos } from '../../components/Estado'
-import { gs, leerImporte, miles } from '../../shared/dinero'
-import { fechaHoraPY } from '../../shared/hora'
+import { gs } from '../../shared/dinero'
+import { Icono } from '../../components/Iconos'
 import {
-  leerPeso, montoPlato, problemaPeso, textoPlato,
-  type ConfigComedor, type ProductoKilo, type CuentaMesa, type ItemMesa, type Mesa, type PagoMesa, type PedidoPagoMesa, type ResultadoPagoMesa,
+  textoPeso, textoPlato,
+  type ConfigComedor, type CuentaMesa, type ItemMesa, type Mesa, type PagoMesa, type PedidoPagoMesa, type ResultadoPagoMesa,
 } from '../../shared/mesas'
-import { describirParte, type PedidoVenta, type ProductoVenta, type Venta } from '../../shared/tipos'
-import { useFactura } from './Factura'
+import { describirParte, type PedidoVenta, type Venta } from '../../shared/tipos'
+import { descuentoFrente } from '../../cliente/borrador-venta'
+import { calcularCobroFrente } from '../../cliente/cobro-frente'
+import { ClienteFrente, DescuentoFrente, PagoFacturacion, varios, type EstadoCliente } from './VentaFrente'
+import Avisos from '../../components/Avisos'
+import { useFacturaDirecta } from './Factura'
+import RecientesFrente from './RecientesFrente'
+import PlanoMesas from './PlanoMesas'
+import { puestos } from '../../shared/plano-mesas'
 import '../../styles/caja.css'
 
 /** La caja del comedor desde la que se opera el tablero (id del punto de venta), para las cargas y los cobros. */
@@ -43,86 +43,6 @@ function TiempoMesa({ desde }: { desde: string }) {
 
 const textoMinutos = (n: number) => (n < 1 ? 'recién' : n < 60 ? `hace ${n} min` : `hace ${Math.floor(n / 60)} h ${n % 60} min`)
 
-// ---------- Pesar un plato ----------
-
-/** El último producto por kilo que usó este usuario en este navegador: queda elegido para el plato siguiente. */
-const claveUltimoKilo = (usuarioId: string) => `chipa-tia-kilo:${usuarioId}`
-function leerUltimoKilo(usuarioId: string): string | null {
-  try { return localStorage.getItem(claveUltimoKilo(usuarioId)) } catch { return null }
-}
-function guardarUltimoKilo(usuarioId: string, id: string) {
-  try { localStorage.setItem(claveUltimoKilo(usuarioId), id) } catch { /* sin almacenamiento: dura lo que la pantalla */ }
-}
-
-/**
- * Elegir qué se pesa (Buffet general, Buffet Asados o Ensaladas: botones grandes) y escribir el peso, con el monto al
- * instante. El peso es el que marca la balanza, que ya descuenta el plato. `alAgregar` recibe el producto y los gramos.
- */
-export function PesarPlato({ config, alAgregar, enviando, texto = 'Agregar plato' }: {
-  config: ConfigComedor
-  alAgregar: (producto: ProductoKilo, gramos: number) => Promise<boolean>
-  enviando?: boolean
-  texto?: string
-}) {
-  const { id: usuarioId } = useUsuario()
-  const [peso, setPeso] = useState('')
-  const campo = useRef<HTMLInputElement>(null)
-  const tipos = config.productos.filter((p) => p.activo)
-  const [elegidoId, setElegidoId] = useState(() => leerUltimoKilo(usuarioId))
-  const conPrecio = tipos.filter((p) => p.precioKilo !== null)
-  if (!conPrecio.length) {
-    return (
-      <Aviso>
-        Falta el precio del kilo del buffet: pedile al administrador que lo cargue en Productos (Buffet general, Buffet Asados, Ensaladas).
-      </Aviso>
-    )
-  }
-  const elegido = conPrecio.find((p) => p.id === elegidoId) ?? conPrecio[0]
-  const precio = elegido.precioKilo!
-  const gramos = leerPeso(peso)
-  const problema = problemaPeso(peso)
-  const elegir = (p: ProductoKilo) => {
-    setElegidoId(p.id)
-    guardarUltimoKilo(usuarioId, p.id)
-    campo.current?.focus()
-  }
-  const enviar = async (e: FormEvent) => {
-    e.preventDefault()
-    if (gramos === null || problema) return
-    guardarUltimoKilo(usuarioId, elegido.id)
-    if (await alAgregar(elegido, gramos)) {
-      setPeso('')
-      campo.current?.focus()
-    }
-  }
-  return (
-    <form className="pesar" onSubmit={(e) => void enviar(e)}>
-      {tipos.length > 1 && (
-        <div className="tipos-kilo" role="group" aria-label="Qué se pesa">
-          {tipos.map((p) => (
-            <button key={p.id} type="button" className={`tipo-kilo${p.id === elegido.id ? ' activo' : ''}`} aria-pressed={p.id === elegido.id}
-              disabled={p.precioKilo === null} onClick={() => elegir(p)}>
-              <strong>{p.nombre}</strong>
-              <span className="chico">{p.precioKilo === null ? 'Sin precio' : `${gs(p.precioKilo)} el kilo`}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      <label className="campo">
-        <span>Peso de {elegido.nombre}</span>
-        <input ref={campo} inputMode="decimal" autoComplete="off" placeholder="Ej.: 452 o 0,452" value={peso} onChange={(e) => setPeso(e.target.value)} />
-      </label>
-      <div className="pesar-cuenta" aria-live="polite">
-        {gramos !== null && gramos > 0 && !problema ? (
-          <><span>{textoPlato(gramos, elegido.nombre)}</span> → <strong>{gs(montoPlato(gramos, precio))}</strong></>
-        ) : <span className="suave chico">El kilo está a {gs(precio)}. Escribí lo que marca la balanza (con el plato en tara).</span>}
-      </div>
-      {problema && <p className="chico diferencia-negativa">{problema}</p>}
-      <button type="submit" className="btn-primario" disabled={enviando || gramos === null || !!problema}>{texto}</button>
-    </form>
-  )
-}
-
 // ---------- Tablero ----------
 
 /** Cada cuánto se actualizan solas las mesas que mira el administrador (y el aviso de la caja del comedor cerrada). */
@@ -137,31 +57,44 @@ function Tablero({ soloCobrar }: { soloCobrar: boolean }) {
   const puede = usePuede()
   const opera = puede('mesas.operar')
   const mesas = useConsulta<Mesa[]>('/mesas')
-  const config = useConsulta<ConfigComedor>('/comedor/config')
-  // El administrador solo mira: lo que carga la caja del comedor le aparece solo (ronda 3). La caja del comedor ya ve lo
-  // suyo al momento, porque cada acción recarga las consultas.
-  useRefresco(mesas.recargar, SEGUNDOS_REFRESCO_MESAS * 1000, !opera)
+  const config = useConsulta<ConfigComedor>(puede('catalogos.editar') ? '/comedor/config' : null)
+  // Cualquiera de las dos cajas puede ocupar o liberar una mesa.
+  useRefresco(mesas.recargar, SEGUNDOS_REFRESCO_MESAS * 1000)
   const [elegida, setElegida] = useState<string | null>(null)
   const [cobrada, setCobrada] = useState<Venta | null>(null)
-  const factura = useFactura()
+  const punto = useContext(PuntoDeMesas)
+  const actividad = opera && !!punto
+  const factura = useFacturaDirecta()
+  const terminar = () => {
+    factura.limpiarError()
+    setCobrada(null)
+  }
   const lista = mesas.datos ?? []
   const mesa = lista.find((m) => m.id === elegida) ?? null
+  const elegir = (m: Mesa) => setElegida(m.id)
+  const ocupadas = lista.filter((m) => m.cuenta)
   return (
     <>
       {cobrada && (
-        <div className="tarjeta mesa-cobrada">
-          <Aviso tipo="ok">
-            {cobrada.mesa ?? 'Mesa'} cobrada: venta N° {cobrada.numero} por {gs(cobrada.total)}.
-            {cobrada.vuelto !== null && cobrada.vuelto > 0 && <> Vuelto: <strong>{gs(cobrada.vuelto)}</strong>.</>}
-          </Aviso>
-          <div className="fila-acciones">
-            <button type="button" className="btn-primario" disabled={factura.enviando} onClick={() => void factura.imprimir(`/ventas/${cobrada.id}/factura`)}>
-              {factura.ultima?.id === cobrada.id ? 'Imprimir de nuevo' : 'Imprimir factura de la mesa'}
-            </button>
-            <button type="button" className="btn-secundario" onClick={() => setCobrada(null)}>Listo, sin factura</button>
+        <Modal titulo="¿Imprimir factura?" mostrarCerrar={false} alCerrar={() => { if (!factura.enviando) terminar() }}>
+          <div className="fin-cobro">
+            <div className="fin-cobro-venta">
+              <Icono nombre="check" tamano={36} />
+              <div><strong>{cobrada.mesa} · Venta N° {cobrada.numero}</strong>
+                <div className="suave">Total cobrado: {gs(cobrada.total)}</div>
+              </div>
+            </div>
+            {!!cobrada.vuelto && <div className="frente-par fin-cobro-vuelto"><span>Vuelto</span><strong>{gs(cobrada.vuelto)}</strong></div>}
+            <Aviso>{factura.error}</Aviso>
+            <div className="botones-par">
+              <button type="button" className="btn-secundario" disabled={factura.enviando} onClick={terminar}>Listo</button>
+              <button type="button" className="btn-primario" disabled={factura.enviando}
+                onClick={async () => { if (await factura.imprimir(`/ventas/${cobrada.id}/factura`)) terminar() }}>
+                <Icono nombre="imprimir" />Imprimir
+              </button>
+            </div>
           </div>
-          <Aviso>{factura.error}</Aviso>
-        </div>
+        </Modal>
       )}
       {!opera && <p className="suave">Así están las mesas del comedor ahora (se actualiza solo cada {SEGUNDOS_REFRESCO_MESAS} segundos). Las cobran las cajas del comedor.</p>}
       <ConDatos consulta={mesas}>
@@ -170,13 +103,31 @@ function Tablero({ soloCobrar }: { soloCobrar: boolean }) {
             Todavía no hay mesas cargadas.{opera && ' Pedile al administrador que las cargue. Mientras tanto, cobrá en «Caja».'}
           </p>
         ) : (
-          <div className={`tablero-mesas${mesa ? ' con-mesa' : ''}`}>
-            <div className="mesas-grilla" role="group" aria-label="Mesas">
-              {lista.map((m) => <TarjetaMesa key={m.id} mesa={m} elegida={m.id === elegida} alElegir={() => { setElegida(m.id); setCobrada(null) }} />)}
-            </div>
-            {mesa && config.datos && (
-              <CuentaDeMesa key={mesa.id} mesa={mesa} config={config.datos} opera={opera} soloCobrar={soloCobrar}
-                alVolver={() => setElegida(null)} alCobrar={(v) => { setCobrada(v); setElegida(null) }} />
+          <div className={`tablero-mesas${mesa ? ' con-mesa' : ''}${actividad ? ' con-actividad' : ''}`}>
+            <SelectorMesas lista={lista} elegida={mesa?.id} alElegir={elegir} />
+            {!mesa && (
+              <section className="mesas-abiertas">
+                <h2>Cuentas abiertas</h2>
+                {!ocupadas.length && <p className="suave">Todas las mesas están libres.</p>}
+                {ocupadas.map((m) => <TarjetaMesa key={m.id} mesa={m} elegida={false} alElegir={() => elegir(m)} />)}
+              </section>
+            )}
+            {mesa && (
+              <CuentaDeMesa key={mesa.id} mesa={mesa} opera={opera} soloCobrar={soloCobrar}
+                alVolver={() => setElegida(null)} alCobrar={(v, pendiente) => {
+                  factura.limpiarError()
+                  setCobrada(v)
+                  if (!pendiente) setElegida(null)
+                }} />
+            )}
+            {actividad && (
+              <RecientesFrente punto={punto} imprimir={factura.imprimir} ocupado={factura.enviando} error={cobrada ? null : factura.error}>
+                {soloCobrar ? (
+                  <p className="frente-aviso" role="alert">
+                    Caja de otro día. Solo podés cobrar o liberar mesas. Para cerrar, <Link to={conPunto('/caja', punto)}>andá a Caja</Link>.
+                  </p>
+                ) : <Avisos tipos={['caja_sin_cerrar']} />}
+              </RecientesFrente>
             )}
           </div>
         )}
@@ -187,6 +138,44 @@ function Tablero({ soloCobrar }: { soloCobrar: boolean }) {
   )
 }
 
+function SelectorMesas({ lista, elegida, alElegir }: {
+  lista: Mesa[]
+  elegida?: string
+  alElegir: (mesa: Mesa) => void
+}) {
+  const [enLista, setEnLista] = useState(false)
+  const libres = lista.filter((m) => !m.cuenta).length
+  const ubicadas = lista.filter((m) => puestos[m.orden - 1])
+  const hayPlano = ubicadas.length > 0 && new Set(ubicadas.map((m) => m.orden)).size === ubicadas.length
+  return (
+    <div className="selector-mesas">
+      <div className="vistas-mesas">
+        {hayPlano && (
+          <div className="segmentado chico" role="group" aria-label="Vista de mesas">
+            <button type="button" className={!enLista ? 'activo' : ''} aria-pressed={!enLista} onClick={() => setEnLista(false)}>Plano</button>
+            <button type="button" className={enLista ? 'activo' : ''} aria-pressed={enLista} onClick={() => setEnLista(true)}>Lista</button>
+          </div>
+        )}
+        <div className="leyenda-mesas">
+          <span>{libres} {libres === 1 ? 'libre' : 'libres'}</span>
+          <span>{lista.length - libres} {lista.length - libres === 1 ? 'ocupada' : 'ocupadas'}</span>
+        </div>
+      </div>
+      <div className="zona-mesas">
+        {hayPlano && !enLista ? (
+          <>
+            {ubicadas.length !== lista.length && <button type="button" className="btn-discreto" onClick={() => setEnLista(true)}>Ver mesas fuera del plano en la lista</button>}
+            <PlanoMesas mesas={ubicadas} elegida={elegida} alElegir={alElegir} />
+          </>
+        ) : (
+          <div className="mesas-grilla" role="group" aria-label="Mesas">
+            {lista.map((m) => <TarjetaMesa key={m.id} mesa={m} elegida={m.id === elegida} alElegir={() => alElegir(m)} />)}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
 function TarjetaMesa({ mesa, elegida, alElegir }: { mesa: Mesa; elegida: boolean; alElegir: () => void }) {
   const c = mesa.cuenta
   return (
@@ -195,7 +184,7 @@ function TarjetaMesa({ mesa, elegida, alElegir }: { mesa: Mesa; elegida: boolean
       {c ? (
         <>
           <span className="mesa-total">{gs(c.total)}</span>
-          <span className="suave chico">{c.renglones} {c.renglones === 1 ? 'renglón' : 'renglones'} · <TiempoMesa desde={c.abiertaEn} /></span>
+          <span className="suave chico">{c.renglones} {c.renglones === 1 ? 'ítem' : 'ítems'} · <TiempoMesa desde={c.abiertaEn} /></span>
           {c.pagado > 0 && <span className="etq-compra parcial">Pagó {gs(c.pagado)}</span>}
         </>
       ) : <span className="suave">Libre</span>}
@@ -203,8 +192,14 @@ function TarjetaMesa({ mesa, elegida, alElegir }: { mesa: Mesa; elegida: boolean
   )
 }
 
+/** Ambos accesos desde Caja confirman exactamente la cuenta elegida, incluso si estaba libre. */
+export function useEnviarPedido(punto: string, items: PedidoVenta['items'], subtotal: number) {
+  return useAccion((mesaId: string, cuentaId: string | null) =>
+    post<CuentaMesa>(conPunto(`/mesas/${encodeURIComponent(mesaId)}/items`, punto), { items, subtotal, cuentaId }), 'venta')
+}
+
 /** Caja envía el pedido sin cobrarlo. La cuenta que se confirma debe seguir siendo la que se eligió. */
-export function EnviarAMesa({ punto, items, cantidad, subtotal, descuento, conCliente, alCerrar, alEnviar }: {
+export function EnviarAMesa({ punto, items, cantidad, subtotal, descuento, conCliente, alCerrar, enviarVersion }: {
   punto: string
   items: PedidoVenta['items']
   cantidad: number
@@ -212,18 +207,17 @@ export function EnviarAMesa({ punto, items, cantidad, subtotal, descuento, conCl
   descuento: number
   conCliente: boolean
   alCerrar: () => void
-  alEnviar: (nombre: string) => void
+  enviarVersion: (ejecutar: () => Promise<CuentaMesa | undefined>) => Promise<boolean>
 }) {
   const mesas = useConsulta<Mesa[]>('/mesas')
   const [destino, setDestino] = useState<Mesa | null>(null)
-  const enviar = useAccion((mesa: Mesa) => post<CuentaMesa>(conPunto(`/mesas/${mesa.id}/items`, punto), {
-    items, subtotal, cuentaId: mesa.cuenta?.id ?? null,
-  }), 'venta')
-  const confirmar = async () => {
-    if (!destino || enviar.enviando) return
-    const cuenta = await enviar.ejecutar(destino)
-    if (cuenta) alEnviar(cuenta.mesaNombre)
-    else {
+  const enviar = useEnviarPedido(punto, items, subtotal)
+  useRefresco(mesas.recargar, SEGUNDOS_REFRESCO_MESAS * 1000, !enviar.enviando)
+  const revisar = descuento > 0 || conCliente
+  const confirmar = async (mesa: Mesa) => {
+    if (enviar.enviando) return
+    const confirmado = await enviarVersion(() => enviar.ejecutar(mesa.id, mesa.cuenta?.id ?? null))
+    if (!confirmado) {
       setDestino(null)
       mesas.recargar()
     }
@@ -231,24 +225,29 @@ export function EnviarAMesa({ punto, items, cantidad, subtotal, descuento, conCl
   return (
     <Modal titulo="Enviar a Mesa" ancho="grande" mostrarCerrar={!enviar.enviando} alCerrar={() => { if (!enviar.enviando) alCerrar() }}>
       <fieldset className="enviar-mesa" disabled={enviar.enviando}>
-        <div className="frente-par">
-          <span>{cantidad} {cantidad === 1 ? 'producto' : 'productos'} · Sin cobrar</span>
-          <strong>{gs(subtotal)}</strong>
-        </div>
-        {descuento > 0 && <p>Las mesas no admiten descuentos. Se enviará el pedido por {gs(subtotal)}, sin el descuento de {gs(descuento)}.</p>}
-        {conCliente && <p>Los datos de facturación se eligen al cobrar la mesa.</p>}
         <ConDatos consulta={mesas}>{(lista) => lista.length ? (
-          <div className="mesas-grilla" role="group" aria-label="Elegí una mesa">
-            {lista.map((m) => <TarjetaMesa key={m.id} mesa={m} elegida={destino?.id === m.id}
-              alElegir={() => { enviar.limpiarError(); setDestino(m) }} />)}
-          </div>
+          <SelectorMesas lista={lista} elegida={destino?.id} alElegir={(m) => {
+            enviar.limpiarError()
+            setDestino(m)
+            if (!revisar) void confirmar(m)
+          }} />
         ) : <p>No hay mesas activas.</p>}</ConDatos>
-        <Aviso>{enviar.error}</Aviso>
-        <div className="botones-par">
-          <button type="button" className="btn-secundario" onClick={alCerrar}>Cancelar</button>
-          <button type="button" className="btn-primario" disabled={!destino} onClick={() => void confirmar()}>
-            {enviar.enviando ? 'Enviando…' : destino ? `Enviar a ${destino.nombre}` : 'Enviar'}
-          </button>
+        <div className="envio-resumen">
+          <div className="envio-importe">
+            <span>{cantidad} {cantidad === 1 ? 'producto' : 'productos'} · Sin cobrar</span>
+            <strong>{gs(subtotal)}</strong>
+          </div>
+          <p>{revisar ? 'Elegí una mesa y confirmá el envío.' : 'Tocá una mesa para enviar el pedido.'}</p>
+          {descuento > 0 && <p>Se enviará sin el descuento de {gs(descuento)}.</p>}
+          {conCliente && <p>Los datos de facturación se eligen al cobrar la mesa.</p>}
+          <Aviso>{enviar.error}</Aviso>
+          {enviar.enviando && <p role="status">Enviando a {destino?.nombre}…</p>}
+          <div className="envio-acciones">
+            {revisar && <button type="button" className="btn-primario" disabled={!destino} onClick={() => destino && void confirmar(destino)}>
+              {destino ? `Enviar a ${destino.nombre}` : 'Enviar'}
+            </button>}
+            <button type="button" className="btn-secundario" onClick={alCerrar}>Cancelar</button>
+          </div>
         </div>
       </fieldset>
     </Modal>
@@ -259,149 +258,151 @@ export function EnviarAMesa({ punto, items, cantidad, subtotal, descuento, conCl
 const LA_MESA = ''
 const nombreComensal = (c: string) => c || 'La mesa'
 
+const totalConsumos = (items: ItemMesa[]) => items.reduce((s, i) => s + i.subtotal, 0)
+
+function Consumo({ item }: { item: ItemMesa }) {
+  return (
+    <>
+      <span>{item.nombre}{item.comensal && <small className="suave">{item.comensal}</small>}</span>
+      <span className="suave">{item.pesoGramos !== null ? textoPeso(item.pesoGramos) : `× ${item.cantidad}`}</span>
+      <strong>{gs(item.subtotal)}</strong>
+    </>
+  )
+}
+
 /** «0,452 kg Buffet Asados (Ana)» o «2 × Gaseosa (Ana)». */
 function descripcion(i: ItemMesa) {
   const persona = i.comensal ? ` (${i.comensal})` : ''
   return i.pesoGramos !== null ? textoPlato(i.pesoGramos, i.nombre, i.comensal) : `${i.cantidad} × ${i.nombre}${persona}`
 }
 
-function CuentaDeMesa({ mesa, config, opera, soloCobrar, alVolver, alCobrar }: {
-  mesa: Mesa; config: ConfigComedor; opera: boolean; soloCobrar: boolean; alVolver: () => void; alCobrar: (v: Venta) => void
+type AlCobrar = (venta: Venta, pendiente: boolean) => void
+
+// Los consumos son inmutables salvo por el comensal y los pagos se identifican por registro.
+function cambioCuenta(inicial: CuentaMesa, actual: CuentaMesa | null) {
+  return !actual || inicial.id !== actual.id || inicial.falta !== actual.falta
+    || inicial.items.length !== actual.items.length
+    || inicial.items.some((item, i) => item.id !== actual.items[i].id || item.comensal !== actual.items[i].comensal)
+    || inicial.pagos.length !== actual.pagos.length
+    || inicial.pagos.some((pago, i) => pago.registro !== actual.pagos[i].registro)
+}
+
+function CuentaDeMesa({ mesa, opera, soloCobrar, alVolver, alCobrar }: {
+  mesa: Mesa; opera: boolean; soloCobrar: boolean; alVolver: () => void; alCobrar: AlCobrar
 }) {
   const consulta = useConsulta<CuentaMesa | null>(`/mesas/${mesa.id}/cuenta`)
+  // El resumen puede ser idéntico aunque otra caja haya reasignado consumos.
+  useRefresco(consulta.recargar, SEGUNDOS_REFRESCO_MESAS * 1000)
   const punto = useContext(PuntoDeMesas)
-  const productos = useConsulta<ProductoVenta[]>(opera ? '/ventas/productos' : null, { punto: punto ?? 'comedor' })
-  const [para, setPara] = useState(LA_MESA)
-  const [extras, setExtras] = useState<string[]>([])
-  const [nombreNuevo, setNombreNuevo] = useState<string | null>(null)
+  const navegar = useNavigate()
+  const cuenta = consulta.datos ?? null
   const [quitando, setQuitando] = useState<string | null>(null)
+  const [marcados, setMarcados] = useState<string[] | null>(null)
+  const [cobrando, setCobrando] = useState<{ cuenta: CuentaMesa; seleccion: ItemMesa[] | null } | null>(null)
+  // Una selección vacía no equivale a cobrar toda la cuenta. Solo cuentan los renglones aún vigentes.
+  const seleccion = marcados && cuenta ? cuenta.items.filter((i) => marcados.includes(i.id)) : null
+  const total = seleccion ? totalConsumos(seleccion) : cuenta?.falta ?? 0
+  const quedanGratis = seleccion && cuenta && seleccion.length < cuenta.items.length && total === cuenta.total
   const ruta = `/mesas/${mesa.id}`
-  const cargar = useAccion((cuerpo: object) => post<CuentaMesa>(conPunto(`${ruta}/items`, punto), cuerpo), 'venta')
-  const pasar = useAccion((item: string, comensal: string) => patch<CuentaMesa>(`${ruta}/items/${item}`, { comensal }), 'venta')
   const quitar = useAccion((item: string) => post<CuentaMesa>(`${ruta}/items/${item}/quitar`), 'venta')
   const liberar = useAccion(() => post<Mesa>(`${ruta}/liberar`), 'venta')
-  const cuenta = consulta.datos ?? null
-  const comensales = [...new Set([...(cuenta?.comensales ?? []), ...extras])]
-  const unidades = (productos.datos ?? []).filter((p) => !p.porKilo)
-
-  const agregarPersona = () => {
-    const nombre = (nombreNuevo ?? '').trim().replace(/\s+/g, ' ') || `Persona ${comensales.length + 1}`
-    if (!comensales.includes(nombre)) setExtras([...extras, nombre])
-    setPara(nombre)
-    setNombreNuevo(null)
+  const ocupado = quitar.enviando || liberar.enviando
+  const puedeSeparar = opera && !!cuenta?.items.length && !cuenta.pagado
+  const agregarProducto = () => {
+    if (!punto || consulta.datos === undefined) return
+    const params = new URLSearchParams({ punto, mesa: mesa.id, cuenta: cuenta?.id ?? '' })
+    navegar(`/caja?${params}`)
   }
-
   return (
     <section className="tarjeta cuenta-mesa" aria-label={`Cuenta de la ${mesa.nombre}`}>
-      <div className="cuenta-cabeza">
-        <button type="button" className="btn-discreto volver-mesas" onClick={alVolver}>← Todas las mesas</button>
-        <h2>{mesa.nombre}</h2>
-        {cuenta
-          ? <span className="suave chico">Abierta a las {fechaHoraPY(cuenta.abiertaEn).slice(11)} (<TiempoMesa desde={cuenta.abiertaEn} />) por {cuenta.abiertaPorNombre}</span>
-          : <span className="suave chico">Libre</span>}
-      </div>
-      {cuenta && (
-        <div className="cifras cuenta-cifras">
-          <div className="cifra"><span className="suave chico">Total</span><strong>{gs(cuenta.total)}</strong></div>
-          {cuenta.pagado > 0 && <div className="cifra"><span className="suave chico">Ya pagaron</span><strong>{gs(cuenta.pagado)}</strong></div>}
-          {cuenta.pagado > 0 && <div className="cifra"><span className="suave chico">Falta</span><strong>{gs(cuenta.falta)}</strong></div>}
+      <header className="cuenta-cabeza">
+        <button type="button" className="volver" aria-label="Todas las mesas" title="Todas las mesas" onClick={alVolver}>
+          <Icono nombre="volver" />
+        </button>
+        <div>
+          <h2>{mesa.nombre}</h2>
+          <span className="suave chico">{cuenta ? <>Abierta <TiempoMesa desde={cuenta.abiertaEn} /></> : 'Libre'}</span>
         </div>
-      )}
-
-      {opera && !soloCobrar && (
-        <>
-          <div className="campo">
-            <span>¿De quién es lo que cargás?</span>
-            <div className="chips" role="group" aria-label="De quién es">
-              {[LA_MESA, ...comensales].map((c) => (
-                <button key={c || 'mesa'} type="button" className={`chip${para === c ? ' activo' : ''}`} aria-pressed={para === c} onClick={() => setPara(c)}>
-                  {nombreComensal(c)}
-                </button>
-              ))}
-              {nombreNuevo === null
-                ? <button type="button" className="chip" onClick={() => setNombreNuevo('')}>+ Otra persona</button>
-                : (
-                  <form className="persona-nueva" onSubmit={(e) => { e.preventDefault(); agregarPersona() }}>
-                    <input autoFocus maxLength={30} placeholder={`Persona ${comensales.length + 1}`} value={nombreNuevo} aria-label="Nombre de la persona (opcional)"
-                      onChange={(e) => setNombreNuevo(e.target.value)} />
-                    <button type="submit" className="btn-discreto">Agregar</button>
-                  </form>
-                )}
-            </div>
-          </div>
-          <PesarPlato config={config} enviando={cargar.enviando}
-            texto={para ? `Agregar plato de ${para}` : 'Agregar plato'}
-            alAgregar={async (p, gramos) => !!(await cargar.ejecutar({ productoId: p.id, pesoGramos: gramos, comensal: para }))} />
-          {unidades.length > 0 && (
-            <details className="por-unidad">
-              <summary>Bebidas, postres y otros por unidad</summary>
-              <div className="grilla-venta">
-                {unidades.map((p) => (
-                  <button key={p.id} type="button" className="producto-venta" disabled={cargar.enviando}
-                    onClick={() => void cargar.ejecutar({ productoId: p.id, cantidad: 1, comensal: para })}>
-                    <strong>{p.nombre}</strong>
-                    <span>{gs(p.precio)}</span>
-                    {!p.sinStock && <span className={p.stock <= 0 ? 'chico stk-negativo' : 'suave chico'}>{p.stock <= 0 ? 'Sin stock cargado' : `Quedan ${miles(p.stock)}`}</span>}
-                  </button>
-                ))}
-              </div>
-            </details>
-          )}
-        </>
-      )}
-      {opera && <Aviso>{cargar.error ?? pasar.error ?? quitar.error ?? liberar.error}</Aviso>}
-
-      <ConDatos consulta={consulta}>
-        {(c) => !c ? (
-          <p className="suave">{opera && !soloCobrar ? 'Mesa libre. Pesá el primer plato para abrirla.' : 'Mesa libre.'}</p>
-        ) : (
-          <>
-            {c.items.length ? (
-              <ul className="renglones-mesa">
-                {c.items.map((i) => (
-                  <li key={i.id} className={quitando === i.id ? 'quitando' : ''}>
-                    <div className="renglon-mesa">
-                      <span>
-                        {descripcion(i)}
-                        <span className="suave chico detalle">
-                          {i.pesoGramos !== null ? `${gs(i.precioUnitario)} el kilo` : `${gs(i.precioUnitario)} c/u`}
-                          {!opera && !i.comensal && ' · La mesa'}
-                        </span>
-                      </span>
-                      <strong>{miles(i.subtotal)}</strong>
-                    </div>
-                    {opera && quitando !== i.id && (
-                      <div className="renglon-mesa-acciones">
-                        <label className="campo-chico">
-                          <span className="solo-lector">De quién es</span>
-                          <select value={i.comensal} disabled={pasar.enviando} onChange={(e) => void pasar.ejecutar(i.id, e.target.value)}>
-                            {[...new Set([LA_MESA, ...comensales, i.comensal])].map((x) => <option key={x || 'mesa'} value={x}>{nombreComensal(x)}</option>)}
-                          </select>
-                        </label>
-                        <button type="button" className="btn-discreto rojo" onClick={() => setQuitando(i.id)}>Quitar</button>
+        {opera && (puedeSeparar || marcados) && (
+          <button type="button" className="btn-discreto separar-cuenta" disabled={ocupado} aria-pressed={!!marcados}
+            onClick={() => { setQuitando(null); setMarcados(marcados ? null : []) }}>
+            {marcados ? 'Cancelar selección' : 'Cuentas separadas'}
+          </button>
+        )}
+      </header>
+      <div className="cuenta-cuerpo">
+        {opera && <Aviso>{quitar.error || liberar.error}</Aviso>}
+        <ConDatos consulta={consulta}>
+          {(c) => (
+            <>
+              {!c?.items.length && <p className="suave">Sin consumos.</p>}
+              <ul className="renglones-mesa" aria-label="Consumos">
+                {c?.items.map((i) => (
+                  <li key={i.id}>
+                    {marcados ? (
+                      <label className="renglon-mesa">
+                        <input type="checkbox" checked={marcados.includes(i.id)} disabled={!puedeSeparar}
+                          onChange={(e) => setMarcados(e.target.checked ? [...marcados, i.id] : marcados.filter((id) => id !== i.id))} />
+                        <Consumo item={i} />
+                      </label>
+                    ) : (
+                      <div className="renglon-mesa">
+                        <Consumo item={i} />
+                        {opera && (
+                          <button type="button" aria-label={`Eliminar ${descripcion(i)}`} title="Eliminar producto"
+                            aria-expanded={quitando === i.id} disabled={ocupado}
+                            onClick={() => { quitar.limpiarError(); setQuitando(quitando === i.id ? null : i.id) }}>
+                            <Icono nombre="basurero" />
+                          </button>
+                        )}
                       </div>
                     )}
-                    {quitando === i.id && (
+                    {opera && quitando === i.id && (
                       <div className="confirmar-quitar">
-                        <span>¿Quitar {descripcion(i)} ({gs(i.subtotal)})?</span>
-                        <button type="button" className="btn-primario" disabled={quitar.enviando} onClick={() => void quitar.ejecutar(i.id).then(() => setQuitando(null))}>Sí, quitar</button>
-                        <button type="button" className="btn-secundario" onClick={() => setQuitando(null)}>No</button>
+                        <span>¿Eliminar {descripcion(i)} ({gs(i.subtotal)})?</span>
+                        <button type="button" className="btn-secundario" disabled={ocupado} onClick={() => setQuitando(null)}>Cancelar</button>
+                        <button type="button" className="btn-primario" disabled={ocupado}
+                          onClick={() => void quitar.ejecutar(i.id).then(() => setQuitando(null))}>Sí, eliminar</button>
                       </div>
                     )}
                   </li>
                 ))}
+                {opera && !soloCobrar && punto && (
+                  <li><button type="button" className="agregar-consumo" disabled={ocupado} onClick={agregarProducto}>
+                    <Icono nombre="mas" />Agregar producto
+                  </button></li>
+                )}
               </ul>
-            ) : <p className="suave">No queda nada cargado en la mesa.</p>}
-            {c.pagos.length > 0 && <PagosHechos ruta={ruta} pagos={c.pagos} opera={opera} />}
-            {opera && c.items.length > 0 && <Cobrar ruta={ruta} cuenta={c} alCobrar={alCobrar} />}
-            {opera && !c.items.length && !c.pagos.length && (
-              <button type="button" className="btn-secundario" disabled={liberar.enviando} onClick={() => void liberar.ejecutar().then((r) => r && alVolver())}>
-                Liberar la mesa
-              </button>
-            )}
-          </>
-        )}
-      </ConDatos>
+              {!!c?.pagos.length && <PagosHechos ruta={ruta} pagos={c.pagos} opera={opera} />}
+              {opera && c && !c.items.length && !c.pagos.length && (
+                <button type="button" className="btn-secundario" disabled={ocupado} onClick={() => void liberar.ejecutar().then((r) => r && alVolver())}>
+                  Liberar la mesa
+                </button>
+              )}
+            </>
+          )}
+        </ConDatos>
+      </div>
+      {cuenta && !consulta.error && (
+        <footer className="cuenta-pie">
+          {cuenta.pagado > 0 && <div className="suave chico">Total: {gs(cuenta.total)} · Pagado: {gs(cuenta.pagado)}</div>}
+          {seleccion && !puedeSeparar && <Aviso>La cuenta cambió. Cancelá la selección y revisá los consumos.</Aviso>}
+          {quedanGratis && <Aviso>Marcá también los consumos sin importe.</Aviso>}
+          <div className="cuenta-cifras" aria-live="polite">
+            <span>{seleccion ? `Seleccionado (${seleccion.length})` : cuenta.pagado ? 'Falta' : 'Total'}</span><strong>{gs(total)}</strong>
+          </div>
+          {opera && !!cuenta.items.length && (
+            <button type="button" className="btn-primario" disabled={ocupado || !total || !!quedanGratis || (!!seleccion && !puedeSeparar)}
+              onClick={() => { setQuitando(null); setCobrando({ cuenta, seleccion }) }}>Cobrar</button>
+          )}
+        </footer>
+      )}
+      {opera && cobrando && (
+        <Cobrar ruta={ruta} cuenta={cobrando.cuenta} seleccion={cobrando.seleccion}
+          alCobrar={(venta, pendiente) => { setMarcados(null); alCobrar(venta, pendiente) }}
+          cambio={cambioCuenta(cobrando.cuenta, cuenta)}
+          alCerrar={() => { setCobrando(null); consulta.recargar() }} />
+      )}
     </section>
   )
 }
@@ -416,7 +417,7 @@ function PagosHechos({ ruta, pagos, opera }: { ruta: string; pagos: PagoMesa[]; 
       <ul className="lista-pagos">
         {pagos.map((x) => (
           <li key={x.registro}>
-            <strong>{nombreComensal(x.comensal)}</strong>: {gs(x.total)} ({x.partes.map((p) => describirParte(p).toLowerCase()).join(' + ')})
+            <strong>{nombreComensal(x.comensal)}</strong>: {gs(x.total)} ({x.partes.filter((p) => p.importe > 0).map((p) => describirParte(p).toLowerCase()).join(' + ')})
             {x.vuelto !== null && x.vuelto > 0 && ` · vuelto ${gs(x.vuelto)}`}
             {opera && anulando !== x.registro && (
               <button type="button" className="btn-discreto rojo chico" onClick={() => { setAnulando(x.registro); setMotivo('') }}>Anular pago</button>
@@ -442,99 +443,109 @@ function PagosHechos({ ruta, pagos, opera }: { ruta: string; pagos: PagoMesa[]; 
 
 type Modo = 'junto' | 'cada_uno'
 
-function Cobrar({ ruta, cuenta, alCobrar }: { ruta: string; cuenta: CuentaMesa; alCobrar: (v: Venta) => void }) {
-  const conDeudas = cuenta.porComensal.filter((x) => x.debe > 0)
-  const [modo, setModo] = useState<Modo>(conDeudas.length > 1 || cuenta.pagado > 0 ? 'cada_uno' : 'junto')
-  const [quien, setQuien] = useState<string | null>(null)
-  const elegido = modo === 'junto' ? LA_MESA : quien
-  const debe = elegido === null ? 0 : elegido === LA_MESA ? cuenta.falta : conDeudas.find((x) => x.comensal === elegido)?.debe ?? 0
-  return (
-    <div className="cobrar-mesa">
-      <h3>Cobrar</h3>
-      <div className="segmentado" role="tablist" aria-label="Cómo pagan">
-        <button type="button" role="tab" aria-selected={modo === 'junto'} className={modo === 'junto' ? 'activo' : ''} onClick={() => setModo('junto')}>Todo junto</button>
-        <button type="button" role="tab" aria-selected={modo === 'cada_uno'} className={modo === 'cada_uno' ? 'activo' : ''} onClick={() => setModo('cada_uno')}>Cada uno lo suyo</button>
-      </div>
-      {modo === 'cada_uno' && (
-        <>
-          {conDeudas.length ? (
-            <div className="chips" role="group" aria-label="Quién paga">
-              {conDeudas.map((x) => (
-                <button key={x.comensal} type="button" className={`chip${quien === x.comensal ? ' activo' : ''}`} aria-pressed={quien === x.comensal} onClick={() => setQuien(x.comensal)}>
-                  {x.comensal}: {gs(x.debe)}
-                </button>
-              ))}
-            </div>
-          ) : <p className="suave">Nadie tiene cosas a su nombre: cargá cada plato «de» alguien, o cobrá todo junto.</p>}
-          {cuenta.sinAsignar > 0 && (
-            <p className="suave chico">Hay {gs(cuenta.sinAsignar)} de «la mesa» (sin asignar): pasalos a alguien, o cobralos al final con «Todo junto».</p>
-          )}
-        </>
-      )}
-      {elegido !== null && debe > 0 && (
-        <FormCobro key={`${modo}-${elegido}-${debe}`} ruta={ruta} comensal={elegido} debe={debe} completa={debe === cuenta.falta} alCobrar={(r) => {
-          setQuien(null)
-          if (r.venta) alCobrar(r.venta)
-        }} />
-      )}
-    </div>
-  )
-}
-
-function FormCobro({ ruta, comensal, debe, completa, alCobrar }: {
-  ruta: string; comensal: string; debe: number; completa: boolean; alCobrar: (r: ResultadoPagoMesa) => void
+function Cobrar({ ruta, cuenta, seleccion, cambio, alCobrar, alCerrar }: {
+  ruta: string; cuenta: CuentaMesa; seleccion: ItemMesa[] | null; cambio: boolean; alCobrar: AlCobrar; alCerrar: () => void
 }) {
-  const [partes, setPartes] = useState<ParteForm[]>(() => [parteNueva()])
-  const [recibido, setRecibido] = useState(0)
-  const [conCliente, setConCliente] = useState(false)
-  const [cliente, setCliente] = useState({ nombre: '', ruc: '', direccion: '' })
   const punto = useContext(PuntoDeMesas)
   const pagar = useAccion((p: PedidoPagoMesa) => post<ResultadoPagoMesa>(conPunto(`${ruta}/pagos`, punto), p), 'venta')
-  const finales = importesFinales(partes, debe, 'venta')
-  const efectivo = finales.filter((x) => x.medio === 'efectivo').reduce((s, x) => s + x.importe, 0)
-  const problema = faltaEnPartes(partes, debe, 'venta')
-  const vuelto = efectivo > 0 && recibido >= efectivo ? recibido - efectivo : null
-  const cobrar = async () => {
+  const conDeudas = cuenta.porComensal.filter((x) => x.debe > 0)
+  const [modo, setModo] = useState<Modo>('junto')
+  const [quien, setQuien] = useState<string | null>(null)
+  const [partes, setPartes] = useState<ParteForm[]>(() => [parteNueva()])
+  const [porcentaje, setPorcentaje] = useState(0)
+  const [personalizado, setPersonalizado] = useState(false)
+  const [motivo, setMotivo] = useState('')
+  const [cliente, setCliente] = useState(varios)
+  const [estadoCliente, setEstadoCliente] = useState<EstadoCliente>('listo')
+  const elegido = modo === 'junto' ? LA_MESA : quien
+  const debe = seleccion ? totalConsumos(seleccion)
+    : elegido === LA_MESA ? cuenta.falta : conDeudas.find((x) => x.comensal === elegido)?.debe ?? 0
+  const factura = !!seleccion || debe === cuenta.falta
+  const descuento = factura ? descuentoFrente(debe, porcentaje) : 0
+  const total = debe - descuento
+  const cobro = calcularCobroFrente(partes, total)
+  const ocupado = pagar.enviando || estadoCliente === 'guardando'
+  const puedeConfirmar = !cambio && !ocupado && elegido !== null && debe > 0 && cobro.valido
+    && (!factura || estadoCliente === 'listo') && (!descuento || !!motivo.trim())
+  const elegir = (nuevoModo: Modo, persona: string | null = null) => {
+    if (nuevoModo === modo && persona === quien) return
+    setModo(nuevoModo)
+    setQuien(persona)
+    setPorcentaje(0)
+    setPersonalizado(false)
+    setMotivo('')
+    setPartes([parteNueva()])
+    setEstadoCliente('listo')
+    pagar.limpiarError()
+  }
+  const confirmar = async () => {
+    if (!puedeConfirmar || elegido === null) return
     const r = await pagar.ejecutar({
-      comensal,
-      ...(partes.length > 1 ? { pagos: finales } : { medio: finales[0].medio, pagos: finales }),
-      recibido: efectivo > 0 && recibido ? recibido : null,
-      ...(completa && conCliente ? { clienteNombre: cliente.nombre, clienteRuc: cliente.ruc, clienteDireccion: cliente.direccion } : {}),
+      cuentaId: cuenta.id, pagos: cobro.pagos, recibido: cobro.recibido, vuelto: cobro.vuelto,
+      ...(seleccion ? { itemIds: seleccion.map((i) => i.id) } : { comensal: elegido }),
+      ...(descuento > 0 && { descuento, motivoDescuento: motivo.trim() }),
+      ...(factura && { clienteNombre: cliente.nombre, clienteRuc: cliente.ruc, clienteDireccion: cliente.direccion }),
     })
-    if (r) alCobrar(r)
+    if (!r) return
+    alCerrar()
+    if (r.venta) alCobrar(r.venta, r.cuenta !== null)
   }
   return (
-    <div className="tarjeta form-cobro">
-      <p><strong>{comensal ? `${comensal} paga lo suyo` : 'Paga toda la mesa'}: {gs(debe)}</strong>{completa && comensal && <span className="suave chico"> (con esto se completa la mesa)</span>}</p>
-      <PartesPago partes={partes} onChange={setPartes} objetivo={debe} modo="venta" />
-      {efectivo > 0 && (
-        <label className="campo">
-          <span>{efectivo === debe ? 'Entregó (para el vuelto)' : `Entregó en efectivo (de ${gs(efectivo)})`}</span>
-          <input inputMode="numeric" value={recibido ? miles(recibido) : ''} placeholder="0" onChange={(e) => setRecibido(leerImporte(e.target.value))} />
-        </label>
-      )}
-      {vuelto !== null && vuelto > 0 && <p className="vuelto">Vuelto: <strong>{gs(vuelto)}</strong></p>}
-      {completa && (
-        <>
-          <label className="check">
-            <input type="checkbox" checked={conCliente} onChange={(e) => setConCliente(e.target.checked)} />
-            <span>Datos del cliente para la factura de la mesa</span>
-          </label>
-          {conCliente && (
-            <div className="filtros">
-              <label className="campo"><span>Nombre o razón social</span><input value={cliente.nombre} maxLength={120} onChange={(e) => setCliente({ ...cliente, nombre: e.target.value })} /></label>
-              <label className="campo"><span>RUC o CI</span><input value={cliente.ruc} maxLength={30} onChange={(e) => setCliente({ ...cliente, ruc: e.target.value })} /></label>
-              <label className="campo"><span>Dirección <span className="opcional">(opcional)</span></span><input value={cliente.direccion} maxLength={120} onChange={(e) => setCliente({ ...cliente, direccion: e.target.value })} /></label>
+    <Modal ancho="grande" titulo={`Facturación · ${cuenta.mesaNombre}`} alCerrar={() => { if (!ocupado) alCerrar() }} mostrarCerrar={!ocupado}>
+      <fieldset className="frente-cobro" disabled={ocupado}>
+        <div className="frente-datos">
+          {!seleccion && conDeudas.length > 0 && (
+            <div className="segmentado chico" role="group" aria-label="Cómo pagan">
+              <button type="button" aria-pressed={modo === 'junto'} className={modo === 'junto' ? 'activo' : ''}
+                onClick={() => elegir('junto')}>Todo junto</button>
+              <button type="button" aria-pressed={modo === 'cada_uno'} className={modo === 'cada_uno' ? 'activo' : ''}
+                onClick={() => { if (modo !== 'cada_uno') elegir('cada_uno') }}>Cada uno lo suyo</button>
             </div>
           )}
-        </>
-      )}
-      {problema && <p className="chico diferencia-negativa">{problema}</p>}
-      <Aviso>{pagar.error}</Aviso>
-      <button type="button" className="btn-primario" disabled={pagar.enviando || problema !== null} onClick={() => void cobrar()}>
-        {pagar.enviando ? 'Cobrando…' : `Cobrar ${gs(debe)}${comensal ? ` a ${comensal}` : ''}`}
-      </button>
-    </div>
+          {modo === 'cada_uno' && (
+            <>
+              <div className="chips" role="group" aria-label="Quién paga">
+                {conDeudas.map((x) => (
+                  <button key={x.comensal} type="button" className={`chip${quien === x.comensal ? ' activo' : ''}`}
+                    aria-pressed={quien === x.comensal} onClick={() => elegir('cada_uno', x.comensal)}>
+                    {x.comensal}: {gs(x.debe)}
+                  </button>
+                ))}
+              </div>
+              {cuenta.sinAsignar > 0 && <p className="suave chico">Sin asignar: {gs(cuenta.sinAsignar)}. Cobrá el saldo con «Todo junto».</p>}
+            </>
+          )}
+          {factura && punto && (
+            <ClienteFrente key={elegido} punto={punto} cliente={cliente} estado={estadoCliente} setEstado={setEstadoCliente} elegir={setCliente} />
+          )}
+          {factura && (
+            <DescuentoFrente porcentaje={porcentaje} personalizado={personalizado}
+              cambiar={(valor, libre) => { setPorcentaje(valor); setPersonalizado(libre) }}
+              pideMotivo={descuento > 0} motivo={motivo} cambiarMotivo={setMotivo} />
+          )}
+        </div>
+        <div className="frente-pago">
+          {seleccion && (
+            <div className="consumos-factura">
+              <strong>Detalle de la factura</strong>
+              <ul className="renglones-mesa" aria-label="Consumos a facturar">
+                {seleccion.map((i) => <li key={i.id} className="renglon-mesa"><Consumo item={i} /></li>)}
+              </ul>
+            </div>
+          )}
+          <div className="frente-par suave"><span>{seleccion ? 'Subtotal' : 'Total de la mesa'}</span><span>{gs(seleccion ? debe : cuenta.total)}</span></div>
+          {cuenta.pagado > 0 && <div className="frente-par suave"><span>Ya pagado</span><span>−{gs(cuenta.pagado)}</span></div>}
+          {factura && <div className="frente-par suave"><span>Descuento</span><span>{descuento > 0 && '−'}{gs(descuento)}</span></div>}
+          {debe > 0 ? <PagoFacturacion enMesa total={total} cobro={cobro} partes={partes} cambiar={setPartes} />
+            : <p className="suave">Elegí quién paga.</p>}
+        </div>
+        <Aviso>{cambio ? 'La cuenta cambió. Volvé a la mesa y revisá los consumos antes de cobrar.' : pagar.error}</Aviso>
+        <div className="fila-acciones">
+          <button type="button" className="btn-primario" disabled={!puedeConfirmar} onClick={() => void confirmar()}>Confirmar</button>
+          <button type="button" className="btn-secundario" onClick={alCerrar}>Volver a la mesa</button>
+        </div>
+      </fieldset>
+    </Modal>
   )
 }
 

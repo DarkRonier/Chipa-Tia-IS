@@ -131,8 +131,8 @@ function IngresosEgresos({ desde, hasta, completo }: { desde: string; hasta: str
                           <td data-etiqueta="Fecha">{diaLegible(m.dia)}</td>
                           <td data-etiqueta="Categoría">{m.categoria}</td>
                           <td data-etiqueta="Medio" className={m.medio ? undefined : 'vacia'}>{m.medio ? NOMBRE_MEDIO_PAGO[m.medio] : <span className="suave">—</span>}</td>
-                          <td data-etiqueta="Importe" className={`num ${m.tipo === 'egreso' ? 'negativo' : 'positivo'}`}>
-                            <strong>{m.tipo === 'ingreso' ? '+' : '−'}{miles(m.importe)}</strong>
+                          <td data-etiqueta="Importe" className={`num ${m.tipo === 'egreso' || m.importe < 0 ? 'negativo' : 'positivo'}`}>
+                            <strong>{m.tipo === 'egreso' ? '−' : m.importe < 0 ? '' : '+'}{miles(m.importe)}</strong>
                           </td>
                           {completo && (
                             <td className="acciones">

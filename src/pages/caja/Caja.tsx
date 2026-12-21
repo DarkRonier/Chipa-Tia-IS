@@ -8,31 +8,33 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router-dom'
 import { ErrorDeApi, post } from '../../cliente/api'
-import { claveBorradorVenta, descuentoFrente, guardarBorradorVenta, leerBorradorVenta, type PlatoVenta } from '../../cliente/borrador-venta'
+import {
+  claveBorradorVenta, descuentoFrente, guardarBorradorVenta, leerBorradorVenta, versionBorradorVenta, type BorradorVenta, type PlatoVenta,
+} from '../../cliente/borrador-venta'
 import { calcularCobroFrente } from '../../cliente/cobro-frente'
 import Modal from '../../components/Modal'
-import { CantidadFrente, CatalogoFrente, ClienteFrente, DescuentoFrente, PagosFrente, varios, type EstadoCliente } from './VentaFrente'
+import { CantidadFrente, CatalogoFrente, ClienteFrente, DescuentoFrente, PagoFacturacion, varios, type EstadoCliente } from './VentaFrente'
 import { usePuntos } from '../../cliente/catalogo'
 import { nombreArchivoReporte } from '../../cliente/imprimir'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import { imprimir, nombreSeguro } from '../../cliente/imprimir'
 import { usePuede, useUsuario } from '../../cliente/sesion'
 import { RangoFechas } from '../../components/Fecha'
-import { Aviso, ConDatos } from '../../components/Estado'
+import { Aviso, Cargando, ConDatos } from '../../components/Estado'
 import { BotonPDF, EncabezadoImpresion } from '../../components/Impresion'
 import { Icono } from '../../components/Iconos'
 import Avisos from '../../components/Avisos'
 import { gs, leerImporte, miles } from '../../shared/dinero'
 import { diaLegible, diaPY, fechaHoraPY } from '../../shared/hora'
 import { MINUTOS_ANULAR_PROPIA } from '../../shared/permisos'
-import { leerPeso, montoPlato, problemaPeso, textoPlato, type Mesa } from '../../shared/mesas'
+import { leerPeso, montoPlato, problemaPeso, textoPlato, type CuentaMesa, type Mesa } from '../../shared/mesas'
 import {
   NOMBRE_MEDIO_PAGO, tipoDePunto, type PuntoCaja,
   type Caja as TipoCaja, type CajaSinImportes, type MovimientoCaja, type PedidoVenta, type ProductoVenta, type Usuario, type Venta, type VentaItem,
 } from '../../shared/tipos'
 import { ConfigurarFactura, useFactura } from './Factura'
 import RecientesFrente, { detalleCobro } from './RecientesFrente'
-import TableroMesas, { EnviarAMesa, SEGUNDOS_REFRESCO_MESAS } from './Mesas'
+import TableroMesas, { EnviarAMesa, SEGUNDOS_REFRESCO_MESAS, useEnviarPedido } from './Mesas'
 import '../../styles/compras.css'
 import '../../styles/caja.css'
 import BotonIcono, { Acciones } from '../../components/BotonIcono'
@@ -95,14 +97,14 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
       <div className="titulo">
         <span className="icono-titulo"><Icono nombre={enMesas ? 'mesas' : 'caja'} /></span>
         <h1>{enMesas ? 'Mesas' : soloVender || eligePunto || tipo === 'frente' ? 'Caja' : `Caja ${todosLosPuntos.nombre(punto)}`}</h1>
-        {soloVender && caja.datos && (
+        {!enMesas && soloVender && caja.datos && (
           <div className="titulo-accion">
             <button type="button" className="btn-secundario btn-accion" onClick={() => setCerrando(true)}>Cerrar caja</button>
           </div>
         )}
       </div>
       {/* Con la caja de otro día a la vista, el aviso de abajo (con el botón al cierre) reemplaza a este. */}
-      {!(necesitaCaja && !eligePunto && caja.datos?.deOtroDia) && <Avisos tipos={['caja_sin_cerrar']} />}
+      {!enMesas && !(necesitaCaja && !eligePunto && caja.datos?.deOtroDia) && <Avisos tipos={['caja_sin_cerrar']} />}
       {eligePunto && pestana !== 'factura' && pestana !== 'historial' && !todasLasVentas && (
         <div className="segmentado" role="tablist" aria-label="Qué caja">
           {puntos.map((pu) => (
@@ -123,11 +125,11 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
         <ConDatos consulta={caja}>
           {(c) => !c ? (cerrada ? <ResumenCierre caja={cerrada} alAbrirOtra={() => setCerrada(null)} /> : <AbrirCaja punto={punto} />) : (
             <>
-              {c.deOtroDia && (
+              {!enMesas && c.deOtroDia && (
                 <CajaDeOtroDia caja={c} enElCierre={pestana === 'caja'} conMesas={pestana === 'mesas'} cuenta={conImportes(c)}
                   boton={soloVender ? 'Cerrar caja' : 'Ir a Caja y cierre'} alIrAlCierre={() => (soloVender ? setCerrando(true) : ir('caja'))} />
               )}
-              {pestana === 'mesas' && <TableroMesas soloCobrar={!!c.deOtroDia} punto={punto} />}
+              {pestana === 'mesas' && <TableroMesas key={punto} soloCobrar={!!c.deOtroDia} punto={punto} />}
               {pestana === 'vender' && !c.deOtroDia && <Vender key={punto} operaMesas={operaMesas} punto={punto} alCajaDeOtroDia={recargarCaja} />}
               {pestana === 'ventas' && <VentasDeLaCaja cajaId={c.id} punto={punto} />}
               {pestana === 'caja' && (conImportes(c) ? <EstadoCaja caja={c} alCerrar={setCerrada} /> : (
@@ -136,7 +138,7 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
                   <button type="button" className="btn-primario" onClick={() => setCerrando(true)}>Cerrar caja</button>
                 </div>
               ))}
-              {cerrando && !conImportes(c) && <CerrarSinContar caja={c} alVolver={() => setCerrando(false)} alCerrar={(x) => { setCerrando(false); setCerrada(x) }} />}
+              {!enMesas && cerrando && !conImportes(c) && <CerrarSinContar caja={c} alVolver={() => setCerrando(false)} alCerrar={(x) => { setCerrando(false); setCerrada(x) }} />}
             </>
           )}
         </ConDatos>
@@ -251,21 +253,59 @@ function AbrirCaja({ punto }: { punto: PuntoCaja }) {
 
 // ---------- Vender (M11) ----------
 
-let siguientePlato = 1
+type UnidadVenta = { clave: number; productoId: string; n: number }
 
-function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; operaMesas: boolean; alCajaDeOtroDia: () => void }) {
+type DatosVenta = { punto: PuntoCaja; operaMesas: boolean; alCajaDeOtroDia: () => void }
+type DestinoMesa = { id: string; nombre: string; cuentaId: string | null }
+
+// El envío sobrevive a la pantalla. Una edición nueva puede enviarse mientras se espera la anterior.
+const enviosEnCurso = new Map<string, Set<string>>()
+const pedidosVisibles = new Map<string, (version: string, origen: DestinoMesa | null, nombre?: string) => void>()
+
+function Vender(props: DatosVenta) {
   const { id: usuarioId } = useUsuario()
-  const claveBorrador = claveBorradorVenta(usuarioId, punto)
-  const [borrador] = useState(() => {
-    const b = leerBorradorVenta(claveBorrador)
-    if (b) siguientePlato = Math.max(siguientePlato, ...b.platos.map((x) => x.clave + 1))
-    return b
-  })
+  const [params, setParams] = useSearchParams()
+  const [enviadaA, setEnviadaA] = useState('')
+  const ocultarAviso = useCallback(() => setEnviadaA(''), [])
+  const id = props.operaMesas && params.get('punto') === props.punto ? params.get('mesa') : null
+  const mesas = useConsulta<Mesa[]>(id ? '/mesas' : null)
+  // La mesa solo define el destino. El detalle pertenece al vendedor y al punto de venta.
+  const claveBorrador = claveBorradorVenta(usuarioId, props.punto)
+  if (id && mesas.error) return <Aviso>{mesas.error}</Aviso>
+  if (id && !mesas.datos) return <Cargando />
+  const mesa = mesas.datos?.find((m) => m.id === id)
+  if (id && (!mesa || !params.has('cuenta'))) return <Aviso>Destino no disponible. Volvé a elegir la mesa en Mesas.</Aviso>
+  const destino = mesa ? { id: mesa.id, nombre: mesa.nombre, cuentaId: params.get('cuenta') || null } : null
+
+  const cancelarDestino = () => setParams({ punto: props.punto }, { replace: true })
+  return <PedidoEnCaja key={claveBorrador} {...props} destino={destino} claveBorrador={claveBorrador}
+    cancelarDestino={cancelarDestino} ocultarAviso={ocultarAviso} enviadaA={destino ? '' : enviadaA} alEnviar={(nombre) => {
+      setEnviadaA(nombre)
+      if (destino) cancelarDestino()
+    }} />
+}
+
+function PedidoEnCaja({ punto, operaMesas, alCajaDeOtroDia, claveBorrador, destino, cancelarDestino, enviadaA, alEnviar, ocultarAviso }: DatosVenta & {
+  claveBorrador: string; destino: DestinoMesa | null; cancelarDestino: () => void
+  enviadaA: string; alEnviar: (nombre: string) => void; ocultarAviso: () => void
+}) {
+  const [inicial] = useState(() => versionBorradorVenta(claveBorrador))
+  const [borrador] = useState(() => leerBorradorVenta(claveBorrador, inicial))
+  const version = useRef(inicial)
+  const [envioPendiente, setEnvioPendiente] = useState(() => !!inicial && !!enviosEnCurso.get(claveBorrador)?.has(inicial))
   const [recuperada, setRecuperada] = useState(borrador !== null)
   const productos = useConsulta<ProductoVenta[]>('/ventas/productos', { punto })
   const enfocar = useRef<string | null>(null)
-  const [carrito, setCarrito] = useState<Map<string, number>>(() => new Map(borrador?.carrito ?? []))
+  const [carrito, setCarrito] = useState<UnidadVenta[]>(() =>
+    (borrador?.carrito ?? []).map(([productoId, n], clave) => ({ clave, productoId, n })))
   const [platos, setPlatos] = useState<PlatoVenta[]>(borrador?.platos ?? [])
+  const siguiente = useRef(Math.max(carrito.length, ...platos.map((p) => p.clave + 1)))
+  // Solo el catálogo suma las unidades del mismo producto para mostrar la cantidad y el stock restante.
+  const porProducto = useMemo(() => {
+    const totales = new Map<string, number>()
+    for (const { productoId, n } of carrito) totales.set(productoId, (totales.get(productoId) ?? 0) + n)
+    return totales
+  }, [carrito])
   // Solo al tocar una tarjeta: no robar el foco al recuperar un borrador o mientras se edita.
   useLayoutEffect(() => {
     if (!enfocar.current) return
@@ -277,7 +317,6 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
   const [revision, setRevision] = useState(0)
   const [facturando, setFacturando] = useState(false)
   const [eligiendoMesa, setEligiendoMesa] = useState(false)
-  const [enviadaA, setEnviadaA] = useState('')
   const [estadoCliente, setEstadoCliente] = useState<EstadoCliente>('listo')
   const [porcentaje, setPorcentaje] = useState(borrador?.porcentaje ?? 0)
   const [personalizado, setPersonalizado] = useState(borrador?.personalizado ?? ![0, 10, 20].includes(porcentaje))
@@ -290,19 +329,23 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
     if (e instanceof ErrorDeApi && e.codigo === 'caja_de_otro_dia') alCajaDeOtroDia()
     throw e
   }), 'venta')
-  // Cada cambio de la venta en curso queda en el borrador; vacía (cobrada o descartada), se borra.
-  useEffect(() => {
-    const hay = carrito.size > 0 || platos.length > 0
-    guardarBorradorVenta(claveBorrador, hay ? {
-      carrito: [...carrito.entries()], platos, descuento: 0, porcentaje, personalizado, motivoDescuento, cliente, conCliente,
-    } : null)
-  }, [claveBorrador, carrito, platos, porcentaje, personalizado, motivoDescuento, cliente, conCliente])
+  // Recuperar el detalle al navegar no es una edición: conserva la versión que se envió.
+  const detalle = useMemo<BorradorVenta | null>(() => carrito.length || platos.length ? {
+    carrito: carrito.map(({ productoId, n }) => [productoId, n]), platos, descuento: 0, porcentaje, personalizado, motivoDescuento, cliente, conCliente,
+  } : null, [carrito, platos, porcentaje, personalizado, motivoDescuento, cliente, conCliente])
+  const anterior = useRef(detalle)
+  useLayoutEffect(() => {
+    if (anterior.current === detalle) return
+    anterior.current = detalle
+    setEnvioPendiente(false)
+    if (detalle || version.current) version.current = guardarBorradorVenta(claveBorrador, detalle, operaMesas)
+  }, [claveBorrador, detalle, operaMesas])
   const factura = useFactura()
 
   const todos = productos.datos ?? []
   const porId = useMemo(() => new Map(todos.map((p) => [p.id, p])), [todos])
   const { lineas, pesados, subtotal, cantidad, completo } = useMemo(() => {
-    const lineas = [...carrito.entries()].map(([id, n]) => ({ p: porId.get(id)!, n })).filter((l) => l.p && !l.p.porKilo)
+    const lineas = carrito.map(({ clave, productoId, n }) => ({ clave, p: porId.get(productoId)!, n })).filter((l) => l.p && !l.p.porKilo)
     const pesados = platos.map((x) => {
       const p = porId.get(x.productoId)
       const precio = p?.porKilo ? p.precio : null
@@ -316,7 +359,8 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
     const completo = cantidad > 0 && pesados.every((x) => x.monto !== null)
     return { lineas, pesados, subtotal, cantidad, completo }
   }, [carrito, platos, porId, productos.datos])
-  const descuento = descuentoFrente(subtotal, porcentaje)
+  // En la mesa se envía el subtotal; al quitar el destino se recupera el descuento de Caja.
+  const descuento = destino ? 0 : descuentoFrente(subtotal, porcentaje)
   const total = subtotal - descuento
   const cobroFrente = calcularCobroFrente(partes, total)
   const finales = cobroFrente.pagos
@@ -326,36 +370,29 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
   const ocupado = vender.enviando || estadoCliente === 'guardando'
   const problema = conCliente && !cliente.nombre.trim() ? 'Cliente sin nombre.' : null
 
-  const puedeConfirmar = completo && !ocupado && estadoCliente === 'listo' && !problema && cobroFrente.valido && (!pideMotivo || !!motivoDescuento.trim())
+  const disponible = completo && !envioPendiente
+  const puedeConfirmar = disponible && !ocupado && estadoCliente === 'listo' && !problema && cobroFrente.valido && (!pideMotivo || !!motivoDescuento.trim())
   const abrirCobro = () => { vender.limpiarError(); setEstadoCliente('listo'); setFacturando(true) }
-  const modificar = useCallback((id: string, d: number) => {
-    setCarrito((c) => {
-      const m = new Map(c)
-      const n = (m.get(id) ?? 0) + d
-      if (n <= 0) m.delete(id)
-      else m.set(id, Math.min(n, 100_000))
-      return m
-    })
-  }, [])
-  const sumar = (id: string, d: number) => {
-    if (d < 0 && cantidad === 1) limpiar()
-    else modificar(id, d)
+  const cambiarCantidad = (clave: number, n: number) => {
+    if (n <= 0 && cantidad === 1) limpiar()
+    else if (n <= 0) setCarrito((c) => c.filter((x) => x.clave !== clave))
+    else setCarrito((c) => c.map((x) => x.clave === clave ? { ...x, n: Math.min(n, 100_000) } : x))
   }
   const agregar = useCallback((p: ProductoVenta) => {
-    setEnviadaA('')
+    ocultarAviso()
+    const clave = siguiente.current++
     if (p.porKilo) {
-      const clave = siguientePlato++
       enfocar.current = `peso-${clave}`
       setPlatos((l) => [...l, { clave, productoId: p.id, nombre: p.nombre, peso: '' }])
     } else {
-      if (operaMesas) enfocar.current = `cantidad-${p.id}`
-      modificar(p.id, 1)
+      if (operaMesas) enfocar.current = `cantidad-${clave}`
+      setCarrito((c) => [...c, { clave, productoId: p.id, n: 1 }])
     }
-  }, [modificar, operaMesas])
+  }, [operaMesas, ocultarAviso])
   const limpiar = () => {
     setRecuperada(false)
     setRevision((r) => r + 1)
-    setCarrito(new Map())
+    setCarrito([])
     setPlatos([])
     setFacturando(false)
     setPorcentaje(0)
@@ -369,10 +406,60 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
     ...lineas.map((l) => ({ productoId: l.p.id, cantidad: l.n })),
     ...pesados.map((x) => ({ productoId: x.productoId, pesoGramos: x.gramos ?? undefined })),
   ]
-  const botonCobrar = <button type="button" className="btn-primario" disabled={!completo} onClick={abrirCobro}>Cobrar</button>
-  const botonMesa = operaMesas && (
-    <button type="button" className="btn-secundario" disabled={!completo} onClick={() => setEligiendoMesa(true)}>Enviar a Mesa</button>
-  )
+  const enviar = useEnviarPedido(punto, items, subtotal)
+  useLayoutEffect(() => {
+    if (!operaMesas) return
+    pedidosVisibles.set(claveBorrador, (enviada, origen, nombre) => {
+      if (version.current !== enviada) return
+      setEnvioPendiente(false)
+      if (nombre === undefined) return
+      version.current = null // No borrar de nuevo al vaciar la pantalla: puede haber otra versión guardada.
+      limpiar()
+      setEligiendoMesa(false)
+      if (!destino || (destino.id === origen?.id && destino.cuentaId === origen.cuentaId)) alEnviar(nombre)
+    })
+    return () => { pedidosVisibles.delete(claveBorrador) }
+  })
+  const enviarVersion = async (ejecutar: () => Promise<CuentaMesa | undefined>) => {
+    const enviada = version.current
+    const versiones = enviosEnCurso.get(claveBorrador) ?? new Set<string>()
+    if (!disponible || !enviada || versiones.has(enviada)) return false
+    versiones.add(enviada)
+    enviosEnCurso.set(claveBorrador, versiones)
+    setEnvioPendiente(true)
+    let cuenta: CuentaMesa | undefined
+    try {
+      cuenta = await ejecutar()
+      if (!cuenta) return false
+      if (versionBorradorVenta(claveBorrador) === enviada) guardarBorradorVenta(claveBorrador, null)
+      return true
+    } finally {
+      versiones.delete(enviada)
+      if (!versiones.size) enviosEnCurso.delete(claveBorrador)
+      pedidosVisibles.get(claveBorrador)?.(enviada, destino, cuenta?.mesaNombre)
+    }
+  }
+  const acciones = (movil: boolean) => {
+    if (destino) return (
+      <div className="acciones-destino">
+        <button type="button" className="btn-primario enviar-destino" disabled={!disponible || enviar.enviando}
+          onClick={() => void enviarVersion(() => enviar.ejecutar(destino.id, destino.cuentaId))}>
+          {enviar.enviando ? 'Enviando…' : `Enviar a ${destino.nombre}`}
+        </button>
+        <BotonIcono icono="cancelar" texto={`Cancelar envío a ${destino.nombre}`} disabled={enviar.enviando}
+          onClick={() => { enviar.limpiarError(); cancelarDestino() }} />
+      </div>
+    )
+    const botonCobrar = <button type="button" className="btn-primario" disabled={!disponible} onClick={abrirCobro}>
+      {movil ? (operaMesas ? `Cobrar · ${gs(total)}` : `${cantidad} ${cantidad === 1 ? 'producto' : 'productos'} · ${gs(total)} — Cobrar`) : 'Cobrar'}
+    </button>
+    return operaMesas ? (
+      <div className="acciones-comedor">
+        <button type="button" className="btn-secundario" disabled={!disponible} onClick={() => setEligiendoMesa(true)}>Enviar a Mesa</button>
+        {botonCobrar}
+      </div>
+    ) : botonCobrar
+  }
   const cobrar = async () => {
     if (!puedeConfirmar) return
     const v = await vender.ejecutar({
@@ -381,7 +468,7 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
       motivoDescuento: permiteMotivo ? motivoDescuento.trim() || undefined : undefined,
       medio: finales.length === 1 ? finales[0].medio : undefined,
       pagos: total > 0 ? finales : undefined,
-      recibido: cobroFrente.recibido,
+      recibido: cobroFrente.recibido, vuelto: cobroFrente.vuelto,
       clienteNombre: cliente.nombre,
       clienteRuc: cliente.ruc,
       clienteDireccion: cliente.direccion,
@@ -389,13 +476,6 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
     if (v) limpiar()
   }
 
-  const motivo = (
-    <label className="campo">
-      <span>Motivo</span>
-      <input disabled={!permiteMotivo} required={pideMotivo} value={permiteMotivo ? motivoDescuento : ''} maxLength={200}
-        onChange={(e) => setMotivoDescuento(e.target.value)} />
-    </label>
-  )
   const confirmar = (
     <>
       {problema && <p className="chico diferencia-negativa">{problema}</p>}
@@ -415,27 +495,27 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
 
   return (
     <>
-      <div className={`pos pos-frente${cantidad ? ' con-barra' : ''}`}>
+      <div inert={enviar.enviando} className={`pos pos-frente${cantidad || destino ? ' con-barra' : ''}`}>
         <div className="pos-productos">
           <ConDatos consulta={productos}>{(lista) => (
-            <CatalogoFrente key={revision} productos={lista} carrito={carrito} agregar={agregar} />
+            <CatalogoFrente key={revision} productos={lista} carrito={porProducto} agregar={agregar} />
           )}</ConDatos>
         </div>
         <div className="tarjeta pos-carrito" id="detalle-venta">
           <header className="frente-par">
-            <h2>Detalle de venta</h2>
+            <h2>Detalle de venta{destino && ` · ${destino.nombre}`}</h2>
             {cantidad > 0 && <BotonIcono icono="basurero" texto="Vaciar la venta" palabra="Vaciar" onClick={limpiar} />}
           </header>
           <div className="linea-carrito frente-columnas suave chico"><span>Artículo</span><span>Cantidad</span><span>Importe (Gs.)</span></div>
           {cantidad ? (
             <div className="carrito">
-              {lineas.map(({ p, n }) => (
-                <div key={p.id} className="linea-carrito">
+              {lineas.map(({ clave, p, n }) => (
+                <div key={`unidad-${clave}`} className="linea-carrito">
                   <span>{p.nombre}<br /><span className="suave chico">{gs(p.precio)} c/u</span></span>
                   <span className="cantidad-carrito">
-                    <button type="button" aria-label={`Uno menos de ${p.nombre}`} onClick={() => sumar(p.id, -1)}>−</button>
-                    <CantidadFrente id={`cantidad-${p.id}`} nombre={p.nombre} cantidad={n} cambiar={(valor) => sumar(p.id, valor - n)} />
-                    <button type="button" aria-label={`Uno más de ${p.nombre}`} onClick={() => sumar(p.id, 1)}>+</button>
+                    <button type="button" aria-label={`Uno menos de ${p.nombre}`} onClick={() => cambiarCantidad(clave, n - 1)}>−</button>
+                    <CantidadFrente id={`cantidad-${clave}`} nombre={p.nombre} cantidad={n} cambiar={(valor) => cambiarCantidad(clave, valor)} />
+                    <button type="button" aria-label={`Uno más de ${p.nombre}`} onClick={() => cambiarCantidad(clave, n + 1)}>+</button>
                   </span>
                   <strong>{miles(n * p.precio)}</strong>
                 </div>
@@ -466,24 +546,26 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
                 </div>
               ))}
             </div>
-          ) : enviadaA ? (
-            <p role="status">Pedido enviado a <strong>{enviadaA}</strong>. Pendiente de cobro.</p>
           ) : <p className="suave">Elegí una categoría y tocá un producto para agregarlo.</p>}
           <div className="frente-pie">
+            {destino && porcentaje > 0 && <span className="suave chico">El descuento de Caja no se aplica a la mesa.</span>}
+            {destino && conCliente && <span className="suave chico">Los datos de facturación se eligen al cobrar la mesa.</span>}
             {descuento > 0 && <div className="frente-par suave"><span>Descuento ({porcentaje} %)</span><span>−{gs(descuento)}</span></div>}
             <div className="total-compra" aria-live="polite"><span>Total</span><strong>{gs(total)}</strong></div>
-            {operaMesas ? <div className="acciones-comedor">{botonMesa}{botonCobrar}</div> : botonCobrar}
+            {enviar.error && <Aviso>{enviar.error}</Aviso>}
+            {enviar.error && <button type="button" className="btn-discreto" disabled={!disponible} onClick={() => setEligiendoMesa(true)}>Volver a elegir mesa</button>}
+            {acciones(false)}
           </div>
         </div>
-        <RecientesFrente punto={punto} imprimir={factura.imprimir} ocupado={factura.enviando} error={factura.error}
+        <RecientesFrente punto={punto} enviadaA={enviadaA} imprimir={factura.imprimir} ocupado={factura.enviando} error={factura.error}
           recuperada={recuperada && cantidad > 0 ? {
-            cantidad, total, descartar: limpiar, revisarDescuento: !!borrador?.descuento && borrador.porcentaje === undefined,
+            cantidad, total, descartar: operaMesas ? undefined : limpiar, revisarDescuento: !!borrador?.descuento && borrador.porcentaje === undefined,
           } : null} />
       </div>
       {operaMesas && eligiendoMesa && (
         <EnviarAMesa punto={punto} items={items} cantidad={cantidad} subtotal={subtotal} descuento={descuento} conCliente={conCliente}
           alCerrar={() => setEligiendoMesa(false)}
-          alEnviar={(nombre) => { limpiar(); setEligiendoMesa(false); setEnviadaA(nombre) }} />
+          enviarVersion={enviarVersion} />
       )}
       {facturando && (
         <Modal ancho="grande" titulo="Facturación" alCerrar={() => { if (!ocupado) setFacturando(false) }} mostrarCerrar={!ocupado}>
@@ -491,40 +573,22 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
             <div className="frente-datos">
               <ClienteFrente punto={punto} cliente={cliente} estado={estadoCliente} setEstado={setEstadoCliente}
                 elegir={(c, con) => { setCliente(c); setConCliente(con) }} />
-              <strong>Descuento</strong>
               <DescuentoFrente porcentaje={porcentaje} personalizado={personalizado}
-                cambiar={(valor, libre) => { setPorcentaje(valor); setPersonalizado(libre) }} />
-              {motivo}
+                cambiar={(valor, libre) => { setPorcentaje(valor); setPersonalizado(libre) }}
+                pideMotivo={pideMotivo} motivo={motivoDescuento} cambiarMotivo={setMotivoDescuento} />
             </div>
             <div className="frente-pago">
               <div className="frente-par suave"><span>Subtotal</span><span>{gs(subtotal)}</span></div>
               <div className="frente-par suave"><span>Descuento</span><span>{descuento > 0 && '−'}{gs(descuento)}</span></div>
-              <div className="total-compra" aria-live="polite"><span>Total a cobrar</span><strong>{gs(total)}</strong></div>
-              {total > 0 && <PagosFrente partes={partes} cambiar={setPartes} />}
-              <div className="frente-resumen" aria-live="polite">
-                <div className="frente-par frente-abonado"><span>Total abonado</span><strong>{gs(cobroFrente.abonado)}</strong></div>
-                <div className="frente-par vuelto"><span>Vuelto</span><strong>{gs(cobroFrente.vuelto)}</strong></div>
-                {cobroFrente.exceso && <Aviso>El pago sin efectivo supera el total.</Aviso>}
-              </div>
+              <PagoFacturacion total={total} cobro={cobroFrente} partes={partes} cambiar={setPartes} />
             </div>
             {confirmar}
           </fieldset>
         </Modal>
       )}
-      {/* Celular: se abre el mismo cobro que desde el detalle. */}
-      {cantidad > 0 && (
-        <div className="barra-cobrar no-imprimir">
-          {operaMesas ? (
-            <div className="acciones-comedor">
-              {botonMesa}
-              <button type="button" className="btn-primario" disabled={!completo} onClick={abrirCobro}>Cobrar · {gs(total)}</button>
-            </div>
-          ) : (
-            <button type="button" className="btn-primario" onClick={abrirCobro}>
-              {cantidad} {cantidad === 1 ? 'producto' : 'productos'} · {gs(total)} — Cobrar
-            </button>
-          )}
-        </div>
+      {/* En celular el destino queda a la vista incluso antes de elegir el primer producto. */}
+      {(cantidad > 0 || destino) && (
+        <div className="barra-cobrar no-imprimir">{acciones(true)}</div>
       )}
       {factura.vista}
     </>

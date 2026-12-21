@@ -9,13 +9,14 @@
     background: var(--superficie); border-top: 3px solid var(--acento); box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.12);
   }
   .barra-cobrar .btn-primario { width: 100%; margin: 0; min-height: 48px; font-size: 1.05rem; }
+  .frente-pie .acciones-destino { display: none; }
   /* Que la barra no tape lo último de la venta. */
   .pos.con-barra { padding-bottom: 5rem; }
   .pos-carrito { scroll-margin-top: 0.5rem; }
 }
 
 /* Cierre breve de caja, también en celular. */
-.modal:has(.cierre-vendedor) {
+.modal:has(.cierre-vendedor, .fin-cobro) {
   width: min(27rem, calc(100vw - 2rem)); height: fit-content; max-height: calc(100dvh - 2rem); margin: auto; border-radius: 16px;
 }
 .modal:has(.cierre-vendedor) .modal-cabeza { border: 0; margin-bottom: 0; padding-bottom: 1rem; }
@@ -24,8 +25,8 @@
 .cierre-punto { display: flex; align-items: center; gap: 0.75rem; overflow-wrap: anywhere; }
 .cierre-punto svg { flex: none; padding: 0.55rem; background: var(--marca-claro); color: var(--marca-texto); border-radius: 10px; }
 .cierre-vendedor p { margin: 0; line-height: 1.5; }
-.cierre-vendedor .botones-par { margin: 0.25rem 0 0; gap: 0.75rem; }
-.cierre-vendedor .botones-par > button { min-height: 48px; padding-inline: 0.5rem; }
+:is(.cierre-vendedor, .fin-cobro) .botones-par { margin: 0.25rem 0 0; gap: 0.75rem; }
+:is(.cierre-vendedor, .fin-cobro) .botones-par > button { min-height: 48px; padding-inline: 0.5rem; }
 
 /* Venta de Frente y Comedor: selector de Producción y detalle con los importes alineados. */
 .contenido:has(.pos-frente) { max-width: none; padding-bottom: 1rem; }
@@ -50,7 +51,7 @@
 .frente-selector .frente-stock { padding: 0.65rem 0.9rem; border-top: 1px solid var(--borde); margin: 0; }
 .frente-par { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; overflow-wrap: anywhere; }
 .pos-frente .pos-carrito { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr auto; gap: 0; box-shadow: none; font-variant-numeric: tabular-nums; }
-.pos-frente h2 { margin: 0; }
+.pos-frente h2, .frente-recientes h2 { margin: 0; }
 .pos-frente .carrito { align-content: start; gap: 0; min-height: 0; overflow-y: auto; }
 .pos-frente .linea-carrito { grid-template-columns: minmax(0, 1fr) 9.75rem 5.5rem; padding: 0.65rem 0; border-bottom: 1px solid var(--borde); overflow-wrap: anywhere; }
 .pos-frente .linea-carrito > :nth-child(2) { justify-content: center; text-align: center; }
@@ -79,6 +80,10 @@
 .frente-columnas { margin-top: 0.6rem; }
 .frente-pie { display: grid; gap: 0.65rem; padding-top: 0.8rem; border-top: 2px dashed var(--borde); }
 .frente-pie .btn-primario { margin: 0; width: 100%; font-size: 1.15rem; }
+.acciones-destino { display: grid; grid-template-columns: minmax(0, 1fr) 48px; gap: 0.5rem; }
+.acciones-destino .btn-icono-accion { width: 100%; height: auto; min-height: 48px; color: var(--texto); background: var(--neutro); }
+.btn-primario.enviar-destino { background: #ffda39; color: #302400; border: 1px solid #c79b00; }
+.btn-primario.enviar-destino:disabled { opacity: 0.72; }
 .acciones-comedor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.55rem; }
 .acciones-comedor > button { margin: 0; padding-inline: 0.4rem; font-weight: 700; }
 .acciones-comedor > .btn-secundario { font-size: 1rem; color: var(--marca-texto); border: 1px solid currentColor; background: var(--superficie); }
@@ -86,26 +91,25 @@
   .acciones-comedor > .btn-secundario { font-size: 0.9rem; padding-inline: 0.2rem; }
 }
 .barra-cobrar .acciones-comedor > button { min-height: 48px; padding-block: 0.35rem; font-size: 0.93rem; }
-.enviar-mesa { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; margin: 0; padding: 0; border: 0; }
-.enviar-mesa .mesas-grilla { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); max-height: 50dvh; overflow: auto; padding: 5px; }
+.enviar-mesa .mesas-grilla { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); padding: 5px; }
 .enviar-mesa .mesa { min-height: 80px; padding: 0.6rem; overflow-wrap: anywhere; }
 .enviar-mesa .mesa-total { font-size: 1rem; }
-.enviar-mesa .botones-par, .enviar-mesa p { margin: 0; }
-.enviar-mesa .botones-par > button { min-height: 48px; padding-inline: 0.45rem; overflow-wrap: anywhere; }
-/* Facturas recientes: las últimas ventas de la caja, con imprimir y, en la última, anular mientras dure el plazo. */
+
+/* Actividad reciente: avisos de la caja y últimas ventas. */
 .frente-recientes {
   min-width: 0; margin: 0; align-content: start; grid-template-columns: minmax(0, 1fr); box-shadow: none;
   font-variant-numeric: tabular-nums; height: clamp(16rem, 45dvh, 26rem); overflow-y: auto;
 }
-.frente-recuperada {
-  display: grid; gap: 0.5rem; padding: 0.65rem; border-radius: 8px; border-left: 3px solid var(--acento);
+.frente-aviso {
+  margin: 0; padding: 0.65rem; border-radius: 8px; border-left: 3px solid var(--acento);
   background: var(--aviso); font-size: 0.92rem; overflow-wrap: anywhere;
 }
+.frente-recuperada { display: grid; gap: 0.5rem; }
 .frente-recuperada .frente-par { margin-top: 0.25rem; gap: 0.25rem; }
 .frente-recuperada .btn-discreto { justify-self: end; background: var(--superficie); white-space: normal; }
 .frente-recientes ul { list-style: none; margin: 0; padding: 0; display: grid; }
 .frente-recientes li { padding: 0.65rem 0; border-bottom: 1px solid var(--borde); }
-.frente-recuperada ~ ul li { padding-block: 0.3rem; }
+.frente-aviso ~ ul li { padding-block: 0.3rem; }
 .frente-recientes li:first-child { padding-top: 0; }
 .frente-reciente { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
 .frente-reciente-pie { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.35rem 0.75rem; }
@@ -139,7 +143,9 @@
 .frente-medios { display: grid; gap: 0.45rem; min-width: 0; }
 .frente-medio { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; gap: 0.5rem; }
 .frente-medios.varios .frente-medio { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 40px; }
-.frente-medio input, .frente-medio span:last-child { text-align: right; }
+.frente-banco { grid-column: 1 / -1; display: flex; gap: 0.5rem; }
+.frente-banco .campo { flex: 1; }
+.frente-medio > input, .frente-medio > span:last-child { text-align: right; }
 .frente-medio .btn-icono-accion { width: 40px; height: 40px; padding: 0; }
 .frente-medios .btn-discreto { justify-self: start; margin-top: 0.2rem; }
 .frente-medios .btn-discreto svg { width: 18px; height: 18px; }
@@ -176,7 +182,7 @@
   .pos-frente .frente-recientes { grid-column: 1 / -1; }
   .frente-selector .prod-selector-cuerpo { max-height: none; }
 }
-/* Tres columnas: facturas recientes 25 %, productos 40 %, detalle de la venta 35 % (las proporciones se toman después de los
+/* Tres columnas: actividad reciente 25 %, productos 40 %, detalle de la venta 35 % (las proporciones se toman después de los
    espacios). Las recientes van primero solo acá: apiladas, quedan debajo de la venta. */
 @media (min-width: 1100px) {
   .pos-frente { grid-template-columns: minmax(0, 25fr) minmax(0, 40fr) minmax(0, 35fr); }
@@ -215,25 +221,7 @@
   .resumen-cierre .solo-impresion { margin-top: 2.5rem; }
 }
 
-/* ---------- Pesar un plato ---------- */
-.pesar { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: flex-end; }
-.pesar .campo { flex: 1 1 13rem; margin: 0; }
-.pesar input { font-size: 1.35rem; font-variant-numeric: tabular-nums; }
-.pesar-cuenta { flex: 1 1 13rem; font-size: 1.15rem; min-height: 1.6rem; padding-bottom: 0.6rem; }
-.pesar-cuenta strong { font-size: 1.3rem; }
-.pesar > p { flex-basis: 100%; margin: 0; }
-.pesar .btn-primario { flex: 1 1 100%; width: 100%; }
-@media (min-width: 640px) {
-  .pesar .btn-primario { flex: 1 1 12rem; }
-}
-.tipos-kilo { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr)); gap: 0.5rem; }
-.tipo-kilo {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem; min-height: 64px; padding: 0.55rem 0.75rem;
-  border-radius: 12px; border: 2px solid var(--borde); background: var(--superficie); color: var(--texto); cursor: pointer; text-align: left;
-}
-.tipo-kilo strong { font-size: 1.05rem; }
-.tipo-kilo.activo { border-color: var(--acento); background: var(--marca-claro); box-shadow: inset 0 0 0 1px var(--acento); }
-.tipo-kilo:disabled { opacity: 0.55; cursor: not-allowed; }
+/* ---------- Precios del comedor ---------- */
 .precios-kilo { list-style: none; padding: 0; margin: 0.5rem 0; }
 .precios-kilo li { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.3rem 0; border-bottom: 1px solid var(--borde); }
 
@@ -252,47 +240,95 @@
 .mesa.elegida { outline: 3px solid var(--marca); outline-offset: 1px; }
 .mesa .etq-compra { justify-self: start; }
 @media (min-width: 900px) {
-  .tablero-mesas.con-mesa { grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); }
+  .tablero-mesas { grid-template-columns: minmax(0, 1fr) minmax(320px, 37%); }
+  .tablero-mesas.con-mesa { grid-template-columns: minmax(0, 1fr) minmax(360px, 42%); }
   .cuenta-mesa { position: sticky; top: 0.75rem; }
 }
 /* En el celular, con una mesa abierta se ve solo su cuenta («← Todas las mesas» vuelve). */
 @media (max-width: 899px) {
-  .tablero-mesas.con-mesa .mesas-grilla { display: none; }
+  .tablero-mesas.con-mesa .selector-mesas { display: none; }
 }
 
 /* ---------- Cuenta de una mesa ---------- */
-.cuenta-mesa { gap: 0.6rem; }
-.cuenta-cabeza { display: grid; gap: 0.15rem; }
-.cuenta-cabeza h2 { margin: 0; }
-.volver-mesas { justify-self: start; }
-.cuenta-cifras { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
+/* La cuenta no estira el plano. Solo se desplaza el contenido entre el encabezado y el total. */
+.tarjeta.cuenta-mesa {
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 0;
+  max-height: min(var(--alto-plano), calc(100dvh - 2rem)); min-width: 0; padding: 0 0.85rem; margin: 0;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.cuenta-cabeza, .cuenta-cifras { display: flex; align-items: center; gap: 0.5rem; }
+.cuenta-cabeza { padding-block: 0.65rem; border-bottom: 1px solid var(--borde); }
+.cuenta-cabeza h2 { margin: 0; font-size: 1.2rem; }
+.cuenta-cabeza .separar-cuenta {
+  margin-left: auto; min-height: 44px; max-width: 49%; padding: 0.45rem 0.65rem;
+  white-space: normal; line-height: 1.2; font-size: 0.88rem;
+}
+.cuenta-cabeza .separar-cuenta[aria-pressed=true] { color: var(--texto); background: var(--marca-claro); }
+.cuenta-cuerpo { overflow-y: auto; padding-inline: 0.2rem; }
+.cuenta-cuerpo > p { margin: 0.6rem 0; }
 .cuenta-mesa h3 { margin: 0.5rem 0 0.25rem; font-size: 1rem; }
-.cuenta-mesa .chips { margin-bottom: 0; }
-.cuenta-mesa .chip { min-height: 40px; }
-.persona-nueva { display: inline-flex; gap: 0.3rem; align-items: center; }
-.persona-nueva input { width: 9rem; min-height: 40px; }
-.por-unidad summary { cursor: pointer; font-weight: 600; padding: 0.4rem 0; min-height: 40px; display: flex; align-items: center; }
-.por-unidad .grilla-venta { margin-top: 0.5rem; }
-
-.renglones-mesa { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.1rem; }
-.renglones-mesa > li { border-bottom: 1px solid var(--borde); padding: 0.45rem 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.35rem; }
-.renglones-mesa > li.quitando { background: var(--error-fondo); border-radius: 8px; padding: 0.5rem; }
-.renglon-mesa { display: flex; justify-content: space-between; gap: 0.75rem; align-items: baseline; }
-.renglon-mesa strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.renglon-mesa .detalle { display: block; }
-.renglon-mesa-acciones { display: flex; gap: 0.5rem; align-items: center; justify-content: space-between; flex-wrap: nowrap; }
-.renglon-mesa-acciones .campo-chico { flex: 0 1 12rem; margin: 0; width: auto; }
-.renglon-mesa-acciones select { min-height: 36px; width: 100%; }
-.renglon-mesa-acciones .btn-discreto { width: auto; margin: 0; flex: none; }
-.confirmar-quitar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.renglones-mesa { list-style: none; margin: 0; padding: 0; }
+.renglones-mesa > li + li { border-top: 1px solid var(--borde); }
+.renglon-mesa { display: flex; align-items: center; gap: 0.55rem; min-height: 48px; font-size: 0.94rem; }
+.renglon-mesa > span:first-of-type { flex: 1; font-weight: 600; }
+.renglon-mesa small { display: block; font-weight: 400; }
+.renglon-mesa > .suave { font-size: 0.85rem; white-space: nowrap; }
+.renglon-mesa strong { white-space: nowrap; text-align: right; }
+.renglon-mesa button { flex: none; width: 44px; height: 44px; border: none; border-radius: 8px; color: var(--suave); background: transparent; cursor: pointer; }
+.renglon-mesa button:is(:hover, [aria-expanded=true]) { background: var(--error-fondo); color: var(--error); }
+label.renglon-mesa { padding-inline: 0.5rem; cursor: pointer; }
+label.renglon-mesa:has(:checked) { background: var(--marca-claro); box-shadow: inset 3px 0 var(--acento); }
+.renglon-mesa input { width: 22px; height: 22px; min-height: 22px; margin: 0; flex: none; accent-color: var(--marca); }
+.agregar-consumo {
+  display: flex; align-items: center; gap: 0.5rem; min-height: 48px; width: 100%; padding: 0.4rem;
+  background: transparent; border: none; color: var(--discreto-rojo); font-weight: 600; cursor: pointer;
+}
+.agregar-consumo:hover:not(:disabled) { background: var(--neutro); }
+.confirmar-quitar { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.5rem; background: var(--error-fondo); border-radius: 8px; }
 .confirmar-quitar > span { flex-basis: 100%; }
-.confirmar-quitar .btn-primario, .confirmar-quitar .btn-secundario { width: auto; margin: 0; }
-
-.cobrar-mesa { display: grid; gap: 0.5rem; border-top: 3px solid var(--acento); padding-top: 0.5rem; }
-.cobrar-mesa h3 { margin-top: 0; }
-.form-cobro { margin: 0; }
-.form-cobro .btn-primario { width: 100%; }
-.mesa-cobrada { border-top: 4px solid var(--ok); }
+.confirmar-quitar button { flex: 1; margin: 0; padding-inline: 0.35rem; }
+.cuenta-pie { display: grid; gap: 0.5rem; border-top: 2px solid var(--acento); padding-block: 0.7rem; }
+.cuenta-pie button { margin: 0; }
+.cuenta-cifras { justify-content: space-between; font-weight: 600; }
+.cuenta-cifras strong { font-size: 1.35rem; }
+.consumos-factura .renglones-mesa { max-height: min(32dvh, 15rem); overflow-y: auto; margin-top: 0.4rem; }
+.consumos-factura .renglon-mesa { overflow-wrap: anywhere; min-height: 42px; }
+.frente-datos .chip { overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .tarjeta.cuenta-mesa { padding-inline: 0.55rem; }
+  .renglon-mesa { gap: 0.35rem; font-size: 0.88rem; }
+}
+/* El cobro no empuja el tablero. La lista de ventas y las cuentas se desplazan por separado. */
+.contenido:has(.tablero-mesas.con-actividad) { max-width: none; padding-bottom: 1rem; container: comedor / inline-size; }
+.tablero-mesas.con-actividad { grid-template-columns: minmax(0, 1fr); }
+.con-actividad .mesas-abiertas { min-width: 0; max-height: var(--alto-plano); overflow-y: auto; align-content: start; }
+@media (min-width: 900px) {
+  .tablero-mesas.con-actividad {
+    --alto-tablero: clamp(35rem, calc(100dvh - 5.5rem), 59rem);
+    grid-template-columns: minmax(0, 1fr) minmax(19rem, 42%);
+    grid-template-rows: repeat(2, minmax(0, 1fr)); height: var(--alto-tablero);
+  }
+  .con-actividad .selector-mesas { grid-row: 1 / -1; height: 100%; grid-template-rows: auto minmax(0, 1fr); }
+  .con-actividad .zona-mesas { overflow-y: auto; }
+  .con-actividad .plano-mesas { height: 100%; }
+  .con-actividad :is(.frente-recientes, .mesas-abiertas, .cuenta-mesa) { height: 100%; max-height: 100%; min-height: 0; }
+  .con-actividad .cuenta-mesa { position: static; }
+}
+@container comedor (min-width: 60rem) {
+  .tablero-mesas.con-actividad {
+    grid-template-columns: minmax(0, 25fr) minmax(0, 40fr) minmax(22rem, 35fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .con-actividad .frente-recientes { grid-column: 1; grid-row: 1; }
+  .con-actividad .selector-mesas { grid-column: 2; }
+}
+.fin-cobro { display: grid; gap: 1rem; font-variant-numeric: tabular-nums; }
+.fin-cobro-venta { display: flex; align-items: center; gap: 0.75rem; line-height: 1.5; overflow-wrap: anywhere; }
+.fin-cobro-venta svg { flex: none; padding: 0.45rem; color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); border-radius: 50%; }
+.fin-cobro-vuelto { border-top: 1px dashed var(--borde); padding-top: 0.75rem; }
+.fin-cobro-vuelto strong { font-size: 1.4rem; }
+.fin-cobro .btn-primario { display: flex; align-items: center; justify-content: center; gap: 0.4rem; }
+@media (max-width: 360px) { .fin-cobro button svg { display: none; } }
 
 /* ---------- Administrador ---------- */
 .ajustes-comedor summary { cursor: pointer; font-weight: 700; }

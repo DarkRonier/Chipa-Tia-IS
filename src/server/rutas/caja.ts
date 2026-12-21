@@ -162,7 +162,7 @@ async function totalesDe(db: BaseD1, cajas: FilaCaja[]): Promise<Map<string, { t
     // Por medio, con cada parte de un cobro híbrido en su medio.
     todasPorTrozos<{ caja_id: string; medio: MedioPago; total: number }>(
       db, ids,
-      (m) => `SELECT v.caja_id, p.medio, SUM(p.importe) AS total
+      (m) => `SELECT v.caja_id, p.medio, SUM(p.importe * p.signo) AS total
                 FROM venta_pagos p JOIN ventas v ON v.id = p.venta_id
                WHERE v.anulada_en IS NULL AND v.caja_id IN (${m}) GROUP BY v.caja_id, p.medio`,
     ),
@@ -271,8 +271,8 @@ async function mesasAlCerrar(db: BaseD1, cajaId: string): Promise<SentenciaD1[]>
     db,
     `SELECT mc.id, m.nombre, mc.caja_id,
             COALESCE((SELECT SUM(i.subtotal) FROM mesa_items i WHERE i.cuenta_id = mc.id AND i.quitado_en IS NULL), 0) AS total,
-            COALESCE((SELECT SUM(p.importe) FROM mesa_pagos p WHERE p.cuenta_id = mc.id AND p.anulado_en IS NULL), 0) AS pagado,
-            COALESCE((SELECT SUM(p.importe) FROM mesa_pagos p WHERE p.cuenta_id = mc.id AND p.anulado_en IS NULL AND p.caja_id = ?), 0) AS pagado_aca
+            COALESCE((SELECT SUM(p.importe * p.signo) FROM mesa_pagos p WHERE p.cuenta_id = mc.id AND p.anulado_en IS NULL), 0) AS pagado,
+            COALESCE((SELECT SUM(p.importe * p.signo) FROM mesa_pagos p WHERE p.cuenta_id = mc.id AND p.anulado_en IS NULL AND p.caja_id = ?), 0) AS pagado_aca
        FROM mesa_cuentas mc JOIN mesas m ON m.id = mc.mesa_id
       WHERE mc.cerrada_en IS NULL AND (mc.caja_id = ? OR EXISTS (SELECT 1 FROM mesa_pagos p WHERE p.cuenta_id = mc.id AND p.anulado_en IS NULL AND p.caja_id = ?))
       ORDER BY m.orden, m.nombre`,
@@ -575,8 +575,8 @@ export async function sentenciasVenta(db: BaseD1, v: {
     ),
     ...v.partes.map((x, i) => sentencia(
       db,
-      'INSERT INTO venta_pagos (id, venta_id, orden, medio, importe, banco, cheque_numero) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      nuevoId(), v.id, i, x.medio, x.importe, x.banco, x.chequeNumero,
+      'INSERT INTO venta_pagos (id, venta_id, orden, medio, importe, signo, banco, cheque_numero) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      nuevoId(), v.id, i, x.medio, Math.abs(x.importe), Math.sign(x.importe), x.banco, x.chequeNumero,
     )),
     ...v.lineas.map((l, i) => sentencia(
       db,
@@ -590,29 +590,55 @@ export async function sentenciasVenta(db: BaseD1, v: {
   ]
 }
 
+/** La misma regla de descuento al facturar en Caja y al saldar una mesa. */
+export function leerDescuento(b: Record<string, unknown>, subtotal: number) {
+  const descuento = vacio(b.descuento) ? 0 : importeGs(b.descuento, 'el descuento', 0)
+  if (descuento > subtotal) throw invalido('El descuento no puede ser mayor que el total.')
+  const total = subtotal - descuento
+  // Un descuento (o una venta de Gs. 0) lleva su motivo: no se regala mercadería como si fuera una venta normal (I12).
+  const motivoDescuento = textoOpcional(b.motivoDescuento, 'El motivo del descuento', 200) ?? ''
+  if (total === 0 && !motivoDescuento) throw invalido('Una venta de Gs. 0 necesita un motivo (por ejemplo, «cortesía de la casa»).')
+  if (descuento > 0 && !motivoDescuento) throw invalido('Escribí el motivo del descuento.')
+  return { descuento, motivoDescuento, total }
+}
+
 /**
- * Cobro de una venta: un solo medio por el total (`medio`) o varias partes (`pagos`, pago híbrido) que suman justo
- * `total`; y lo que entregó el cliente en efectivo (para el vuelto).
+ * Las partes entran positivas, con el efectivo ya neto de vuelto. Si los otros medios
+ * cubren de más, solo se acepta el excedente con el vuelto exacto confirmado por Caja.
  */
 export function leerCobro(b: Record<string, unknown>, total: number): { partes: PartePago[]; medio: MedioPago; recibido: number | null } {
-  const partes = total === 0
-    ? []
-    : vacio(b.pagos)
-      ? partesPago([{ medio: medioPago(b.medio), importe: total }])
-      : partesPago(b.pagos)
-  const cobrado = partes.reduce((s, x) => s + x.importe, 0)
-  if (cobrado !== total) {
-    throw invalido(cobrado < total
-      ? `Las partes del cobro suman ${gs(cobrado)}: faltan ${gs(total - cobrado)} para el total (${gs(total)}).`
-      : `Las partes del cobro suman ${gs(cobrado)}: pasan el total (${gs(total)}) por ${gs(cobrado - total)}.`)
+  if (total === 0) {
+    // Si cambió la cuenta, no convertir un cobro en una cortesía.
+    const sinPagos = b.pagos === undefined || (Array.isArray(b.pagos) && b.pagos.length === 0)
+    if (!sinPagos || (b.recibido ?? 0) !== 0 || (b.vuelto !== undefined && b.vuelto !== 0)) {
+      throw invalido('Una venta de Gs. 0 no admite pagos, dinero recibido ni vuelto. Revisá la cuenta.')
+    }
+    return { partes: [], medio: vacio(b.medio) ? 'efectivo' : medioPago(b.medio), recibido: null }
   }
-  const medio: MedioPago = partes.length ? medioPrincipal(partes) : vacio(b.medio) ? 'efectivo' : medioPago(b.medio)
+  const partes = vacio(b.pagos)
+    ? partesPago([{ medio: medioPago(b.medio), importe: total }])
+    : partesPago(b.pagos)
+  const cobrado = partes.reduce((s, x) => s + x.importe, 0)
+  const exceso = cobrado - total
+  if (exceso < 0) throw invalido(`Las partes del cobro suman ${gs(cobrado)}: faltan ${gs(-exceso)} para el total (${gs(total)}).`)
+  const medio = medioPrincipal(partes)
   const efectivo = partes.filter((x) => x.medio === 'efectivo').reduce((s, x) => s + x.importe, 0)
+  const vuelto = vacio(b.vuelto) ? null : importeGs(b.vuelto, 'el vuelto', 0)
   let recibido: number | null = null
-  if (efectivo > 0 && !vacio(b.recibido)) {
+  if ((efectivo > 0 || vuelto) && !vacio(b.recibido)) {
     recibido = importeGs(b.recibido, 'lo que entregó el cliente', 0)
     const que = efectivo === total ? 'el total' : 'la parte en efectivo'
     if (recibido < efectivo) throw invalido(`Lo que entregó el cliente (${gs(recibido)}) no alcanza para ${que} (${gs(efectivo)}).`)
+  }
+  if (exceso > 0 && (efectivo > 0 || vuelto === null)) {
+    throw invalido(`Las partes del cobro suman ${gs(cobrado)}: pasan el total (${gs(total)}) por ${gs(exceso)}.`)
+  }
+  if (vuelto !== null && vuelto !== (recibido ?? efectivo) - efectivo + exceso) {
+    throw invalido('El vuelto no coincide con el cobro. Revisá el total y los importes.')
+  }
+  if (exceso > 0) {
+    recibido ??= 0
+    partes.push({ medio: 'efectivo', importe: -exceso, banco: '', chequeNumero: '' })
   }
   return { partes, medio, recibido }
 }
@@ -745,7 +771,7 @@ export async function leerVentas(db: BaseD1, where = '', ...params: ValorSQL[]):
     ),
     todasPorTrozos<FilaFactura>(db, ids, (m) => `${SQL_FACTURA} WHERE venta_id IN (${m})`),
     todasPorTrozos<{ venta_id: string; medio: MedioPago; importe: number; banco: string; cheque_numero: string }>(
-      db, ids, (m) => `SELECT venta_id, medio, importe, banco, cheque_numero FROM venta_pagos WHERE venta_id IN (${m}) ORDER BY venta_id, orden`,
+      db, ids, (m) => `SELECT venta_id, medio, importe * signo AS importe, banco, cheque_numero FROM venta_pagos WHERE venta_id IN (${m}) ORDER BY venta_id, orden`,
     ),
   ])
   return filas.map((f) => {
@@ -764,7 +790,7 @@ export async function leerVentas(db: BaseD1, where = '', ...params: ValorSQL[]):
       medio: f.medio,
       pagos: pagos.filter((x) => x.venta_id === f.id).map((x) => ({ medio: x.medio, importe: x.importe, banco: x.banco, chequeNumero: x.cheque_numero })),
       recibido: f.recibido,
-      // El vuelto es sobre la parte en efectivo (en una venta de un solo medio, el total).
+      // El efectivo neto es negativo cuando el cajón financió parte del vuelto.
       vuelto: f.recibido !== null
         ? f.recibido - (pagos.some((x) => x.venta_id === f.id)
           ? pagos.filter((x) => x.venta_id === f.id && x.medio === 'efectivo').reduce((s, x) => s + x.importe, 0)
@@ -874,35 +900,22 @@ rutasCaja.post('/ventas', requiere('ventas.registrar'), async (c) => {
   const crudos = (b.items as unknown[]).map((x) => (x && typeof x === 'object' ? x : {}) as Record<string, unknown>)
   const ids = crudos.map((x) => texto(x.productoId, 'el producto', { max: 100 }))
   const productos = await productosDeVenta(db, punto.tipo, ids)
-  // Un mismo producto en varias líneas se junta; cada plato pesado va en su renglón.
-  const juntas = new Map<string, number>()
-  const platos: LineaVenta[] = []
-  crudos.forEach((x, i) => {
+  // Cada renglón se factura por separado. Solo la salida de stock se agrupa en sentenciasVenta.
+  const lineas = crudos.map((x, i): LineaVenta => {
     const p = productos.get(ids[i])
     if (!p) throw invalido('Ese producto no existe. Recargá la página y probá de nuevo.')
     controlarVendible(p, punto.tipo)
     if (p.por_kilo) {
       const gramos = pesoPlato(x.pesoGramos)
-      platos.push({ p, cantidad: 1, precioUnitario: p.precio_venta!, subtotal: montoPlato(gramos, p.precio_venta!), pesoGramos: gramos, comensal: '' })
-      return
+      return { p, cantidad: 1, precioUnitario: p.precio_venta!, subtotal: montoPlato(gramos, p.precio_venta!), pesoGramos: gramos, comensal: '' }
     }
     if (!vacio(x.pesoGramos)) throw invalido(`${p.nombre} se vende por unidad, no por peso.`)
     const n = x.cantidad
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 100_000) throw invalido(`La cantidad de ${p.nombre} tiene que ser un número entero mayor que cero.`)
-    juntas.set(p.id, (juntas.get(p.id) ?? 0) + n)
+    return { p, cantidad: n, precioUnitario: p.precio_venta!, subtotal: n * p.precio_venta!, pesoGramos: null, comensal: '' }
   })
-  const lineas: LineaVenta[] = [...juntas.entries()].map(([id, cantidad]): LineaVenta => {
-    const p = productos.get(id)!
-    return { p, cantidad, precioUnitario: p.precio_venta!, subtotal: cantidad * p.precio_venta!, pesoGramos: null, comensal: '' }
-  }).concat(platos)
   const subtotal = lineas.reduce((s, l) => s + l.subtotal, 0)
-  const descuento = vacio(b.descuento) ? 0 : importeGs(b.descuento, 'el descuento', 0)
-  if (descuento > subtotal) throw invalido('El descuento no puede ser mayor que el total.')
-  const total = subtotal - descuento
-  // Un descuento (o una venta de Gs. 0) lleva su motivo: no se regala mercadería como si fuera una venta normal (I12).
-  const motivoDescuento = textoOpcional(b.motivoDescuento, 'El motivo del descuento', 200) ?? ''
-  if (total === 0 && !motivoDescuento) throw invalido('Una venta de Gs. 0 necesita un motivo (por ejemplo, «cortesía de la casa»).')
-  if (descuento > 0 && !motivoDescuento) throw invalido('Escribí el motivo del descuento.')
+  const { descuento, motivoDescuento, total } = leerDescuento(b, subtotal)
   const { partes, medio, recibido } = leerCobro(b, total)
   const id = nuevoId()
   const { fecha, dia } = ahora()
