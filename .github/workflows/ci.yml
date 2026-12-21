@@ -9,27 +9,42 @@ concurrency:
   group: pruebas-${{ github.ref }}
   cancel-in-progress: true
 
-jobs:
-  # Las pruebas y la compilación van en paralelo.
-  pruebas:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm test
+permissions:
+  contents: read
 
-  compilar:
+jobs:
+  verificar:
+    name: Pruebas y compilación
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dev-src
     steps:
+      # Misma ruta que en Pages para reutilizar el estado de TypeScript de dev.
       - uses: actions/checkout@v4
+        with:
+          path: dev-src
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: dev-src/package-lock.json
       - run: npm ci
-      # build:pages ya incluye la revisión de tipos (tsc -b).
-      - run: npm run build:pages
+      - name: Recuperar el estado incremental de TypeScript
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dev-src/tsconfig.tsbuildinfo
+          key: tsc-v1-${{ runner.os }}-${{ hashFiles('dev-src/package-lock.json', 'dev-src/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            tsc-v1-${{ runner.os }}-${{ hashFiles('dev-src/package-lock.json', 'dev-src/tsconfig.json') }}-
+      - name: Ejecutar Vitest y compilar la demo en paralelo
+        run: |
+          # Que tsc -b compare los contenidos aunque el caché sea posterior al checkout.
+          touch -c -d @1 tsconfig.tsbuildinfo
+          npm test &
+          pruebas=$!
+          estado=0
+          npm run build:pages || { echo '::error::Falló TypeScript o Vite'; estado=1; }
+          wait "$pruebas" || { echo '::error::Falló Vitest'; estado=1; }
+          exit "$estado"
