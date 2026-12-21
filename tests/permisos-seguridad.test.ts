@@ -26,6 +26,11 @@ describe('permisos y seguridad', () => {
     expect(conAcceso('/sector/produccion')).toEqual(conPermiso('produccion.cargar'))
     expect(conPermiso('caja.operar')).toEqual(['dev', 'admin', 'vendedor'])
     expect(conAcceso('/caja')).toEqual(conPermiso('caja.operar'))
+    expect(conAcceso('/mesas')).toEqual([])
+    for (const punto of ['comedor', 'comedor-2']) {
+      const menu = menuDe({ rol: 'vendedor', puntos: [punto] }, false)
+      expect(menu.flatMap((g) => g.opciones.map((o) => o.a))).toEqual(['/caja', '/mesas', '/depositos'])
+    }
   })
 
   it('X-Sector y el punto de caja no amplían el alcance asignado al operador', async () => {

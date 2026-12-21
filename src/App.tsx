@@ -92,6 +92,7 @@ export default function App() {
         {ruta('proveedores', 'proveedores.gestionar', <PaginaProveedores />)}
         {ruta('proveedores/:id', ['proveedores.gestionar', 'compras.pagar'], <PaginaCuentaProveedor />)}
         {ruta('caja', 'caja.operar', <Caja />)}
+        {ruta('mesas', ['caja.operar', 'mesas.operar'], <Caja enMesas />)}
         {(p('ie.completo') || p('ie.egresos_proveedores')) && <Route path="finanzas" element={<Finanzas />} />}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

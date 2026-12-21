@@ -18,6 +18,7 @@ import { patch, post } from '../../cliente/api'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import { usePuede, useUsuario } from '../../cliente/sesion'
 import PartesPago, { faltaEnPartes, importesFinales, parteNueva, type ParteForm } from '../../components/PartesPago'
+import Modal from '../../components/Modal'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { gs, leerImporte, miles } from '../../shared/dinero'
 import { fechaHoraPY } from '../../shared/hora'
@@ -25,7 +26,7 @@ import {
   leerPeso, montoPlato, problemaPeso, textoPlato,
   type ConfigComedor, type ProductoKilo, type CuentaMesa, type ItemMesa, type Mesa, type PagoMesa, type PedidoPagoMesa, type ResultadoPagoMesa,
 } from '../../shared/mesas'
-import { describirParte, type ProductoVenta, type Venta } from '../../shared/tipos'
+import { describirParte, type PedidoVenta, type ProductoVenta, type Venta } from '../../shared/tipos'
 import { useFactura } from './Factura'
 import '../../styles/caja.css'
 
@@ -169,11 +170,11 @@ function Tablero({ soloCobrar }: { soloCobrar: boolean }) {
       <ConDatos consulta={mesas}>
         {() => !lista.length ? (
           <p className="suave">
-            Todavía no hay mesas cargadas.{opera && ' Pedile al administrador que las cargue. Mientras tanto, cobrá en «Vender».'}
+            Todavía no hay mesas cargadas.{opera && ' Pedile al administrador que las cargue. Mientras tanto, cobrá en «Caja».'}
           </p>
         ) : (
           <div className={`tablero-mesas${mesa ? ' con-mesa' : ''}`}>
-            <div className="mesas-grilla" role="list" aria-label="Mesas">
+            <div className="mesas-grilla" role="group" aria-label="Mesas">
               {lista.map((m) => <TarjetaMesa key={m.id} mesa={m} elegida={m.id === elegida} alElegir={() => { setElegida(m.id); setCobrada(null) }} />)}
             </div>
             {mesa && config.datos && (
@@ -193,7 +194,7 @@ function TarjetaMesa({ mesa, elegida, alElegir }: { mesa: Mesa; elegida: boolean
   const minutos = useMinutos(mesa.cuenta?.abiertaEn ?? null)
   const c = mesa.cuenta
   return (
-    <button type="button" role="listitem" className={`mesa${c ? ' ocupada' : ' libre'}${elegida ? ' elegida' : ''}`} aria-pressed={elegida} onClick={alElegir}>
+    <button type="button" className={`mesa${c ? ' ocupada' : ' libre'}${elegida ? ' elegida' : ''}`} aria-pressed={elegida} onClick={alElegir}>
       <strong className="mesa-nombre">{mesa.nombre}</strong>
       {c ? (
         <>
@@ -206,6 +207,57 @@ function TarjetaMesa({ mesa, elegida, alElegir }: { mesa: Mesa; elegida: boolean
   )
 }
 
+/** Caja envía el pedido sin cobrarlo. La cuenta que se confirma debe seguir siendo la que se eligió. */
+export function EnviarAMesa({ punto, items, cantidad, subtotal, descuento, conCliente, alCerrar, alEnviar }: {
+  punto: string
+  items: PedidoVenta['items']
+  cantidad: number
+  subtotal: number
+  descuento: number
+  conCliente: boolean
+  alCerrar: () => void
+  alEnviar: (nombre: string) => void
+}) {
+  const mesas = useConsulta<Mesa[]>('/mesas')
+  const [destino, setDestino] = useState<Mesa | null>(null)
+  const enviar = useAccion((mesa: Mesa) => post<CuentaMesa>(conPunto(`/mesas/${mesa.id}/items`, punto), {
+    items, subtotal, cuentaId: mesa.cuenta?.id ?? null,
+  }))
+  const confirmar = async () => {
+    if (!destino || enviar.enviando) return
+    const cuenta = await enviar.ejecutar(destino)
+    if (cuenta) alEnviar(cuenta.mesaNombre)
+    else {
+      setDestino(null)
+      mesas.recargar()
+    }
+  }
+  return (
+    <Modal titulo="Enviar a Mesa" ancho="grande" mostrarCerrar={!enviar.enviando} alCerrar={() => { if (!enviar.enviando) alCerrar() }}>
+      <fieldset className="enviar-mesa" disabled={enviar.enviando}>
+        <div className="frente-par">
+          <span>{cantidad} {cantidad === 1 ? 'producto' : 'productos'} · Sin cobrar</span>
+          <strong>{gs(subtotal)}</strong>
+        </div>
+        {descuento > 0 && <p>Las mesas no admiten descuentos. Se enviará el pedido por {gs(subtotal)}, sin el descuento de {gs(descuento)}.</p>}
+        {conCliente && <p>Los datos de facturación se eligen al cobrar la mesa.</p>}
+        <ConDatos consulta={mesas}>{(lista) => lista.length ? (
+          <div className="mesas-grilla" role="group" aria-label="Elegí una mesa">
+            {lista.map((m) => <TarjetaMesa key={m.id} mesa={m} elegida={destino?.id === m.id}
+              alElegir={() => { enviar.limpiarError(); setDestino(m) }} />)}
+          </div>
+        ) : <p>No hay mesas activas.</p>}</ConDatos>
+        <Aviso>{enviar.error}</Aviso>
+        <div className="botones-par">
+          <button type="button" className="btn-secundario" onClick={alCerrar}>Cancelar</button>
+          <button type="button" className="btn-primario" disabled={!destino} onClick={() => void confirmar()}>
+            {enviar.enviando ? 'Enviando…' : destino ? `Enviar a ${destino.nombre}` : 'Enviar'}
+          </button>
+        </div>
+      </fieldset>
+    </Modal>
+  )
+}
 // ---------- Cuenta de una mesa ----------
 
 const LA_MESA = ''
