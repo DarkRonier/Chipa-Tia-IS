@@ -3,7 +3,7 @@
 // cliente, detalle e importes) en las posiciones del formato (milímetros). El número, el timbrado y el encabezado ya
 // vienen impresos en la hoja: el sistema no se mete con la numeración (Mati, 2026-11-30).
 // El formato se calibra en Caja → Factura, dato por dato y al milímetro, con una hoja de prueba.
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { api, post, put } from '../../cliente/api'
 import { mensajeDe, useAccion, useConsulta } from '../../cliente/consultas'
@@ -244,20 +244,21 @@ export function useFactura() {
   const [ultima, setUltima] = useState<Venta | undefined>(undefined)
   const [pidiendo, setPidiendo] = useState(false)
   const [errorVer, setErrorVer] = useState<string | null>(null)
-  const confirmar = useAccion((ruta: string) => post<{ venta: Venta; config: ConfigFactura }>(ruta))
-  const imprimir = async (ruta: string) => {
+  const confirmar = useAccion((ruta: string) => post<{ venta: Venta; config: ConfigFactura }>(ruta), 'factura')
+  const { limpiarError } = confirmar
+  const imprimir = useCallback(async (ruta: string) => {
     setErrorVer(null)
     setPidiendo(true)
     try {
       const r = await api<{ venta: Venta; config: ConfigFactura }>(ruta)
-      confirmar.limpiarError()
+      limpiarError()
       setImprimiendo({ ruta, ...r })
     } catch (e) {
       setErrorVer(mensajeDe(e))
     } finally {
       setPidiendo(false)
     }
-  }
+  }, [limpiarError])
   const alConfirmar = async () => {
     if (!imprimiendo) return false
     const r = await confirmar.ejecutar(imprimiendo.ruta)
@@ -349,7 +350,7 @@ export function ConfigurarFactura() {
 /** Qué talonario usa la caja del frente, la del comedor, Chipitas y los demás envíos a sucursal. */
 function UsosTalonarios() {
   const c = useConsulta<UsosFactura>('/factura/usos')
-  const guardar = useAccion((u: UsosFactura) => put<UsosFactura>('/factura/usos', u))
+  const guardar = useAccion((u: UsosFactura) => put<UsosFactura>('/factura/usos', u), 'factura')
   return (
     <>
       <h2>Qué factura sale en cada lugar</h2>
@@ -359,7 +360,7 @@ function UsosTalonarios() {
             {USOS_FACTURA.map((uso) => (
               <label key={uso} className="campo">
                 <span>{NOMBRE_USO_FACTURA[uso]}</span>
-                <select value={usos[uso]} disabled={guardar.enviando} onChange={(e) => void guardar.ejecutar({ ...usos, [uso]: e.target.value as TalonarioId }).then((r) => { if (r) c.recargar() })}>
+                <select value={usos[uso]} disabled={guardar.enviando} onChange={(e) => void guardar.ejecutar({ ...usos, [uso]: e.target.value as TalonarioId })}>
                   {TALONARIOS.map((t) => <option key={t} value={t}>{NOMBRE_TALONARIO[t]}</option>)}
                 </select>
               </label>
@@ -398,7 +399,7 @@ function FormFactura({ inicial }: { inicial: ConfigFactura }) {
   const [fondo, setFondo] = useState(true)
   const [elegido, setElegido] = useState<Elemento>('todo')
   const [paso, setPaso] = useState(1)
-  const guardar = useAccion(() => put<ConfigFactura>(`/factura/config?talonario=${t}`, d))
+  const guardar = useAccion(() => put<ConfigFactura>(`/factura/config?talonario=${t}`, d), 'factura')
   const cambiar = (x: Partial<ConfigFactura>) => { setOk(false); setD((antes) => ({ ...antes, ...x })) }
   const el = ELEMENTOS.find((x) => x.id === elegido)!
 

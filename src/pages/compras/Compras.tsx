@@ -162,7 +162,7 @@ export function NuevaCompra() {
   /** I16: adónde quería ir al salir con la compra a medio cargar (se confirma en pantalla). */
   const [saliendo, setSaliendo] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
-  const guardar = useAccion((p: PedidoCompra) => post<CompraVisible>('/compras', p))
+  const guardar = useAccion((p: PedidoCompra) => post<CompraVisible>('/compras', p), 'compra')
   /** La compra ya se guardó o se descartó al salir: no se vuelve a escribir el borrador. */
   const terminada = useRef(false)
 
@@ -641,10 +641,10 @@ function Pagos({ compra }: { compra: Compra }) {
     // «Pagar todo» (un solo medio) manda `total: true`; si no, las partes, cada una con su medio e importe.
     const cuerpo = todo ? { total: true, ...finales[0], importe: undefined } : { partes: finales }
     return post<Compra>(`/compras/${compra.id}/pagos`, { ...cuerpo, diaPago, nota, desdeCaja: desdeCaja && hayEfectivo })
-  })
+  }, 'compra')
   const problema = faltaEnPartes(partes, compra.saldo, 'compra')
   const listo = () => { setPartes([parteNueva()]); setNota('') }
-  const anular = useAccion((ruta: string) => post<Compra>(ruta, { motivo }))
+  const anular = useAccion((ruta: string) => post<Compra>(ruta, { motivo }), 'compra')
   const pagos = compra.pagos ?? []
 
   const confirmarAnulacion = async (ruta: string) => {
@@ -870,7 +870,7 @@ function ModalProveedor({ original, alCerrar, alGuardar }: { original?: Proveedo
     ? { nombre: original.nombre, codigo: original.codigo, ruc: original.ruc, telefono: original.telefono, notas: original.notas }
     : VACIO)
   const guardar = useAccion((datos: DatosProveedor) =>
-    original ? patch<Proveedor>(`/proveedores/${original.id}`, datos) : post<Proveedor>('/proveedores', datos))
+    original ? patch<Proveedor>(`/proveedores/${original.id}`, datos) : post<Proveedor>('/proveedores', datos), 'compra')
   return (
     <Modal titulo={original ? `Editar «${original.nombre}»` : 'Nuevo proveedor'} alCerrar={alCerrar}>
       <form className="prov-form" onSubmit={async (e) => {
@@ -894,7 +894,7 @@ function ModalProveedor({ original, alCerrar, alGuardar }: { original?: Proveedo
 /** Desactivar o reactivar siempre pide confirmación. */
 function ConfirmarActivo({ p, alCerrar, alGuardar }: { p: Proveedor; alCerrar: () => void; alGuardar: (texto: string) => void }) {
   const desactivar = p.activo
-  const guardar = useAccion(() => patch<Proveedor>(`/proveedores/${p.id}`, { activo: !desactivar }))
+  const guardar = useAccion(() => patch<Proveedor>(`/proveedores/${p.id}`, { activo: !desactivar }), 'compra')
   return (
     <Modal titulo={desactivar ? `Desactivar «${p.nombre}»` : `Reactivar «${p.nombre}»`} alCerrar={alCerrar}>
       {desactivar ? (
@@ -1006,7 +1006,7 @@ function Resumen() {
         filas: d.pagos.map((g) => [celdaDia(g.diaPago), g.proveedorNombre, g.comprobante, describirParte(g), g.importe, g.usuarioNombre]),
       },
     ])
-  })
+  }, 'lectura')
   return (
     <>
       <div className="tarjeta filtros">

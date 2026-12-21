@@ -1,13 +1,53 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Component, createContext, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { esVistaDeSector, menuDe, SIGLA_SECTOR } from '../cliente/menu'
 import { nombreRol as nombreDelRol, usePuntos, useSectores } from '../cliente/catalogo'
 import { useSesion, useUsuario } from '../cliente/sesion'
 import { fijarSectorPedido } from '../cliente/api'
+import { Cargando } from './Estado'
 import { Icono } from './Iconos'
 import { NOMBRE_ROL, veTodosLosSectores } from '../shared/permisos'
 import { SECTOR_IDS, type Sector, type SectorId } from '../shared/tipos'
 import '../styles/lateral.css'
+
+// ---------- Enlace del correo cuando hay que entrar primero ----------
+
+const CLAVE_ENLACE = 'chipa-tia-enlace-reporte'
+const VIGENCIA_ENLACE = 30 * 60_000
+
+/** Sin sesión: si se abrió el enlace de un reporte, lo recuerda para después de entrar. */
+export function RecordarEnlaceReporte() {
+  const { pathname, search } = useLocation()
+  useEffect(() => {
+    if (pathname !== '/admin/reportes' || !search) return
+    try {
+      sessionStorage.setItem(CLAVE_ENLACE, JSON.stringify({ a: `${pathname}${search}`, t: Date.now() }))
+    } catch {
+      // sin almacenamiento: se entra a la pantalla de inicio
+    }
+  }, [pathname, search])
+  return null
+}
+
+/** En la pantalla de inicio del administrador: si venía de un enlace de reporte, lo abre. */
+export function IrAlEnlacePendiente() {
+  const navigate = useNavigate()
+  useEffect(() => {
+    let destino: string | null = null
+    try {
+      const guardado = sessionStorage.getItem(CLAVE_ENLACE)
+      sessionStorage.removeItem(CLAVE_ENLACE)
+      const o = guardado ? (JSON.parse(guardado) as { a?: unknown; t?: unknown }) : null
+      if (o && typeof o.a === 'string' && o.a.startsWith('/admin/reportes?') && typeof o.t === 'number' && Date.now() - o.t < VIGENCIA_ENLACE) {
+        destino = o.a
+      }
+    } catch {
+      // nada que abrir
+    }
+    if (destino) navigate(destino, { replace: true })
+  }, [navigate])
+  return null
+}
 
 const SectorActivo = createContext<Sector>({ id: 'chiperia', nombre: 'Chipería', conLotes: true, prefijoLote: 'CH' })
 const ElegirSector = createContext<(s: SectorId) => void>(() => undefined)
@@ -44,6 +84,21 @@ function leerPlegado(): boolean {
     return localStorage.getItem(CLAVE_PLEGADO) === '1'
   } catch {
     return false
+  }
+}
+
+// Si falla una descarga (sin conexión o cambió la versión), conservar el menú y permitir recargar.
+class Pantalla extends Component<{ children: ReactNode }, { fallo: boolean }> {
+  state = { fallo: false }
+  static getDerivedStateFromError() { return { fallo: true } }
+  render() {
+    if (this.state.fallo) return (
+      <section className="tarjeta">
+        <p role="alert">No se pudo abrir la pantalla. Revisá la conexión y recargá la página.</p>
+        <button className="btn-primario" type="button" onClick={() => window.location.reload()}>Recargar página</button>
+      </section>
+    )
+    return <Suspense fallback={<Cargando />}>{this.props.children}</Suspense>
   }
 }
 
@@ -246,7 +301,7 @@ export default function Layout() {
 
         <main className="contenido" inert={abierto}>
           {/* Al cambiar de sector, el productor vuelve a abrir la pantalla con los datos del sector nuevo. */}
-          <Outlet key={propio ?? ''} />
+          <Pantalla key={pathname}><Outlet key={propio ?? ''} /></Pantalla>
         </main>
       </div>
     </ElegirSector.Provider>

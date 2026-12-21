@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { post } from '../../cliente/api'
 import { limitarPorcentaje, type BorradorVenta } from '../../cliente/borrador-venta'
 import { useCategorias } from '../../cliente/catalogo'
 import { mensajeDe } from '../../cliente/consultas'
-import { buscarEnCaja } from '../../cliente/productos'
 import { Aviso, ConDatos } from '../../components/Estado'
 import BotonIcono from '../../components/BotonIcono'
 import { Icono } from '../../components/Iconos'
@@ -13,7 +12,7 @@ import { MEDIOS_PAGO, NOMBRE_MEDIO_PAGO, type MedioPago, type ProductoVenta, typ
 import SelectorProductos from '../sector/SelectorProductos'
 import '../../styles/produccion.css'
 
-export function CatalogoFrente({ productos, carrito, agregar }: {
+export const CatalogoFrente = memo(function CatalogoFrente({ productos, carrito, agregar }: {
   productos: ProductoVenta[]
   carrito: Map<string, number>
   agregar: (producto: ProductoVenta) => void
@@ -21,24 +20,27 @@ export function CatalogoFrente({ productos, carrito, agregar }: {
   const categorias = useCategorias()
   const [mostrarSinStock, setMostrarSinStock] = useState(false)
   // La caja admite vender algo que ya se entregó pero aún no se cargó en stock.
-  const disponibles = productos.filter((p) => p.porKilo || p.sinStock || p.stock > 0)
-  const lista = mostrarSinStock ? productos : disponibles
-  const activas = categorias.lista.filter((c) => c.activo)
-  const ids = new Set(activas.map((c) => c.id))
-  const visibles = lista.map((p) => p.categoriaId && !ids.has(p.categoriaId) ? { ...p, categoriaId: null } : p)
-  const usadas = new Set(visibles.map((p) => p.categoriaId))
+  const { visibles, conProductos, hayOcultos } = useMemo(() => {
+    const disponibles = productos.filter((p) => p.porKilo || p.sinStock || p.stock > 0)
+    const lista = mostrarSinStock ? productos : disponibles
+    const activas = categorias.lista.filter((c) => c.activo)
+    const ids = new Set(activas.map((c) => c.id))
+    const visibles = lista.map((p) => p.categoriaId && !ids.has(p.categoriaId) ? { ...p, categoriaId: null } : p)
+    const usadas = new Set(visibles.map((p) => p.categoriaId))
+    const conProductos = activas.filter((c) => usadas.has(c.id) || (c.sistema && usadas.has(null)))
+    return { visibles, conProductos, hayOcultos: disponibles.length < productos.length }
+  }, [productos, categorias.lista, mostrarSinStock])
   const quedan = (p: ProductoVenta) => p.stock - (carrito.get(p.id) ?? 0)
   return (
     <section className="prod-selector frente-selector" aria-label="Productos">
       <ConDatos consulta={categorias}>{() => (
         !visibles.length ? <p className="prod-tabla-nota">No hay productos con stock en esta caja.</p> : (
-          <SelectorProductos conPortadas categorias={activas.filter((c) => usadas.has(c.id) || (c.sistema && usadas.has(null)))}
-            productos={visibles} elegir={agregar} buscarGlobal={buscarEnCaja}
+          <SelectorProductos conPortadas categorias={conProductos} productos={visibles} elegir={agregar} buscarGlobal
             marca={(id) => carrito.has(id) ? `× ${carrito.get(id)}` : null}
             detalle={(p) => p.porKilo ? 'Por kilo' : p.sinStock ? '' : quedan(p) > 0 ? `Quedan ${miles(quedan(p))}` : 'Sin stock cargado'} />
         )
       )}</ConDatos>
-      {disponibles.length < productos.length && (
+      {hayOcultos && (
         <label className="check frente-stock">
           <input type="checkbox" checked={mostrarSinStock} onChange={(e) => setMostrarSinStock(e.target.checked)} />
           Mostrar también productos sin stock cargado
@@ -46,7 +48,7 @@ export function CatalogoFrente({ productos, carrito, agregar }: {
       )}
     </section>
   )
-}
+})
 
 export function CantidadFrente({ nombre, cantidad, cambiar }: {
   nombre: string

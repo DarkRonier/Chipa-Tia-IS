@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buscarEnCaja, productoConCodigo } from '../src/cliente/productos'
+import { indexarCaja, productoConCodigo } from '../src/cliente/productos'
 import type { Categoria, Maquina, Producto, ProductoVenta } from '../src/shared/tipos'
 import { JPEG_1PX, nuevaPrueba, ok } from './ayuda'
 
@@ -93,12 +93,15 @@ describe('catálogos', () => {
     const paquete = { id: 'paquete', nombre: 'Paquete 001Ab', codigo: '001Ab2' }
     const cocido = { id: 'cocido', nombre: 'Cocido negro', codigo: '001234' }
     const lista = [paquete, chipa, cocido]
+    const buscar = indexarCaja(lista)
+    expect(buscar('')).toBe(lista)
+    expect(buscar('CÓCIDO')).toEqual([cocido])
 
-    expect(buscarEnCaja(lista, ' 001ab\r')).toEqual([chipa])
-    expect(buscarEnCaja(lista, 'paquete')).toEqual([paquete])
-    expect(buscarEnCaja(lista, '001234')).toEqual([cocido])
-    expect(buscarEnCaja(lista, '1234')).toEqual([])
-    expect(buscarEnCaja(lista, '0012')).toEqual([])
+    expect(buscar(' 001ab' + String.fromCharCode(13))).toEqual([chipa])
+    expect(buscar('paquete')).toEqual([paquete])
+    expect(buscar('001234')).toEqual([cocido])
+    expect(buscar('1234')).toEqual([])
+    expect(buscar('0012')).toEqual([])
 
     // Al editar, solo se excluye al propio producto.
     expect(productoConCodigo(lista, '001AB', chipa.id)).toBeUndefined()
@@ -106,6 +109,6 @@ describe('catálogos', () => {
 
     // Una base anterior puede traer códigos repetidos: no se vende el primero por azar.
     const duplicado = { ...paquete, codigo: '001ab' }
-    expect(buscarEnCaja([duplicado, chipa], '001Ab')).toEqual([])
+    expect(indexarCaja([duplicado, chipa])('001Ab')).toEqual([])
   })
 })

@@ -2,8 +2,8 @@
 // a Excel y envío de un resumen de prueba por correo. El enlace del correo abre esta pantalla con
 // ?desde=…&hasta=… (si hace falta entrar primero, se recuerda el enlace hasta después del login).
 import { SECTORES_CON_LOTES } from '../../shared/permisos'
-import { useEffect, useState, type ReactNode } from 'react'
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { useState, type ReactNode } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { post } from '../../cliente/api'
 import { useSectores } from '../../cliente/catalogo'
 import { mensajeDe, useAccion, useConsulta } from '../../cliente/consultas'
@@ -626,45 +626,6 @@ function ResumenPorCorreo({ verPeriodo }: { verPeriodo: (desde: string, hasta: s
       </div>
     </section>
   )
-}
-
-// ---------- Enlace del correo cuando hay que entrar primero ----------
-
-const CLAVE_ENLACE = 'chipa-tia-enlace-reporte'
-const VIGENCIA_ENLACE = 30 * 60_000
-
-/** Sin sesión: si se abrió el enlace de un reporte, lo recuerda para después de entrar. */
-export function RecordarEnlaceReporte() {
-  const { pathname, search } = useLocation()
-  useEffect(() => {
-    if (pathname !== '/admin/reportes' || !search) return
-    try {
-      sessionStorage.setItem(CLAVE_ENLACE, JSON.stringify({ a: `${pathname}${search}`, t: Date.now() }))
-    } catch {
-      // sin almacenamiento: se entra a la pantalla de inicio
-    }
-  }, [pathname, search])
-  return null
-}
-
-/** En la pantalla de inicio del administrador: si venía de un enlace de reporte, lo abre. */
-export function IrAlEnlacePendiente() {
-  const navigate = useNavigate()
-  useEffect(() => {
-    let destino: string | null = null
-    try {
-      const guardado = sessionStorage.getItem(CLAVE_ENLACE)
-      sessionStorage.removeItem(CLAVE_ENLACE)
-      const o = guardado ? (JSON.parse(guardado) as { a?: unknown; t?: unknown }) : null
-      if (o && typeof o.a === 'string' && o.a.startsWith('/admin/reportes?') && typeof o.t === 'number' && Date.now() - o.t < VIGENCIA_ENLACE) {
-        destino = o.a
-      }
-    } catch {
-      // nada que abrir
-    }
-    if (destino) navigate(destino, { replace: true })
-  }, [navigate])
-  return null
 }
 
 /**

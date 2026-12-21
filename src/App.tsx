@@ -1,35 +1,39 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
-import type { ReactElement } from 'react'
+import { lazy, type ReactElement } from 'react'
 import { useSesion } from './cliente/sesion'
 import { inicioDe, puede, veAdministracion, type Permiso } from './shared/permisos'
 import { Cargando } from './components/Estado'
-import Layout from './components/Layout'
+import Layout, { RecordarEnlaceReporte } from './components/Layout'
 import Login from './pages/Login'
 import CambiarClave from './pages/CambiarClave'
-import Configuracion from './pages/Configuracion'
-import InicioSector from './pages/sector/Inicio'
-import Produccion from './pages/sector/Produccion'
-import Depositos from './pages/Depositos'
-import Salida from './pages/sector/Salida'
-import Envio from './pages/sector/Envio'
-import Historial from './pages/sector/Historial'
-import Maquinas from './pages/sector/Maquinas'
-import LimpiezaPage from './pages/sector/Limpieza'
-import Lotes from './pages/sector/Lotes'
-import Trazabilidad from './pages/sector/Trazabilidad'
-import Resumen from './pages/admin/Resumen'
-import Usuarios from './pages/admin/Usuarios'
-import Catalogos from './pages/admin/Catalogos'
-import Mantenimiento from './pages/admin/Mantenimiento'
-import { PaginaProductos } from './pages/admin/Productos'
-import Registros from './pages/admin/Registros'
-import Controles from './pages/admin/Controles'
-import Reportes, { RecordarEnlaceReporte } from './pages/admin/Reportes'
-import Datos from './pages/admin/Datos'
-import Caja from './pages/caja/Caja'
-import StockCaja from './pages/caja/StockCaja'
-import Finanzas from './pages/finanzas/Finanzas'
-import Compras, { NuevaCompra, PaginaCuentaProveedor, PaginaProveedores } from './pages/compras/Compras'
+
+const Configuracion = lazy(() => import('./pages/Configuracion'))
+const InicioSector = lazy(() => import('./pages/sector/Inicio'))
+const Produccion = lazy(() => import('./pages/sector/Produccion'))
+const Depositos = lazy(() => import('./pages/Depositos'))
+const Salida = lazy(() => import('./pages/sector/Salida'))
+const Envio = lazy(() => import('./pages/sector/Envio'))
+const Historial = lazy(() => import('./pages/sector/Historial'))
+const Maquinas = lazy(() => import('./pages/sector/Maquinas'))
+const LimpiezaPage = lazy(() => import('./pages/sector/Limpieza'))
+const Lotes = lazy(() => import('./pages/sector/Lotes'))
+const Trazabilidad = lazy(() => import('./pages/sector/Trazabilidad'))
+const Resumen = lazy(() => import('./pages/admin/Resumen'))
+const Usuarios = lazy(() => import('./pages/admin/Usuarios'))
+const Catalogos = lazy(() => import('./pages/admin/Catalogos'))
+const Mantenimiento = lazy(() => import('./pages/admin/Mantenimiento'))
+const PaginaProductos = lazy(() => import('./pages/admin/Productos').then((m) => ({ default: m.PaginaProductos })))
+const Registros = lazy(() => import('./pages/admin/Registros'))
+const Controles = lazy(() => import('./pages/admin/Controles'))
+const Reportes = lazy(() => import('./pages/admin/Reportes'))
+const Datos = lazy(() => import('./pages/admin/Datos'))
+const Caja = lazy(() => import('./pages/caja/Caja'))
+const StockCaja = lazy(() => import('./pages/caja/StockCaja'))
+const Finanzas = lazy(() => import('./pages/finanzas/Finanzas'))
+const Compras = lazy(() => import('./pages/compras/Compras'))
+const NuevaCompra = lazy(() => import('./pages/compras/Compras').then((m) => ({ default: m.NuevaCompra })))
+const PaginaCuentaProveedor = lazy(() => import('./pages/compras/Compras').then((m) => ({ default: m.PaginaCuentaProveedor })))
+const PaginaProveedores = lazy(() => import('./pages/compras/Compras').then((m) => ({ default: m.PaginaProveedores })))
 
 export default function App() {
   const { usuario, cargando } = useSesion()
