@@ -54,3 +54,11 @@ jobs:
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "Demo main ${GITHUB_SHA::7}"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages
+      # Los cachés creados por un PR no son visibles para otros PR. El de dev sí.
+      - name: Guardar el estado de TypeScript de dev para los próximos PR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && hashFiles('dist/dev/index.html') != ''
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dev-src/tsconfig.tsbuildinfo
+          key: tsc-v1-${{ runner.os }}-${{ hashFiles('dev-src/package-lock.json', 'dev-src/tsconfig.json') }}-${{ github.sha }}
