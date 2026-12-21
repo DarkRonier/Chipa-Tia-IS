@@ -1,4 +1,4 @@
-// Frente (Mati, 20/12): a la derecha de la venta en curso, las últimas ventas de la caja. Todas se pueden imprimir (no es
+// Frente (Mati, 20/12): las últimas ventas de la caja. Todas se pueden imprimir (no es
 // obligatorio). La última se anula durante 5 minutos o hasta que se haga otra venta; el servidor vuelve a controlarlo.
 import { useEffect, useState } from 'react'
 import { post } from '../../cliente/api'
@@ -21,8 +21,9 @@ export function restoParaAnular(hasta: string, ahora = Date.now()) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-export default function RecientesFrente({ punto, imprimir, ocupado, error }: {
+export default function RecientesFrente({ punto, imprimir, ocupado, error, recuperada }: {
   punto: PuntoCaja
+  recuperada: { cantidad: number; total: number; revisarDescuento: boolean; descartar: () => void } | null
   imprimir: (ruta: string) => void
   ocupado: boolean
   error: string | null
@@ -46,6 +47,19 @@ export default function RecientesFrente({ punto, imprimir, ocupado, error }: {
   return (
     <section className="tarjeta frente-recientes" aria-label="Facturas recientes">
       <h2>Facturas recientes</h2>
+      {recuperada && (
+        <div className="frente-recuperada">
+          <div role="status">
+            <strong>Venta recuperada sin cobrar</strong>
+            <div className="frente-par">
+              <span>{recuperada.cantidad} {recuperada.cantidad === 1 ? 'producto' : 'productos'}</span>
+              <strong>{gs(recuperada.total)}</strong>
+            </div>
+            {recuperada.revisarDescuento && <span>Volvé a elegir el descuento en porcentaje antes de cobrar.</span>}
+          </div>
+          <button type="button" className="btn-discreto" onClick={recuperada.descartar}>Descartar venta</button>
+        </div>
+      )}
       <Aviso>{error ?? anular.error}</Aviso>
       <ConDatos consulta={ventas}>
         {(lista) => !lista.length ? <p className="suave">Sin ventas en esta caja.</p> : (
