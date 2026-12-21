@@ -16,12 +16,12 @@ import '../../styles/produccion.css'
 export function CatalogoFrente({ productos, carrito, agregar }: {
   productos: ProductoVenta[]
   carrito: Map<string, number>
-  agregar: (id: string) => void
+  agregar: (producto: ProductoVenta) => void
 }) {
   const categorias = useCategorias()
   const [mostrarSinStock, setMostrarSinStock] = useState(false)
   // La caja admite vender algo que ya se entregó pero aún no se cargó en stock.
-  const disponibles = productos.filter((p) => p.sinStock || p.stock > 0)
+  const disponibles = productos.filter((p) => p.porKilo || p.sinStock || p.stock > 0)
   const lista = mostrarSinStock ? productos : disponibles
   const activas = categorias.lista.filter((c) => c.activo)
   const ids = new Set(activas.map((c) => c.id))
@@ -33,9 +33,9 @@ export function CatalogoFrente({ productos, carrito, agregar }: {
       <ConDatos consulta={categorias}>{() => (
         !visibles.length ? <p className="prod-tabla-nota">No hay productos con stock en esta caja.</p> : (
           <SelectorProductos conPortadas categorias={activas.filter((c) => usadas.has(c.id) || (c.sistema && usadas.has(null)))}
-            productos={visibles} elegir={(p) => agregar(p.id)} buscarGlobal={buscarEnCaja}
+            productos={visibles} elegir={agregar} buscarGlobal={buscarEnCaja}
             marca={(id) => carrito.has(id) ? `× ${carrito.get(id)}` : null}
-            detalle={(p) => p.sinStock ? '' : quedan(p) > 0 ? `Quedan ${miles(quedan(p))}` : 'Sin stock cargado'} />
+            detalle={(p) => p.porKilo ? 'Por kilo' : p.sinStock ? '' : quedan(p) > 0 ? `Quedan ${miles(quedan(p))}` : 'Sin stock cargado'} />
         )
       )}</ConDatos>
       {disponibles.length < productos.length && (

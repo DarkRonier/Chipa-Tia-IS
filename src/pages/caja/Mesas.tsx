@@ -99,15 +99,17 @@ export function PesarPlato({ config, alAgregar, enviando, texto = 'Agregar plato
   }
   return (
     <form className="pesar" onSubmit={(e) => void enviar(e)}>
-      <div className="tipos-kilo" role="group" aria-label="Qué se pesa">
-        {tipos.map((p) => (
-          <button key={p.id} type="button" className={`tipo-kilo${p.id === elegido.id ? ' activo' : ''}`} aria-pressed={p.id === elegido.id}
-            disabled={p.precioKilo === null} onClick={() => elegir(p)}>
-            <strong>{p.nombre}</strong>
-            <span className="chico">{p.precioKilo === null ? 'Sin precio' : `${gs(p.precioKilo)} el kilo`}</span>
-          </button>
-        ))}
-      </div>
+      {tipos.length > 1 && (
+        <div className="tipos-kilo" role="group" aria-label="Qué se pesa">
+          {tipos.map((p) => (
+            <button key={p.id} type="button" className={`tipo-kilo${p.id === elegido.id ? ' activo' : ''}`} aria-pressed={p.id === elegido.id}
+              disabled={p.precioKilo === null} onClick={() => elegir(p)}>
+              <strong>{p.nombre}</strong>
+              <span className="chico">{p.precioKilo === null ? 'Sin precio' : `${gs(p.precioKilo)} el kilo`}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <label className="campo">
         <span>Peso de {elegido.nombre}</span>
         <input ref={campo} inputMode="decimal" autoComplete="off" placeholder="Ej.: 452 o 0,452" value={peso} onChange={(e) => setPeso(e.target.value)} />
@@ -167,7 +169,7 @@ function Tablero({ soloCobrar }: { soloCobrar: boolean }) {
       <ConDatos consulta={mesas}>
         {() => !lista.length ? (
           <p className="suave">
-            Todavía no hay mesas cargadas.{opera && ' Pedile al administrador que las cargue. Mientras tanto, cobrá en «Venta rápida».'}
+            Todavía no hay mesas cargadas.{opera && ' Pedile al administrador que las cargue. Mientras tanto, cobrá en «Vender».'}
           </p>
         ) : (
           <div className={`tablero-mesas${mesa ? ' con-mesa' : ''}`}>

@@ -103,6 +103,22 @@ describe('caja, ventas y facturación', () => {
     expect(encontrados.body).toMatchObject([cliente])
   })
 
+  it('Comedor registra y busca clientes y ve las cinco facturas recientes de su propio punto', async () => {
+    const { pedir, entrar, frente } = await cajas()
+    const comedor = await entrar('comedor')
+    await pedir(comedor, 'POST', '/caja/abrir', { fondoInicial: 0 })
+    const cliente = { nombre: 'Ana Gómez', ruc: '003.456-7' }
+    expect((await pedir(comedor, 'POST', '/ventas/clientes/nuevo', cliente)).status).toBe(200)
+    const buscar = { buscar: 'Gomez 0034567' }
+    expect((await pedir(comedor, 'POST', '/ventas/clientes', buscar)).body).toMatchObject([cliente])
+    expect((await pedir(frente, 'POST', '/ventas/clientes', buscar)).body).toEqual([])
+    expect((await pedir(comedor, 'POST', '/ventas/clientes?punto=frente', buscar)).status).toBe(403)
+    const ids = []
+    for (let i = 0; i < 6; i++) ids.push((await pedir<Venta>(comedor, 'POST', '/ventas', unaChipa)).body.id)
+    const recientes = (await pedir<Venta[]>(comedor, 'GET', '/ventas')).body
+    expect(recientes.map((v) => v.id)).toEqual(ids.slice(1).reverse())
+  })
+
   it('muestra las 5 recientes del frente y revierte solo la última propia en plazo (5 o 15 min)', async () => {
     const { pedir, entrar, sql, admin, frente } = await cajas()
     const comedor = await entrar('comedor')
