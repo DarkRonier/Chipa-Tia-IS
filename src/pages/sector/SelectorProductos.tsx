@@ -1,15 +1,16 @@
 import { useState, type ReactNode } from 'react'
 import type { Categoria, Producto } from '../../shared/tipos'
 import BotonIcono from '../../components/BotonIcono'
-import ImagenProducto from '../../components/ImagenProducto'
+import ImagenProducto, { PortadaCategoria } from '../../components/ImagenProducto'
 import { Icono } from '../../components/Iconos'
 import { normalizar } from '../../components/Buscador'
 
 export type ProductoSelector = Pick<Producto, 'id' | 'nombre' | 'imagen' | 'codigo' | 'categoriaId'>
 
 /** Mismo selector en producción, salidas y caja del frente. Solo ENTRA permite elegir lotes de insumos. */
-export default function SelectorProductos<T extends ProductoSelector>({ categorias, productos, elegir, marca, detalle, bloqueado, lotes, buscarGlobal }: {
+export default function SelectorProductos<T extends ProductoSelector>({ categorias, productos, elegir, marca, detalle, bloqueado, lotes, buscarGlobal, conPortadas }: {
   categorias: Categoria[]
+  conPortadas?: boolean
   productos: T[]
   elegir: (p: T) => void
   marca: (id: string) => string | null
@@ -44,6 +45,7 @@ export default function SelectorProductos<T extends ProductoSelector>({ categori
             const n = esLote ? lotes.cantidad : enCategoria(c.id).length
             return (
               <button key={c.id} type="button" className="prod-cuadro prod-categoria" onClick={() => { setCategoria(c.id); setBuscar('') }}>
+                {conPortadas && <span className="prod-portada" aria-hidden="true"><PortadaCategoria categoria={c} /></span>}
                 <strong>{c.nombre}</strong>
                 <span className="suave chico">{n} {esLote ? 'lote' : 'producto'}{n !== 1 && 's'}</span>
               </button>

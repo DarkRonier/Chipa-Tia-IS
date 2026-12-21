@@ -31,14 +31,22 @@
 .contenido:has(.pos-frente) { max-width: none; padding-bottom: 1rem; }
 .pos-frente { grid-template-columns: minmax(0, 1fr); }
 .pos-frente .pos-productos, .pos-frente .pos-carrito { min-width: 0; }
-.frente-selector .prod-cuadros { grid-template-columns: repeat(auto-fill, minmax(min(100px, 100%), 1fr)); gap: 0.65rem; }
-.frente-selector .prod-cuadro { align-content: start; }
-.frente-selector .prod-categoria { align-content: center; }
+/* El ancho real del selector cambia al plegar el menú. Tanto en categorías como en productos, hasta cuatro por fila. */
+.frente-selector .prod-selector-cuerpo { container: selector-frente / inline-size; max-height: 58dvh; }
+.frente-selector .prod-cuadros { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; }
+@container selector-frente (min-width: 22rem) {
+  .frente-selector .prod-cuadros { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container selector-frente (min-width: 30rem) {
+  .frente-selector .prod-cuadros { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.frente-selector .prod-cuadro { grid-template-columns: minmax(0, 1fr); align-content: start; overflow-wrap: anywhere; }
 .frente-selector .prod-cuadro:hover { border-color: var(--acento); }
-.frente-selector .img-producto { max-width: 100px; }
-.frente-selector .prod-cuadro-nombre { font-size: 0.95rem; font-weight: 600; }
+.frente-selector .prod-portada { width: 100%; }
+.frente-selector .prod-cuadro .img-producto { margin-inline: auto; max-width: clamp(88px, 21cqi, 160px); }
+.frente-selector .prod-cuadro-nombre { font-size: clamp(0.95rem, 2.4cqi, 1.1rem); font-weight: 600; }
+.frente-selector .prod-cuadro .chico { font-size: clamp(0.82rem, 2.1cqi, 0.95rem); }
 .frente-selector .prod-cuadro .chico:empty { display: none; }
-.frente-selector .prod-selector-cuerpo { max-height: 58dvh; }
 .frente-selector .frente-stock { padding: 0.65rem 0.9rem; border-top: 1px solid var(--borde); margin: 0; }
 .frente-par { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; overflow-wrap: anywhere; }
 .pos-frente .pos-carrito { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr auto; gap: 0; box-shadow: none; font-variant-numeric: tabular-nums; }

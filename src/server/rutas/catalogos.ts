@@ -279,44 +279,48 @@ rutasCatalogos.patch('/productos/:id', editaProductos, async (c) => {
   return c.json<Producto>(despues)
 })
 
-// ---------- Foto del producto (Mati, 2026-12-18) ----------
+// ---------- Fotos de productos y portadas de categorías ----------
 
-// La pone quien edita productos (administrador, supervisor); la ven todos los que ven productos. Se achica en el
-// navegador (ver cliente/foto.ts). Cada foto nueva tiene su propia clave: la anterior queda sin usar.
-rutasCatalogos.put('/productos/:id/imagen', editaProductos, async (c) => {
+// Cada foto nueva tiene su propia clave. Las rutas controlan los permisos por separado.
+async function cambiarImagen(c: Context<Entorno>, tabla: 'productos' | 'categorias', antes: { id: string; imagen_clave: string | null }, accion: 'poner' | 'quitar') {
   const db = c.env.DB
-  const antes = await leerProducto(db, c.req.param('id'))
-  const foto = fotoDelPedido((await cuerpo(c)).foto)
-  if (!foto) throw invalido('Elegí una foto.')
-  const clave = `fotos/productos/${antes.id}-${nuevoId()}.${foto.extension}`
-  await guardarArchivo(c.env, clave, foto.datos, foto.tipo)
+  let clave: string | null = null
+  if (accion === 'poner') {
+    const foto = fotoDelPedido((await cuerpo(c)).foto)
+    if (!foto) throw invalido('Elegí una foto.')
+    clave = `fotos/${tabla}/${antes.id}-${nuevoId()}.${foto.extension}`
+    await guardarArchivo(c.env, clave, foto.datos, foto.tipo)
+  } else if (!antes.imagen_clave) return null
   await db.batch([
-    sentencia(db, 'UPDATE productos SET imagen_clave = ? WHERE id = ?', clave, antes.id),
-    sentenciaAuditoria(db, { tabla: 'productos', registroId: antes.id, accion: 'editar', usuarioId: c.get('usuario').id,
-      antes: { imagen: antes.imagen_clave ? 'con foto' : 'sin foto' }, despues: { imagen: 'foto nueva' } }),
+    sentencia(db, `UPDATE ${tabla} SET imagen_clave = ? WHERE id = ?`, clave, antes.id),
+    sentenciaAuditoria(db, { tabla, registroId: antes.id, accion: 'editar', usuarioId: c.get('usuario').id,
+      antes: { imagen: antes.imagen_clave ? 'con foto' : 'sin foto' }, despues: { imagen: clave ? 'foto nueva' : 'sin foto' } }),
   ])
+  return clave
+}
+
+async function verImagen(c: Context<Entorno>, clave: string | null, sinFoto: string) {
+  if (!clave) throw noEncontrado(sinFoto)
+  const archivo = await leerArchivo(c.env, clave)
+  if (!archivo) throw noEncontrado('No se encontró la foto.')
+  return c.json({ dataUrl: aDataUrl(archivo.datos, archivo.tipo) })
+}
+
+rutasCatalogos.put('/productos/:id/imagen', editaProductos, async (c) => {
+  const antes = await leerProducto(c.env.DB, c.req.param('id'))
+  const clave = await cambiarImagen(c, 'productos', antes, 'poner')
   return c.json<Producto>(aProducto({ ...antes, imagen_clave: clave }))
 })
 
 rutasCatalogos.delete('/productos/:id/imagen', editaProductos, async (c) => {
-  const db = c.env.DB
-  const antes = await leerProducto(db, c.req.param('id'))
-  if (antes.imagen_clave) {
-    await db.batch([
-      sentencia(db, 'UPDATE productos SET imagen_clave = NULL WHERE id = ?', antes.id),
-      sentenciaAuditoria(db, { tabla: 'productos', registroId: antes.id, accion: 'editar', usuarioId: c.get('usuario').id,
-        antes: { imagen: 'con foto' }, despues: { imagen: 'sin foto' } }),
-    ])
-  }
+  const antes = await leerProducto(c.env.DB, c.req.param('id'))
+  await cambiarImagen(c, 'productos', antes, 'quitar')
   return c.json<Producto>(aProducto({ ...antes, imagen_clave: null }))
 })
 
 rutasCatalogos.get('/productos/:id/imagen', async (c) => {
   const f = await leerProducto(c.env.DB, c.req.param('id'))
-  if (!f.imagen_clave) throw noEncontrado('Este producto no tiene foto.')
-  const archivo = await leerArchivo(c.env, f.imagen_clave)
-  if (!archivo) throw noEncontrado('No se encontró la foto.')
-  return c.json({ dataUrl: aDataUrl(archivo.datos, archivo.tipo) })
+  return verImagen(c, f.imagen_clave, 'Este producto no tiene foto.')
 })
 
 // ---------- Máquinas (B02) ----------
@@ -829,17 +833,17 @@ rutasCatalogos.delete('/depositos/:id', soloAdmin, soloDev, async (c) => {
 // ---------- Categorías de productos (M10) ----------
 // Agrupan productos para las compras: el administrador elige qué sectores pueden comprar cada categoría.
 
-interface FilaCategoria { id: string; nombre: string; activo: number; sistema: number }
+interface FilaCategoria { id: string; nombre: string; activo: number; sistema: number; imagen_clave: string | null }
 
 async function leerCategorias(db: BaseD1, todos: boolean): Promise<Categoria[]> {
   const filas = await todas<FilaCategoria>(
-    db, `SELECT id, nombre, activo, sistema FROM categorias ${todos ? '' : 'WHERE activo = 1'} ORDER BY orden, nombre`,
+    db, `SELECT id, nombre, activo, sistema, imagen_clave FROM categorias ${todos ? '' : 'WHERE activo = 1'} ORDER BY orden, nombre`,
   )
   const sectores = await todas<{ categoria_id: string; sector: SectorId }>(
     db, 'SELECT x.categoria_id, x.sector FROM categorias_sectores x JOIN sectores s ON s.id = x.sector ORDER BY s.orden',
   )
   return filas.map((f) => ({
-    id: f.id, nombre: f.nombre, activo: !!f.activo, sistema: !!f.sistema,
+    id: f.id, nombre: f.nombre, activo: !!f.activo, sistema: !!f.sistema, imagen: f.imagen_clave,
     sectores: sectores.filter((x) => x.categoria_id === f.id).map((x) => x.sector),
   }))
 }
@@ -858,7 +862,7 @@ const sentenciasCategoriaSectores = (db: BaseD1, id: string, sectores: SectorId[
 ]
 
 async function categoriaSinRepetir(db: BaseD1, nombre: string, propio: string | null) {
-  sinRepetir(await todas<FilaCategoria>(db, 'SELECT id, nombre, activo, sistema FROM categorias'), nombre, propio, 'una categoría')
+  sinRepetir(await todas<Pick<FilaCategoria, 'id' | 'nombre' | 'activo'>>(db, 'SELECT id, nombre, activo FROM categorias'), nombre, propio, 'una categoría')
 }
 
 rutasCatalogos.get('/categorias', async (c) => {
@@ -871,7 +875,7 @@ rutasCatalogos.post('/categorias', soloAdmin, async (c) => {
   const nombre = texto(b.nombre, 'el nombre de la categoría', { max: 60 })
   await categoriaSinRepetir(db, nombre, null)
   const sectores = sectoresCategoria(b.sectores)
-  const nueva: Categoria = { id: nuevoId(), nombre, activo: true, sectores, sistema: false }
+  const nueva: Categoria = { id: nuevoId(), nombre, activo: true, sectores, sistema: false, imagen: null }
   await db.batch([
     sentencia(db, 'INSERT INTO categorias (id, nombre, activo, orden) VALUES (?, ?, 1, (SELECT COALESCE(MAX(orden), -1) + 1 FROM categorias WHERE sistema = 0))', nueva.id, nombre),
     ...sentenciasCategoriaSectores(db, nueva.id, sectores),
@@ -904,4 +908,25 @@ rutasCatalogos.patch('/categorias/:id', soloAdmin, async (c) => {
     }),
   ])
   return c.json<Categoria>(despues)
+})
+
+async function portadaCategoria(db: BaseD1, id: string) {
+  const fila = await una<Pick<FilaCategoria, 'id' | 'imagen_clave'>>(db, 'SELECT id, imagen_clave FROM categorias WHERE id = ?', id)
+  if (!fila) throw noEncontrado('No se encontró esa categoría.')
+  return fila
+}
+
+rutasCatalogos.put('/categorias/:id/imagen', soloAdmin, async (c) => {
+  const antes = await portadaCategoria(c.env.DB, c.req.param('id'))
+  return c.json({ imagen: await cambiarImagen(c, 'categorias', antes, 'poner') })
+})
+
+rutasCatalogos.delete('/categorias/:id/imagen', soloAdmin, async (c) => {
+  const antes = await portadaCategoria(c.env.DB, c.req.param('id'))
+  return c.json({ imagen: await cambiarImagen(c, 'categorias', antes, 'quitar') })
+})
+
+rutasCatalogos.get('/categorias/:id/imagen', async (c) => {
+  const fila = await portadaCategoria(c.env.DB, c.req.param('id'))
+  return verImagen(c, fila.imagen_clave, 'Esta categoría no tiene portada.')
 })

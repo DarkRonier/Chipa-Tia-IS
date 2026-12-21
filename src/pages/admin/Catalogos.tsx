@@ -4,13 +4,18 @@
 // Nada se borra: se desactiva y el historial lo sigue mostrando.
 import { useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
-import { patch, post } from '../../cliente/api'
+import { api, patch, post, put } from '../../cliente/api'
 import { useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
+import { achicarFoto } from '../../cliente/foto'
+import BotonIcono from '../../components/BotonIcono'
 import { Aviso, ConDatos } from '../../components/Estado'
+import { PortadaCategoria, SinFoto } from '../../components/ImagenProducto'
+import Modal from '../../components/Modal'
 import type { Categoria, Sector, SectorId } from '../../shared/tipos'
 import { FilaEditable, FormAlta, ListaConInactivos, SectoresCheck } from './piezasCatalogo'
 import '../../styles/catalogos.css'
+import '../../styles/controles.css'
 
 /** Enlaces viejos (?ver=…) de cuando todo estaba en pestañas de Catálogos: llevan a la pantalla nueva. */
 const MUDADAS: Record<string, string> = {
@@ -42,6 +47,7 @@ export default function Catalogos() {
 
 function Categorias({ sectores }: { sectores: Sector[] }) {
   const c = useConsulta<Categoria[]>('/categorias', { todos: true })
+  const [portada, setPortada] = useState<Categoria | null>(null)
   const [nombre, setNombre] = useState('')
   const [elegidos, setElegidos] = useState<SectorId[]>([])
   const [ok, setOk] = useState<string | null>(null)
@@ -72,6 +78,8 @@ function Categorias({ sectores }: { sectores: Sector[] }) {
               <FilaEditable
                 key={k.id}
                 titulo={k.nombre}
+                prefijo={<span className="cat-miniatura" aria-hidden="true"><PortadaCategoria categoria={k} /></span>}
+                accionExtra={<BotonIcono icono="foto" texto={`Portada de ${k.nombre}`} palabra="Portada" onClick={() => setPortada(k)} />}
                 detalle={<>{k.sectores.length ? `Compran: ${nombres(k.sectores)}` : 'Ningún sector la compra (solo supervisor y admin)'}{k.sistema && <span className="etiqueta">Para los que no entran en otra</span>}</>}
                 activo={k.activo}
                 campos={[{ clave: 'nombre', etiqueta: 'Nombre', valor: k.nombre, max: 60 }]}
@@ -83,6 +91,7 @@ function Categorias({ sectores }: { sectores: Sector[] }) {
           />
         )}
       </ConDatos>
+      {portada && <EditarPortada categoria={portada} alCerrar={() => setPortada(null)} />}
       <FormAlta titulo="Nueva categoría" enviando={crear.enviando} error={crear.error} ok={ok} alEnviar={() => void agregar()}>
         <label className="campo">
           <span>Nombre</span>
@@ -94,6 +103,60 @@ function Categorias({ sectores }: { sectores: Sector[] }) {
         </div>
       </FormAlta>
     </>
+  )
+}
+
+function EditarPortada({ categoria, alCerrar }: { categoria: Categoria; alCerrar: () => void }) {
+  const ruta = `/categorias/${categoria.id}/imagen`
+  // undefined conserva la portada actual; null vuelve a las iniciales al guardar.
+  const [foto, setFoto] = useState<string | null>()
+  const [preparando, setPreparando] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const guardar = useAccion((nueva: string | null) => nueva ? put(ruta, { foto: nueva }) : api(ruta, { metodo: 'DELETE' }))
+  const ocupado = preparando || guardar.enviando
+  const conFoto = foto === undefined ? !!categoria.imagen : !!foto
+  const elegir = async (archivo: File) => {
+    guardar.limpiarError()
+    setError(null)
+    setPreparando(true)
+    try {
+      setFoto(await achicarFoto(archivo, { ladoMaximo: 480, calidad: 0.7 }))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo leer la foto. Probá con otra.')
+    } finally {
+      setPreparando(false)
+    }
+  }
+  const confirmar = async () => {
+    if (!ocupado && foto !== undefined && await guardar.ejecutar(foto)) alCerrar()
+  }
+  return (
+    <Modal titulo={`Portada de ${categoria.nombre}`} alCerrar={() => { if (!guardar.enviando) alCerrar() }} mostrarCerrar={!guardar.enviando}>
+      <div className="cat-portada">
+        <div className="cat-portada-vista">
+          {foto === undefined ? <PortadaCategoria categoria={categoria} />
+            : foto ? <img className="img-producto" src={foto} alt={`Nueva portada de ${categoria.nombre}`} />
+              : <SinFoto nombre={categoria.nombre} />}
+          <div className="cat-portada-opciones">
+            <label className="btn-secundario ctl-archivo">
+              {preparando ? 'Preparando…' : conFoto ? 'Cambiar foto' : 'Elegir foto'}
+              <input type="file" className="ctl-oculto" accept="image/*" disabled={ocupado}
+                onChange={(e) => { const archivo = e.target.files?.[0]; e.target.value = ''; if (archivo) void elegir(archivo) }} />
+            </label>
+            {conFoto && <button type="button" className="btn-discreto rojo" disabled={ocupado}
+              onClick={() => { setFoto(categoria.imagen ? null : undefined); setError(null); guardar.limpiarError() }}>Quitar foto</button>}
+          </div>
+        </div>
+        <p className="suave">La portada se ve en Caja. Si no elegís una foto, se muestran las iniciales.</p>
+        <Aviso>{error ?? guardar.error}</Aviso>
+        <div className="botones-par">
+          <button type="button" className="btn-secundario" disabled={guardar.enviando} onClick={alCerrar}>Cancelar</button>
+          <button type="button" className="btn-primario" disabled={ocupado || foto === undefined || !!error} onClick={() => void confirmar()}>
+            {guardar.enviando ? 'Guardando…' : 'Guardar'}
+          </button>
+        </div>
+      </div>
+    </Modal>
   )
 }
 

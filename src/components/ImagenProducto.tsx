@@ -23,8 +23,18 @@ export function SinFoto({ nombre }: { nombre: string }) {
   )
 }
 
-export default function ImagenProducto({ id, nombre, imagen }: { id: string; nombre: string; imagen: string | null }) {
-  const { dataUrl } = useFoto(imagen ? `/productos/${id}/imagen?v=${encodeURIComponent(imagen)}` : null)
+type Imagen = { id: string; nombre: string; imagen: string | null }
+
+export function PortadaCategoria({ categoria }: { categoria: Imagen }) {
+  return <ImagenCatalogo {...categoria} tipo="categorias" />
+}
+
+export default function ImagenProducto(props: Imagen) {
+  return <ImagenCatalogo {...props} tipo="productos" />
+}
+
+function ImagenCatalogo({ id, nombre, imagen, tipo }: Imagen & { tipo: 'categorias' | 'productos' }) {
+  const { dataUrl } = useFoto(imagen ? `/${tipo}/${id}/imagen?v=${encodeURIComponent(imagen)}` : null)
   if (!imagen || !dataUrl) return <SinFoto nombre={nombre} />
   return <img className="img-producto" src={dataUrl} alt={nombre} loading="lazy" />
 }

@@ -372,7 +372,10 @@ los importes de la compra, las anulaciones de stock y los vencimientos de los lo
 
 | Método | Ruta | Cuerpo / consulta | Respuesta |
 |---|---|---|---|
-| GET | `/categorias` | `?todos` (admin/supervisor) | `Categoria[]` |
+| GET | `/categorias` | `?todos` (admin/supervisor) | `Categoria[]` con `imagen` (clave de la portada o `null` para usar iniciales) |
+| GET | `/categorias/:id/imagen` | con sesión | `{ dataUrl }` o 404 si no hay portada |
+| PUT | `/categorias/:id/imagen` | `{ foto }` (data URL JPEG, PNG o WebP, hasta 1,5 MB) · admin y dev | `{ imagen }` con la nueva clave |
+| DELETE | `/categorias/:id/imagen` | admin y dev | `{ imagen: null }` |
 | POST | `/categorias` | `{ nombre, sectores?: SectorId[] }` · admin | `Categoria` |
 | PATCH | `/categorias/:id` | `{ nombre?, activo?, sectores? }` · admin | `Categoria` |
 | PATCH | `/productos/:id` | `{ categoriaId: string \| null, codigo?: string }` (además de lo de B01; `codigo` opcional, para buscar) · admin | `Producto` |
