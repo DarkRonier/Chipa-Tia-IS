@@ -119,7 +119,7 @@ describe('caja, ventas y facturación', () => {
     expect(recientes.map((v) => v.id)).toEqual(ids.slice(1).reverse())
   })
 
-  it('muestra las 5 recientes del frente y revierte solo la última propia en plazo (5 o 15 min)', async () => {
+  it('muestra las 5 recientes y limita la anulación propia a 5 minutos en Frente y Comedor', async () => {
     const { pedir, entrar, sql, admin, frente } = await cajas()
     const comedor = await entrar('comedor')
     await pedir(admin, 'POST', '/usuarios', {
@@ -137,11 +137,14 @@ describe('caja, ventas y facturación', () => {
     const recientes = (await pedir<Venta[]>(relevo, 'GET', '/ventas')).body
     expect(recientes.map((v) => v.id)).toEqual([ultima.id, ...propias.slice(1).reverse()])
     expect(recientes[0].anulableHasta).toBe('2026-12-20T14:05:00.000Z')
+    const recientesComedor = async () => (await pedir<Venta[]>(comedor, 'GET', '/ventas')).body
+    expect((await recientesComedor())[0].anulableHasta).toBe('2026-12-20T14:05:00.000Z')
     expect((await anular(frente, propias[4])).status).toBe(403)
     expect((await anular(frente, ultima.id)).status).toBe(403)
 
     await pedir(relevo, 'POST', `/ventas/${ultima.id}/factura`)
     vi.setSystemTime(new Date('2026-12-20T14:05:00Z'))
+    expect((await anular(comedor, otraCaja.id)).body.anulada).toBe(true)
     expect((await anular(relevo, ultima.id)).body).toMatchObject({ anulada: true, factura: { anulada: true } })
     expect(await sql('SELECT cantidad FROM movimientos WHERE venta_id = ? ORDER BY cantidad', ultima.id))
       .toEqual([{ cantidad: -1 }, { cantidad: 1 }])
@@ -149,14 +152,12 @@ describe('caja, ventas y facturación', () => {
     expect((await anular(frente, propias[4])).status).toBe(403)
 
     const nueva = await vender(frente)
-    vi.setSystemTime(new Date('2026-12-20T14:10:01Z'))
-    expect((await anular(frente, nueva.id)).status).toBe(403)
-
-    vi.setSystemTime(new Date('2026-12-20T14:15:00Z'))
-    expect((await anular(comedor, otraCaja.id)).body.anulada).toBe(true)
     const nuevaComedor = await vender(comedor)
-    vi.setSystemTime(new Date('2026-12-20T14:30:01Z'))
+    vi.setSystemTime(new Date('2026-12-20T14:10:00.001Z'))
+    expect((await anular(frente, nueva.id)).status).toBe(403)
+    expect((await recientesComedor())[0].anulableHasta).toBeNull()
     expect((await anular(comedor, nuevaComedor.id)).status).toBe(403)
+    expect((await anular(admin, nuevaComedor.id)).body.anulada).toBe(true)
   })
 
   it('la vista previa no emite y reimprimir conserva la factura aunque cambie el talonario', async () => {

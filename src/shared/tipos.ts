@@ -1202,8 +1202,8 @@ export interface Venta {
   anuladaEn: string | null
   motivoAnulacion: string | null
   /**
-   * Solo para las cajas, en GET /ventas: hasta cuándo (ISO) pueden anular esta venta ellas mismas (frente: la última de
-   * la caja, 5 minutos; comedor: su última venta, 15). null o ausente: la anula el administrador.
+   * Solo para las cajas, en GET /ventas: hasta cuándo (ISO) pueden anular su última venta (5 minutos).
+   * En Frente debe ser también la última de la caja. null o ausente: la anula el administrador.
    */
   anulableHasta?: string | null
   /** Por qué se hizo el descuento (obligatorio con descuento o venta de Gs. 0). */

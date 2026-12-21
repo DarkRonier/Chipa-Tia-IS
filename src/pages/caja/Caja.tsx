@@ -4,8 +4,8 @@
 // el vendedor y hasta cuándo. Administración ve ventas e historial y configura la factura, pero no vende.
 // Hay varios puntos de venta (Mati, 2026-12-18): Frente, Comedor 1, Comedor 2… (los crea el usuario Dev). Cada uno es
 // una caja con su apertura y su cierre. Los del comedor venden de Venta comedor al precio comedor y tienen además las
-// mesas y el pesaje de los productos por kilo (./Mesas.tsx). Con varias cajas se elige arriba en cuál se está.
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+// mesas (./Mesas.tsx). El peso se carga en el detalle de venta. Con varias cajas se elige arriba en cuál se está.
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router-dom'
 import { ErrorDeApi, post } from '../../cliente/api'
 import { claveBorradorVenta, descuentoFrente, guardarBorradorVenta, leerBorradorVenta, type PlatoVenta } from '../../cliente/borrador-venta'
@@ -25,14 +25,14 @@ import Avisos from '../../components/Avisos'
 import { gs, leerImporte, miles } from '../../shared/dinero'
 import { diaLegible, diaPY, fechaHoraPY } from '../../shared/hora'
 import { MINUTOS_ANULAR_PROPIA } from '../../shared/permisos'
-import { montoPlato, textoPlato, type Mesa, type ProductoKilo } from '../../shared/mesas'
+import { leerPeso, montoPlato, problemaPeso, textoPlato, type Mesa } from '../../shared/mesas'
 import {
   NOMBRE_MEDIO_PAGO, tipoDePunto, type PuntoCaja,
   type Caja as TipoCaja, type CajaSinImportes, type MovimientoCaja, type PedidoVenta, type ProductoVenta, type Usuario, type Venta, type VentaItem,
 } from '../../shared/tipos'
 import { ConfigurarFactura, useFactura } from './Factura'
 import RecientesFrente, { detalleCobro } from './RecientesFrente'
-import TableroMesas, { EnviarAMesa, PesarPlato, SEGUNDOS_REFRESCO_MESAS } from './Mesas'
+import TableroMesas, { EnviarAMesa, SEGUNDOS_REFRESCO_MESAS } from './Mesas'
 import '../../styles/compras.css'
 import '../../styles/caja.css'
 import BotonIcono, { Acciones } from '../../components/BotonIcono'
@@ -263,9 +263,17 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
   })
   const [recuperada, setRecuperada] = useState(borrador !== null)
   const productos = useConsulta<ProductoVenta[]>('/ventas/productos', { punto })
-  const [pesando, setPesando] = useState<ProductoKilo | null>(null)
+  const enfocar = useRef<string | null>(null)
   const [carrito, setCarrito] = useState<Map<string, number>>(() => new Map(borrador?.carrito ?? []))
   const [platos, setPlatos] = useState<PlatoVenta[]>(borrador?.platos ?? [])
+  // Solo al tocar una tarjeta: no robar el foco al recuperar un borrador o mientras se edita.
+  useLayoutEffect(() => {
+    if (!enfocar.current) return
+    const campo = document.getElementById(enfocar.current)
+    enfocar.current = null
+    campo?.focus({ preventScroll: true })
+    campo?.scrollIntoView({ block: 'nearest' })
+  }, [carrito, platos])
   const [revision, setRevision] = useState(0)
   const [facturando, setFacturando] = useState(false)
   const [eligiendoMesa, setEligiendoMesa] = useState(false)
@@ -292,13 +300,22 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
   const factura = useFactura()
 
   const todos = productos.datos ?? []
-  const porId = useMemo(() => new Map(todos.filter((p) => !p.porKilo).map((p) => [p.id, p])), [todos])
-  const { lineas, subtotal, cantidad } = useMemo(() => {
-    const lineas = [...carrito.entries()].map(([id, n]) => ({ p: porId.get(id)!, n })).filter((l) => l.p)
-    const subtotal = lineas.reduce((s, l) => s + l.n * l.p.precio, 0) + platos.reduce((s, x) => s + x.monto, 0)
+  const porId = useMemo(() => new Map(todos.map((p) => [p.id, p])), [todos])
+  const { lineas, pesados, subtotal, cantidad, completo } = useMemo(() => {
+    const lineas = [...carrito.entries()].map(([id, n]) => ({ p: porId.get(id)!, n })).filter((l) => l.p && !l.p.porKilo)
+    const pesados = platos.map((x) => {
+      const p = porId.get(x.productoId)
+      const precio = p?.porKilo ? p.precio : null
+      const error = precio === null && productos.datos ? 'Producto no disponible.' : problemaPeso(x.peso)
+      const gramos = error ? null : leerPeso(x.peso)
+      const monto = gramos !== null && precio !== null ? montoPlato(gramos, precio) : null
+      return { ...x, precio, error, gramos, monto }
+    })
+    const subtotal = lineas.reduce((s, l) => s + l.n * l.p.precio, 0) + pesados.reduce((s, x) => s + (x.monto ?? 0), 0)
     const cantidad = lineas.reduce((s, l) => s + l.n, 0) + platos.length
-    return { lineas, subtotal, cantidad }
-  }, [carrito, platos, porId])
+    const completo = cantidad > 0 && pesados.every((x) => x.monto !== null)
+    return { lineas, pesados, subtotal, cantidad, completo }
+  }, [carrito, platos, porId, productos.datos])
   const descuento = descuentoFrente(subtotal, porcentaje)
   const total = subtotal - descuento
   const cobroFrente = calcularCobroFrente(partes, total)
@@ -309,7 +326,7 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
   const ocupado = vender.enviando || estadoCliente === 'guardando'
   const problema = conCliente && !cliente.nombre.trim() ? 'Cliente sin nombre.' : null
 
-  const puedeConfirmar = cantidad > 0 && !ocupado && estadoCliente === 'listo' && !problema && cobroFrente.valido && (!pideMotivo || !!motivoDescuento.trim())
+  const puedeConfirmar = completo && !ocupado && estadoCliente === 'listo' && !problema && cobroFrente.valido && (!pideMotivo || !!motivoDescuento.trim())
   const abrirCobro = () => { vender.limpiarError(); setEstadoCliente('listo'); setFacturando(true) }
   const modificar = useCallback((id: string, d: number) => {
     setCarrito((c) => {
@@ -326,16 +343,15 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
   }
   const agregar = useCallback((p: ProductoVenta) => {
     setEnviadaA('')
-    if (p.porKilo) setPesando({ id: p.id, nombre: p.nombre, precioKilo: p.precio, iva: p.iva, activo: true })
-    else modificar(p.id, 1)
-  }, [modificar])
-  const agregarPlato = async (p: ProductoKilo, gramos: number) => {
-    if (p.precioKilo === null) return false
-    const plato = { clave: siguientePlato++, productoId: p.id, nombre: p.nombre, gramos, monto: montoPlato(gramos, p.precioKilo) }
-    setPlatos((x) => [...x, plato])
-    setPesando(null)
-    return true
-  }
+    if (p.porKilo) {
+      const clave = siguientePlato++
+      enfocar.current = `peso-${clave}`
+      setPlatos((l) => [...l, { clave, productoId: p.id, nombre: p.nombre, peso: '' }])
+    } else {
+      if (operaMesas) enfocar.current = `cantidad-${p.id}`
+      modificar(p.id, 1)
+    }
+  }, [modificar, operaMesas])
   const limpiar = () => {
     setRecuperada(false)
     setRevision((r) => r + 1)
@@ -351,11 +367,11 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
   }
   const items: PedidoVenta['items'] = [
     ...lineas.map((l) => ({ productoId: l.p.id, cantidad: l.n })),
-    ...platos.map((x) => ({ productoId: x.productoId, pesoGramos: x.gramos })),
+    ...pesados.map((x) => ({ productoId: x.productoId, pesoGramos: x.gramos ?? undefined })),
   ]
-  const botonCobrar = <button type="button" className="btn-primario" disabled={!cantidad} onClick={abrirCobro}>Cobrar</button>
+  const botonCobrar = <button type="button" className="btn-primario" disabled={!completo} onClick={abrirCobro}>Cobrar</button>
   const botonMesa = operaMesas && (
-    <button type="button" className="btn-secundario" disabled={!cantidad} onClick={() => setEligiendoMesa(true)}>Enviar a Mesa</button>
+    <button type="button" className="btn-secundario" disabled={!completo} onClick={() => setEligiendoMesa(true)}>Enviar a Mesa</button>
   )
   const cobrar = async () => {
     if (!puedeConfirmar) return
@@ -418,17 +434,35 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
                   <span>{p.nombre}<br /><span className="suave chico">{gs(p.precio)} c/u</span></span>
                   <span className="cantidad-carrito">
                     <button type="button" aria-label={`Uno menos de ${p.nombre}`} onClick={() => sumar(p.id, -1)}>−</button>
-                    <CantidadFrente nombre={p.nombre} cantidad={n} cambiar={(valor) => sumar(p.id, valor - n)} />
+                    <CantidadFrente id={`cantidad-${p.id}`} nombre={p.nombre} cantidad={n} cambiar={(valor) => sumar(p.id, valor - n)} />
                     <button type="button" aria-label={`Uno más de ${p.nombre}`} onClick={() => sumar(p.id, 1)}>+</button>
                   </span>
                   <strong>{miles(n * p.precio)}</strong>
                 </div>
               ))}
-              {platos.map((x) => (
+              {pesados.map((x) => (
                 <div key={x.clave} className="linea-carrito">
-                  <span>{textoPlato(x.gramos, x.nombre)}<br /><span className="suave chico">plato pesado</span></span>
-                  <button type="button" className="btn-discreto rojo chico" onClick={() => cantidad === 1 ? limpiar() : setPlatos((l) => l.filter((y) => y.clave !== x.clave))}>Quitar</button>
-                  <strong>{miles(x.monto)}</strong>
+                  <span>{x.nombre}<br />
+                    {x.precio !== null && <span className="suave chico">{gs(x.precio)} / kg</span>}
+                    {x.error && <span id={`error-peso-${x.clave}`} className="error-peso chico" role="alert">{x.error}</span>}
+                  </span>
+                  <span className="peso-carrito">
+                    <label>
+                      <input id={`peso-${x.clave}`} inputMode="decimal" autoComplete="off" placeholder="Peso"
+                        aria-label={`Peso de ${x.nombre} en gramos o kilos`} value={x.peso}
+                        aria-invalid={!!x.error} aria-describedby={x.error ? `error-peso-${x.clave}` : undefined}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onChange={(e) => {
+                          const peso = e.currentTarget.value
+                          setPlatos((l) => l.map((y) => y.clave === x.clave ? { ...y, peso } : y))
+                        }}
+                        onKeyDown={(e) => { if (e.key === 'Enter' && x.monto !== null) e.currentTarget.blur() }} />
+                      <span aria-hidden="true">{/[.,]/.test(x.peso) ? 'kg' : 'g'}</span>
+                    </label>
+                    <BotonIcono icono="cancelar" tono="peligro" texto={`Quitar ${x.nombre}`}
+                      onClick={() => cantidad === 1 ? limpiar() : setPlatos((l) => l.filter((y) => y.clave !== x.clave))} />
+                  </span>
+                  <strong>{x.monto === null ? '—' : miles(x.monto)}</strong>
                 </div>
               ))}
             </div>
@@ -450,11 +484,6 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
         <EnviarAMesa punto={punto} items={items} cantidad={cantidad} subtotal={subtotal} descuento={descuento} conCliente={conCliente}
           alCerrar={() => setEligiendoMesa(false)}
           alEnviar={(nombre) => { limpiar(); setEligiendoMesa(false); setEnviadaA(nombre) }} />
-      )}
-      {pesando && (
-        <Modal titulo="Pesar un plato" alCerrar={() => setPesando(null)}>
-          <PesarPlato config={{ productos: [pesando] }} alAgregar={agregarPlato} />
-        </Modal>
       )}
       {facturando && (
         <Modal ancho="grande" titulo="Facturación" alCerrar={() => { if (!ocupado) setFacturando(false) }} mostrarCerrar={!ocupado}>
@@ -488,7 +517,7 @@ function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; oper
           {operaMesas ? (
             <div className="acciones-comedor">
               {botonMesa}
-              <button type="button" className="btn-primario" onClick={abrirCobro}>Cobrar · {gs(total)}</button>
+              <button type="button" className="btn-primario" disabled={!completo} onClick={abrirCobro}>Cobrar · {gs(total)}</button>
             </div>
           ) : (
             <button type="button" className="btn-primario" onClick={abrirCobro}>
@@ -515,7 +544,7 @@ function VentasDeLaCaja({ cajaId, punto }: { cajaId: string; punto: PuntoCaja })
   const [anulando, setAnulando] = useState<string | null>(null)
   const [motivo, setMotivo] = useState('')
   const anular = useAccion((id: string) => post<Venta>(`/ventas/${id}/anular`, { motivo }), 'venta')
-  // Las cajas anulan su última venta durante 15 minutos: el reloj de la pantalla avanza cada 15 s para que el botón y
+  // El reloj de la pantalla avanza cada 15 s para que el botón y
   // el «quedan N min» se actualicen solos (el servidor vuelve a controlar al anular).
   const anulaTodas = puede('ventas.anular')
   const [, actualizar] = useState(0)

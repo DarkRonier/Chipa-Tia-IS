@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { leerBorradorVenta } from '../src/cliente/borrador-venta'
 import { leerPeso, PRODUCTOS_KILO, type CuentaMesa, type Mesa, type ResultadoPagoMesa } from '../src/shared/mesas'
 import type { Caja, CajaSinImportes, ProductoVenta, Venta } from '../src/shared/tipos'
 import { nuevaPrueba } from './ayuda'
@@ -34,6 +35,20 @@ describe('mesas y puntos de venta', () => {
     expect(cierre.body).toMatchObject({ abierta: false, totalVentas: 16_000, diferencia: 0 })
     const primera = await pedir<Caja>(admin, 'GET', '/caja?punto=comedor')
     expect(primera.body).toMatchObject({ abierta: true, totalVentas: 0, esperadoEfectivo: 10_000 })
+  })
+
+  it('recupera el peso en edición, el pendiente y los platos anteriores al cambio de pantalla', () => {
+    const plato = { productoId: ASADOS, nombre: 'Buffet Asados' }
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ carrito: [], platos: [
+      { ...plato, clave: 1, gramos: 452, monto: 49_720 },
+      { ...plato, clave: 2, peso: '' },
+      { ...plato, clave: 3, peso: '0,250' },
+    ] }) })
+    expect(leerBorradorVenta('venta')?.platos).toEqual([
+      { ...plato, clave: 1, peso: '452' },
+      { ...plato, clave: 2, peso: '' },
+      { ...plato, clave: 3, peso: '0,250' },
+    ])
   })
 
   it('el mostrador cobra el peso neto de la balanza sin aplicar otra tara ni descontar stock', async () => {
