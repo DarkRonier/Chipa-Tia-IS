@@ -209,12 +209,23 @@ const conImportes = (c: TipoCaja | CajaSinImportes): c is TipoCaja => 'totales' 
 function CerrarSinContar({ caja, alCerrar, alVolver }: { caja: CajaSinImportes; alCerrar: (c: CajaSinImportes) => void; alVolver: () => void }) {
   const cerrar = useAccion(() => post<CajaSinImportes>(deCaja('/caja/cerrar', caja.punto), {}))
   return (
-    <Modal titulo="Cerrar caja" alCerrar={() => { if (!cerrar.enviando) alVolver() }} mostrarCerrar={!cerrar.enviando}>
-      <p>Se registra la hora del cierre. Para volver a vender hay que abrir la caja de nuevo.</p>
-      <Aviso>{cerrar.error}</Aviso>
-      <div className="fila-acciones">
-        <button type="button" className="btn-primario" disabled={cerrar.enviando} onClick={() => void cerrar.ejecutar().then((r) => r && alCerrar(r))}>Cerrar caja</button>
-        <button type="button" className="btn-secundario" disabled={cerrar.enviando} onClick={alVolver}>Volver</button>
+    <Modal titulo="¿Cerrar caja?" alCerrar={() => { if (!cerrar.enviando) alVolver() }} mostrarCerrar={!cerrar.enviando}>
+      <div className="cierre-vendedor">
+        <div className="cierre-punto">
+          <Icono nombre="caja" tamano={44} />
+          <div>
+            <strong>{caja.puntoNombre}</strong>
+            <div className="suave chico">Apertura: {fechaHoraPY(caja.abiertaEn)}</div>
+          </div>
+        </div>
+        <p>Se guardará la hora de cierre. Para volver a vender, abrí la caja de nuevo.</p>
+        <Aviso>{cerrar.error}</Aviso>
+        <div className="botones-par">
+          <button type="button" className="btn-secundario" disabled={cerrar.enviando} onClick={alVolver}>Cancelar</button>
+          <button type="button" className="btn-primario" disabled={cerrar.enviando} onClick={() => void cerrar.ejecutar().then((r) => r && alCerrar(r))}>
+            {cerrar.enviando ? 'Cerrando…' : 'Cerrar caja'}
+          </button>
+        </div>
       </div>
     </Modal>
   )
@@ -425,11 +436,10 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
 
   return (
     <>
-      {recuperada && cantidad > 0 && (
+      {!frente && recuperada && cantidad > 0 && (
         <div className="tarjeta recuperada">
           <Aviso tipo="ok">
             Recuperamos la venta que quedó sin cobrar ({cantidad} {cantidad === 1 ? 'producto' : 'productos'} · {gs(total)}). Todavía no se cobró: revisala y cobrala, o descartala.
-            {frente && borrador?.descuento && borrador.porcentaje === undefined ? ' Volvé a elegir el descuento en porcentaje antes de cobrar.' : null}
           </Aviso>
           <button type="button" className="btn-secundario" onClick={limpiar}>Descartar esa venta</button>
         </div>
@@ -556,7 +566,12 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
           </>
         )}
       </div>
-      {frente && <RecientesFrente punto={punto} imprimir={(ruta) => void factura.imprimir(ruta)} ocupado={factura.enviando} error={factura.error} />}
+      {frente && (
+        <RecientesFrente punto={punto} imprimir={(ruta) => void factura.imprimir(ruta)} ocupado={factura.enviando} error={factura.error}
+          recuperada={recuperada && cantidad > 0 ? {
+            cantidad, total, descartar: limpiar, revisarDescuento: !!borrador?.descuento && borrador.porcentaje === undefined,
+          } : null} />
+      )}
       </div>
       {cobroFrente && facturando && (
         <Modal ancho="grande" titulo="Facturación" alCerrar={() => { if (!ocupado) setFacturando(false) }} mostrarCerrar={!ocupado}>

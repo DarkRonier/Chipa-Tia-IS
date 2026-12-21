@@ -14,6 +14,19 @@
   .pos-carrito { scroll-margin-top: 0.5rem; }
 }
 
+/* El cierre sin arqueo es una confirmación breve, también en celular. */
+.modal:has(.cierre-vendedor) {
+  width: min(27rem, calc(100vw - 2rem)); height: fit-content; max-height: calc(100dvh - 2rem); margin: auto; border-radius: 16px;
+}
+.modal:has(.cierre-vendedor) .modal-cabeza { border: 0; margin-bottom: 0; padding-bottom: 1rem; }
+.modal:has(.cierre-vendedor) .modal-cerrar { width: 44px; height: 44px; margin-right: -0.5rem; }
+.cierre-vendedor { display: grid; gap: 1rem; }
+.cierre-punto { display: flex; align-items: center; gap: 0.75rem; overflow-wrap: anywhere; }
+.cierre-punto svg { flex: none; padding: 0.55rem; background: var(--marca-claro); color: var(--marca-texto); border-radius: 10px; }
+.cierre-vendedor p { margin: 0; line-height: 1.5; }
+.cierre-vendedor .botones-par { margin: 0.25rem 0 0; gap: 0.75rem; }
+.cierre-vendedor .botones-par > button { min-height: 48px; padding-inline: 0.5rem; }
+
 /* Frente: selector de Producción y detalle con los importes alineados. */
 .contenido:has(.pos-frente) { max-width: none; padding-bottom: 1rem; }
 .pos-frente { grid-template-columns: minmax(0, 1fr); }
@@ -49,9 +62,19 @@
 .frente-pie { display: grid; gap: 0.65rem; padding-top: 0.8rem; border-top: 2px dashed var(--borde); }
 .frente-pie .btn-primario { margin: 0; width: 100%; font-size: 1.15rem; }
 /* Facturas recientes: las últimas ventas de la caja, con imprimir y, en la última, anular mientras dure el plazo. */
-.frente-recientes { min-width: 0; margin: 0; align-content: start; grid-template-columns: minmax(0, 1fr); box-shadow: none; font-variant-numeric: tabular-nums; }
+.frente-recientes {
+  min-width: 0; margin: 0; align-content: start; grid-template-columns: minmax(0, 1fr); box-shadow: none;
+  font-variant-numeric: tabular-nums; height: clamp(16rem, 45dvh, 26rem); overflow-y: auto;
+}
+.frente-recuperada {
+  display: grid; gap: 0.5rem; padding: 0.65rem; border-radius: 8px; border-left: 3px solid var(--acento);
+  background: var(--aviso); font-size: 0.92rem; overflow-wrap: anywhere;
+}
+.frente-recuperada .frente-par { margin-top: 0.25rem; gap: 0.25rem; }
+.frente-recuperada .btn-discreto { justify-self: end; background: var(--superficie); white-space: normal; }
 .frente-recientes ul { list-style: none; margin: 0; padding: 0; display: grid; }
 .frente-recientes li { padding: 0.65rem 0; border-bottom: 1px solid var(--borde); }
+.frente-recuperada ~ ul li { padding-block: 0.3rem; }
 .frente-recientes li:first-child { padding-top: 0; }
 .frente-reciente { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
 .frente-reciente-pie { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.35rem 0.75rem; }
@@ -117,8 +140,8 @@
 .frente-resultados button { width: 100%; min-height: 46px; border: none; border-bottom: 1px solid var(--borde); padding: 0.5rem; color: var(--texto); background: var(--fondo); cursor: pointer; }
 .frente-resultados button:hover { background: var(--marca-claro); }
 @media (min-width: 900px) {
-  .pos-frente { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: stretch; }
-  .pos-frente .pos-carrito, .frente-selector { height: max(460px, calc(100dvh - 8.5rem)); }
+  .pos-frente { --alto-panel: max(440px, calc(100dvh - 9.5rem)); grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: stretch; }
+  .pos-frente .pos-carrito, .frente-selector { height: var(--alto-panel); }
   .pos-frente .frente-recientes { grid-column: 1 / -1; }
   .frente-selector .prod-selector-cuerpo { max-height: none; }
 }
@@ -126,7 +149,7 @@
    espacios). Las recientes van primero solo acá: apiladas, quedan debajo de la venta. */
 @media (min-width: 1100px) {
   .pos-frente { grid-template-columns: minmax(0, 25fr) minmax(0, 40fr) minmax(0, 35fr); }
-  .pos-frente .frente-recientes { order: -1; grid-column: auto; height: max(460px, calc(100dvh - 8.5rem)); overflow-y: auto; }
+  .pos-frente .frente-recientes { order: -1; grid-column: auto; height: var(--alto-panel); }
 }
 @media (max-width: 560px) {
   .modal.modal-grande:has(.frente-cobro) { width: 100vw; }
