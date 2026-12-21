@@ -6,7 +6,7 @@ import { crearApp } from '../server/app'
 import type { Env } from '../server/entorno'
 import { crearBaseDemo } from './base'
 import type { D1SqlJs } from './d1-sqljs'
-import { cargarHistorialDemo } from './historial'
+import { cargarHistorialDemo, completarMesasDemo } from './historial'
 
 const BASE_IDB = 'chipa-tia-demo'
 const ALMACEN = 'base'
@@ -104,6 +104,8 @@ async function iniciar() {
   if (!d1) {
     d1 = await crearBaseDemo(SQL)
     await cargarHistorialDemo(d1)
+    await escribir(d1.exportar())
+  } else if (await completarMesasDemo(d1)) {
     await escribir(d1.exportar())
   }
   activa = d1

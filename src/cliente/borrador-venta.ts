@@ -26,9 +26,17 @@ export const descuentoFrente = (subtotal: number, porcentaje: number) => Math.ro
 
 export const claveBorradorVenta = (usuarioId: string, punto: PuntoCaja) => `chipa-tia-venta:${usuarioId}:${punto}`
 
-export function leerBorradorVenta(clave: string): BorradorVenta | null {
+export function versionBorradorVenta(clave: string) {
   try {
-    const b = JSON.parse(localStorage.getItem(clave) ?? 'null') as Partial<BorradorVenta> | null
+    return localStorage.getItem(clave)
+  } catch {
+    return null
+  }
+}
+
+export function leerBorradorVenta(clave: string, version = versionBorradorVenta(clave)): BorradorVenta | null {
+  try {
+    const b = JSON.parse(version ?? 'null') as Partial<BorradorVenta> | null
     if (!b || !Array.isArray(b.carrito) || !Array.isArray(b.platos)) return null
     const carrito = b.carrito.filter((x): x is [string, number] => Array.isArray(x) && typeof x[0] === 'string' && Number.isInteger(x[1]) && x[1] > 0)
     const platos: PlatoVenta[] = []
@@ -54,12 +62,15 @@ export function leerBorradorVenta(clave: string): BorradorVenta | null {
   }
 }
 
-export function guardarBorradorVenta(clave: string, b: BorradorVenta | null) {
+export function guardarBorradorVenta(clave: string, b: BorradorVenta | null, conRevision = false) {
+  // Vaciar y volver a cargar los mismos artículos también es una edición nueva.
+  const version = b && JSON.stringify(conRevision ? { ...b, revision: crypto.getRandomValues(new Uint32Array(4)).join('-') } : b)
   try {
-    if (b) localStorage.setItem(clave, JSON.stringify(b))
+    if (version) localStorage.setItem(clave, version)
     else localStorage.removeItem(clave)
   } catch {
     // sin almacenamiento: la venta en curso dura lo que la pantalla
   }
+  return version
 }
 

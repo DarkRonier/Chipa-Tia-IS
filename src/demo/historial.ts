@@ -2,6 +2,7 @@
 // misma API que usan las pantallas y después corrido a su día y hora (hora de Paraguay). Así los reportes,
 // la trazabilidad y los historiales muestran datos desde el primer ingreso.
 import { diaPY, sumarDias, diaDeSemana } from '../shared/hora'
+import { puestos } from '../shared/plano-mesas'
 import type { AreaLimpieza, Marca, Momento, Produccion, StockFila } from '../shared/tipos'
 import { crearApp } from '../server/app'
 import type { Env } from '../server/entorno'
@@ -10,6 +11,28 @@ import { CLAVE_DEMO } from './base'
 import type { D1SqlJs } from './d1-sqljs'
 
 const DIAS = 14
+
+async function cargarMesasDemo(d1: D1SqlJs, existentes: { nombre: string }[] = []) {
+  const ahora = new Date().toISOString()
+  const usados = new Set(existentes.map((m) => m.nombre.toLowerCase()))
+  await d1.batch(puestos.slice(existentes.length).map((_, i) => {
+    const n = existentes.length + i + 1
+    let nombre = `Mesa ${n}`
+    let sufijo = 2
+    while (usados.has(nombre.toLowerCase())) nombre = `Mesa ${n} (${sufijo++})`
+    usados.add(nombre.toLowerCase())
+    return d1.prepare('INSERT INTO mesas (id, nombre, orden, activa, creada_en) VALUES (?, ?, ?, 1, ?)')
+      .bind(`mesa-demo-${n}`, nombre, n, ahora)
+  }))
+}
+
+/** Ampliar solo la demo anterior, sin reiniciar el historial ni repoblar bases vaciadas. */
+export async function completarMesasDemo(d1: D1SqlJs) {
+  const { results } = await d1.prepare('SELECT id, nombre, orden FROM mesas ORDER BY orden').all<{ id: string; nombre: string; orden: number }>()
+  if (results.length !== 8 || results.some((m, i) => m.id !== `mesa-demo-${i + 1}` || m.orden !== i + 1)) return false
+  await cargarMesasDemo(d1, results)
+  return true
+}
 
 /** Números pseudoaleatorios repetibles, para que la demo sea siempre igual. */
 function azar(semilla: number) {
@@ -179,11 +202,7 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
     })
     deCompra.set(nombre, p.id)
   }
-  // Caja del comedor: 8 mesas. Los tres productos por kilo (Buffet general 75.000, Buffet Asados 110.000 y
-  // Ensaladas 40.000 el kilo) vienen de la migración 0028; no hay tara (la pone la balanza).
-  for (let m = 1; m <= 8; m++) {
-    sql("INSERT INTO mesas (id, nombre, orden, activa, creada_en) VALUES (?, ?, ?, 1, ?)", `mesa-demo-${m}`, `Mesa ${m}`, m, new Date().toISOString())
-  }
+  await cargarMesasDemo(d1)
   // Stock de Venta comedor (buffet y bebidas), para que la caja del comedor pueda vender en la demo. El menú del
   // buffet («plato del día», «guarnición») no lleva stock: solo registra lo vendido.
   await el(inicio, 6.2, async () => {
