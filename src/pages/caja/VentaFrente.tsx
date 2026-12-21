@@ -48,7 +48,8 @@ export function CatalogoFrente({ productos, carrito, agregar }: {
   )
 }
 
-export function CantidadFrente({ nombre, cantidad, cambiar }: {
+export function CantidadFrente({ id, nombre, cantidad, cambiar }: {
+  id: string
   nombre: string
   cantidad: number
   cambiar: (cantidad: number) => void
@@ -56,7 +57,7 @@ export function CantidadFrente({ nombre, cantidad, cambiar }: {
   // Al borrar para reescribir, la línea conserva su valor hasta recibir otra cantidad válida.
   const [vacio, setVacio] = useState(false)
   return (
-    <input className="frente-cantidad" aria-label={`Cantidad de ${nombre}`} inputMode="numeric" pattern="[0-9]*"
+    <input id={id} className="frente-cantidad" aria-label={`Cantidad de ${nombre}`} inputMode="numeric" pattern="[0-9]*"
       value={vacio ? '' : cantidad} onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => {
         const texto = e.target.value
