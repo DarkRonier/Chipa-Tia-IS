@@ -13,7 +13,7 @@ import GraficosResumen from '../../components/graficos/GraficosResumen'
 import { Icono, type NombreIcono } from '../../components/Iconos'
 import { diaDeSemana, diaLegible, diaPY, fechaHoraPY } from '../../shared/hora'
 import { NOMBRE_ESTADO, type Limpieza, type Reporte, type SectorId } from '../../shared/tipos'
-import { IrAlEnlacePendiente } from './Reportes'
+import { IrAlEnlacePendiente } from '../../components/Layout'
 import '../../styles/reportes.css'
 import '../../styles/iconos.css'
 

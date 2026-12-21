@@ -12,7 +12,7 @@ Primero se eligió lo acordado (las cajas no anulaban ventas ni veían Depósito
 alternativa** en los dos casos: «dejar que los cajeros anulen su última venta dentro de 15 minutos» y «deben poder ver
 el depósito de su caja, sin transferir ni ajustar». Detalle en «Cambios pedidos por Mati (10/12)», punto 4.
 
-- Decisión: el cajero y la caja comedor anulan SU última venta durante 15 minutos; las demás las anula el
+- Actualización (21/12): el cajero y la caja comedor anulan SU última venta durante 5 minutos; las demás las anula el
   administrador. · Alternativas factibles: que no anulen ninguna (lo que había antes).
 - Decisión: el cajero y la caja comedor ven, en solo lectura, el stock del depósito de su caja (Venta frente / Venta
   comedor), sin transferir ni ajustar; no ven Depósitos completo. · Alternativas factibles: que no lo vean (lo que había
@@ -193,7 +193,9 @@ Mati revisó la rama y pidió estos cambios; el resto de las decisiones quedó a
 - Decisión: al volver a «Nueva compra» se recupera sola, con el aviso «Recuperamos la compra que quedó sin guardar (N renglones · Gs. X). Todavía no se guardó: revisala y guardala, o descartala.» y el botón «Descartar esa compra». Se borra al guardar, al descartar y al «Salir sin guardar»; salir con el botón «Salir» del menú (cerrar sesión) no la borra. · Alternativas factibles: preguntar antes de recuperarla; borrarla también al cerrar la sesión a propósito.
 - Decisión: al volver a entrar (por ejemplo, después de «Tu sesión venció»), si el usuario tiene una compra sin guardar y todavía puede cargar compras, entra directo a «Nueva compra» (`destinoAlEntrar`), donde aparece recuperada; si no, a su inicio como siempre. Además, la lista de Compras muestra «Tenés una compra sin guardar (…)» con «Seguir con esa compra». · Alternativas factibles: entrar al inicio y mostrar solo un aviso con el botón; hacerlo solo cuando la salida fue por sesión vencida.
 
-### 4. Las cajas anulan su última venta (15 min) y ven el stock de su caja
+### 4. Las cajas anulan su última venta y ven el stock de su caja
+
+> Actualización (21/12): el plazo de 15 minutos de la decisión original se redujo a **5 minutos** en todas las cajas. En Frente, la venta debe seguir siendo la última de la caja.
 
 - Decisión: permiso nuevo `ventas.anular_propia` (cajero y caja comedor); `ventas.anular` sigue siendo solo del administrador, que anula cualquiera. La misma ruta `POST /ventas/:id/anular` y la misma anulación (devuelve el stock al mismo depósito y lote, anula la factura, auditoría; segura ante doble envío). · Alternativas factibles: una ruta aparte para la caja; dar `ventas.anular` y limitarlo por rol.
 - Decisión: «su última venta» es la venta más reciente que registró ese usuario en esa caja contando también las anuladas: anulada la última, la anterior NO pasa a ser anulable (así no se pueden ir anulando una tras otra). Ventas de otro usuario de la misma caja no cuentan ni se pueden anular. · Alternativas factibles: la más reciente sin anular (permite encadenar anulaciones dentro de los 15 min).

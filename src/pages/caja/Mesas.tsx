@@ -12,12 +12,13 @@
 // - Hay varias cajas del comedor (Comedor 1, Comedor 2…): cualquiera abierta carga y cobra cualquier mesa. El tablero
 //   manda en cada carga y cobro la caja en la que se está (?punto=). Una mesa con pagos parciales se termina de cobrar en
 //   la caja que los recibió (lo controla el servidor).
-import { createContext, useContext, useEffect, useRef, useState, type FormEvent } from 'react'
+import { createContext, useContext, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { patch, post } from '../../cliente/api'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import { usePuede, useUsuario } from '../../cliente/sesion'
 import PartesPago, { faltaEnPartes, importesFinales, parteNueva, type ParteForm } from '../../components/PartesPago'
+import Modal from '../../components/Modal'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { gs, leerImporte, miles } from '../../shared/dinero'
 import { fechaHoraPY } from '../../shared/hora'
@@ -25,7 +26,7 @@ import {
   leerPeso, montoPlato, problemaPeso, textoPlato,
   type ConfigComedor, type ProductoKilo, type CuentaMesa, type ItemMesa, type Mesa, type PagoMesa, type PedidoPagoMesa, type ResultadoPagoMesa,
 } from '../../shared/mesas'
-import { describirParte, type ProductoVenta, type Venta } from '../../shared/tipos'
+import { describirParte, type PedidoVenta, type ProductoVenta, type Venta } from '../../shared/tipos'
 import { useFactura } from './Factura'
 import '../../styles/caja.css'
 
@@ -33,14 +34,11 @@ import '../../styles/caja.css'
 const PuntoDeMesas = createContext<string | undefined>(undefined)
 const conPunto = (ruta: string, punto: string | undefined) => (punto ? `${ruta}?punto=${encodeURIComponent(punto)}` : ruta)
 
-/** Minutos desde `iso`, que se actualizan solos cada minuto. */
-function useMinutos(iso: string | null): number | null {
-  const [ahora, setAhora] = useState(() => Date.now())
-  useEffect(() => {
-    const t = setInterval(() => setAhora(Date.now()), 60_000)
-    return () => clearInterval(t)
-  }, [])
-  return iso ? Math.max(0, Math.floor((ahora - Date.parse(iso)) / 60_000)) : null
+/** La hora de la mesa no necesita redibujar los productos ni la cuenta. */
+function TiempoMesa({ desde }: { desde: string }) {
+  const [, actualizar] = useState(0)
+  useRefresco(() => actualizar((n) => n + 1), 60_000)
+  return textoMinutos(Math.max(0, Math.floor((Date.now() - Date.parse(desde)) / 60_000)))
 }
 
 const textoMinutos = (n: number) => (n < 1 ? 'recién' : n < 60 ? `hace ${n} min` : `hace ${Math.floor(n / 60)} h ${n % 60} min`)
@@ -99,15 +97,17 @@ export function PesarPlato({ config, alAgregar, enviando, texto = 'Agregar plato
   }
   return (
     <form className="pesar" onSubmit={(e) => void enviar(e)}>
-      <div className="tipos-kilo" role="group" aria-label="Qué se pesa">
-        {tipos.map((p) => (
-          <button key={p.id} type="button" className={`tipo-kilo${p.id === elegido.id ? ' activo' : ''}`} aria-pressed={p.id === elegido.id}
-            disabled={p.precioKilo === null} onClick={() => elegir(p)}>
-            <strong>{p.nombre}</strong>
-            <span className="chico">{p.precioKilo === null ? 'Sin precio' : `${gs(p.precioKilo)} el kilo`}</span>
-          </button>
-        ))}
-      </div>
+      {tipos.length > 1 && (
+        <div className="tipos-kilo" role="group" aria-label="Qué se pesa">
+          {tipos.map((p) => (
+            <button key={p.id} type="button" className={`tipo-kilo${p.id === elegido.id ? ' activo' : ''}`} aria-pressed={p.id === elegido.id}
+              disabled={p.precioKilo === null} onClick={() => elegir(p)}>
+              <strong>{p.nombre}</strong>
+              <span className="chico">{p.precioKilo === null ? 'Sin precio' : `${gs(p.precioKilo)} el kilo`}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <label className="campo">
         <span>Peso de {elegido.nombre}</span>
         <input ref={campo} inputMode="decimal" autoComplete="off" placeholder="Ej.: 452 o 0,452" value={peso} onChange={(e) => setPeso(e.target.value)} />
@@ -167,11 +167,11 @@ function Tablero({ soloCobrar }: { soloCobrar: boolean }) {
       <ConDatos consulta={mesas}>
         {() => !lista.length ? (
           <p className="suave">
-            Todavía no hay mesas cargadas.{opera && ' Pedile al administrador que las cargue. Mientras tanto, cobrá en «Venta rápida».'}
+            Todavía no hay mesas cargadas.{opera && ' Pedile al administrador que las cargue. Mientras tanto, cobrá en «Caja».'}
           </p>
         ) : (
           <div className={`tablero-mesas${mesa ? ' con-mesa' : ''}`}>
-            <div className="mesas-grilla" role="list" aria-label="Mesas">
+            <div className="mesas-grilla" role="group" aria-label="Mesas">
               {lista.map((m) => <TarjetaMesa key={m.id} mesa={m} elegida={m.id === elegida} alElegir={() => { setElegida(m.id); setCobrada(null) }} />)}
             </div>
             {mesa && config.datos && (
@@ -188,15 +188,14 @@ function Tablero({ soloCobrar }: { soloCobrar: boolean }) {
 }
 
 function TarjetaMesa({ mesa, elegida, alElegir }: { mesa: Mesa; elegida: boolean; alElegir: () => void }) {
-  const minutos = useMinutos(mesa.cuenta?.abiertaEn ?? null)
   const c = mesa.cuenta
   return (
-    <button type="button" role="listitem" className={`mesa${c ? ' ocupada' : ' libre'}${elegida ? ' elegida' : ''}`} aria-pressed={elegida} onClick={alElegir}>
+    <button type="button" className={`mesa${c ? ' ocupada' : ' libre'}${elegida ? ' elegida' : ''}`} aria-pressed={elegida} onClick={alElegir}>
       <strong className="mesa-nombre">{mesa.nombre}</strong>
       {c ? (
         <>
           <span className="mesa-total">{gs(c.total)}</span>
-          <span className="suave chico">{c.renglones} {c.renglones === 1 ? 'renglón' : 'renglones'} · {textoMinutos(minutos ?? 0)}</span>
+          <span className="suave chico">{c.renglones} {c.renglones === 1 ? 'renglón' : 'renglones'} · <TiempoMesa desde={c.abiertaEn} /></span>
           {c.pagado > 0 && <span className="etq-compra parcial">Pagó {gs(c.pagado)}</span>}
         </>
       ) : <span className="suave">Libre</span>}
@@ -204,6 +203,57 @@ function TarjetaMesa({ mesa, elegida, alElegir }: { mesa: Mesa; elegida: boolean
   )
 }
 
+/** Caja envía el pedido sin cobrarlo. La cuenta que se confirma debe seguir siendo la que se eligió. */
+export function EnviarAMesa({ punto, items, cantidad, subtotal, descuento, conCliente, alCerrar, alEnviar }: {
+  punto: string
+  items: PedidoVenta['items']
+  cantidad: number
+  subtotal: number
+  descuento: number
+  conCliente: boolean
+  alCerrar: () => void
+  alEnviar: (nombre: string) => void
+}) {
+  const mesas = useConsulta<Mesa[]>('/mesas')
+  const [destino, setDestino] = useState<Mesa | null>(null)
+  const enviar = useAccion((mesa: Mesa) => post<CuentaMesa>(conPunto(`/mesas/${mesa.id}/items`, punto), {
+    items, subtotal, cuentaId: mesa.cuenta?.id ?? null,
+  }), 'venta')
+  const confirmar = async () => {
+    if (!destino || enviar.enviando) return
+    const cuenta = await enviar.ejecutar(destino)
+    if (cuenta) alEnviar(cuenta.mesaNombre)
+    else {
+      setDestino(null)
+      mesas.recargar()
+    }
+  }
+  return (
+    <Modal titulo="Enviar a Mesa" ancho="grande" mostrarCerrar={!enviar.enviando} alCerrar={() => { if (!enviar.enviando) alCerrar() }}>
+      <fieldset className="enviar-mesa" disabled={enviar.enviando}>
+        <div className="frente-par">
+          <span>{cantidad} {cantidad === 1 ? 'producto' : 'productos'} · Sin cobrar</span>
+          <strong>{gs(subtotal)}</strong>
+        </div>
+        {descuento > 0 && <p>Las mesas no admiten descuentos. Se enviará el pedido por {gs(subtotal)}, sin el descuento de {gs(descuento)}.</p>}
+        {conCliente && <p>Los datos de facturación se eligen al cobrar la mesa.</p>}
+        <ConDatos consulta={mesas}>{(lista) => lista.length ? (
+          <div className="mesas-grilla" role="group" aria-label="Elegí una mesa">
+            {lista.map((m) => <TarjetaMesa key={m.id} mesa={m} elegida={destino?.id === m.id}
+              alElegir={() => { enviar.limpiarError(); setDestino(m) }} />)}
+          </div>
+        ) : <p>No hay mesas activas.</p>}</ConDatos>
+        <Aviso>{enviar.error}</Aviso>
+        <div className="botones-par">
+          <button type="button" className="btn-secundario" onClick={alCerrar}>Cancelar</button>
+          <button type="button" className="btn-primario" disabled={!destino} onClick={() => void confirmar()}>
+            {enviar.enviando ? 'Enviando…' : destino ? `Enviar a ${destino.nombre}` : 'Enviar'}
+          </button>
+        </div>
+      </fieldset>
+    </Modal>
+  )
+}
 // ---------- Cuenta de una mesa ----------
 
 const LA_MESA = ''
@@ -226,13 +276,12 @@ function CuentaDeMesa({ mesa, config, opera, soloCobrar, alVolver, alCobrar }: {
   const [nombreNuevo, setNombreNuevo] = useState<string | null>(null)
   const [quitando, setQuitando] = useState<string | null>(null)
   const ruta = `/mesas/${mesa.id}`
-  const cargar = useAccion((cuerpo: object) => post<CuentaMesa>(conPunto(`${ruta}/items`, punto), cuerpo))
-  const pasar = useAccion((item: string, comensal: string) => patch<CuentaMesa>(`${ruta}/items/${item}`, { comensal }))
-  const quitar = useAccion((item: string) => post<CuentaMesa>(`${ruta}/items/${item}/quitar`))
-  const liberar = useAccion(() => post<Mesa>(`${ruta}/liberar`))
+  const cargar = useAccion((cuerpo: object) => post<CuentaMesa>(conPunto(`${ruta}/items`, punto), cuerpo), 'venta')
+  const pasar = useAccion((item: string, comensal: string) => patch<CuentaMesa>(`${ruta}/items/${item}`, { comensal }), 'venta')
+  const quitar = useAccion((item: string) => post<CuentaMesa>(`${ruta}/items/${item}/quitar`), 'venta')
+  const liberar = useAccion(() => post<Mesa>(`${ruta}/liberar`), 'venta')
   const cuenta = consulta.datos ?? null
   const comensales = [...new Set([...(cuenta?.comensales ?? []), ...extras])]
-  const minutos = useMinutos(cuenta?.abiertaEn ?? null)
   const unidades = (productos.datos ?? []).filter((p) => !p.porKilo)
 
   const agregarPersona = () => {
@@ -248,7 +297,7 @@ function CuentaDeMesa({ mesa, config, opera, soloCobrar, alVolver, alCobrar }: {
         <button type="button" className="btn-discreto volver-mesas" onClick={alVolver}>← Todas las mesas</button>
         <h2>{mesa.nombre}</h2>
         {cuenta
-          ? <span className="suave chico">Abierta a las {fechaHoraPY(cuenta.abiertaEn).slice(11)} ({textoMinutos(minutos ?? 0)}) por {cuenta.abiertaPorNombre}</span>
+          ? <span className="suave chico">Abierta a las {fechaHoraPY(cuenta.abiertaEn).slice(11)} (<TiempoMesa desde={cuenta.abiertaEn} />) por {cuenta.abiertaPorNombre}</span>
           : <span className="suave chico">Libre</span>}
       </div>
       {cuenta && (
@@ -360,7 +409,7 @@ function CuentaDeMesa({ mesa, config, opera, soloCobrar, alVolver, alCobrar }: {
 function PagosHechos({ ruta, pagos, opera }: { ruta: string; pagos: PagoMesa[]; opera: boolean }) {
   const [anulando, setAnulando] = useState<string | null>(null)
   const [motivo, setMotivo] = useState('')
-  const anular = useAccion((registro: string) => post<CuentaMesa>(`${ruta}/pagos/${registro}/anular`, { motivo }))
+  const anular = useAccion((registro: string) => post<CuentaMesa>(`${ruta}/pagos/${registro}/anular`, { motivo }), 'venta')
   return (
     <>
       <h3>Ya pagaron</h3>
@@ -440,7 +489,7 @@ function FormCobro({ ruta, comensal, debe, completa, alCobrar }: {
   const [conCliente, setConCliente] = useState(false)
   const [cliente, setCliente] = useState({ nombre: '', ruc: '', direccion: '' })
   const punto = useContext(PuntoDeMesas)
-  const pagar = useAccion((p: PedidoPagoMesa) => post<ResultadoPagoMesa>(conPunto(`${ruta}/pagos`, punto), p))
+  const pagar = useAccion((p: PedidoPagoMesa) => post<ResultadoPagoMesa>(conPunto(`${ruta}/pagos`, punto), p), 'venta')
   const finales = importesFinales(partes, debe, 'venta')
   const efectivo = finales.filter((x) => x.medio === 'efectivo').reduce((s, x) => s + x.importe, 0)
   const problema = faltaEnPartes(partes, debe, 'venta')

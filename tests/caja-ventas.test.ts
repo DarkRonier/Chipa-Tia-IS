@@ -1,0 +1,194 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { calcularCobroFrente } from '../src/cliente/cobro-frente'
+import type { Caja, CajaSinImportes, ConfigFactura, ProductoVenta, Venta } from '../src/shared/tipos'
+import { nuevaPrueba } from './ayuda'
+
+const CHIPA = 'prod-chiperia-01'
+const unaChipa = { items: [{ productoId: CHIPA, cantidad: 1 }], medio: 'efectivo' }
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-20T14:00:00Z') })
+})
+
+
+async function cajas() {
+  const p = await nuevaPrueba()
+  const admin = await p.entrar('admin')
+  const frente = await p.entrar('cajero')
+  await p.pedir(admin, 'PATCH', `/productos/${CHIPA}`, { precioVenta: 3000, precioComedor: 4000 })
+  return { ...p, admin, frente }
+}
+
+describe('caja, ventas y facturación', () => {
+  it('al cambiar el día exige cerrar: el vendedor cierra a ciegas y administración con recuento', async () => {
+    vi.setSystemTime(new Date('2026-12-20T23:59:00-03:00'))
+    const { pedir, admin, frente } = await cajas()
+    const abierta = await pedir<CajaSinImportes>(frente, 'POST', '/caja/abrir', { fondoInicial: 50_000 })
+    await pedir(frente, 'POST', '/ventas', unaChipa)
+    expect((await pedir<Caja>(admin, 'GET', '/caja?punto=frente')).body.esperadoEfectivo).toBe(53_000)
+
+    vi.setSystemTime(new Date('2026-12-21T00:01:00-03:00'))
+    const ayer = await pedir<CajaSinImportes>(frente, 'GET', '/caja')
+    expect(ayer.body).toMatchObject({ dia: '2026-12-20', deOtroDia: true })
+    expect(await pedir(frente, 'POST', '/ventas', unaChipa)).toMatchObject({
+      status: 409, body: { error: { codigo: 'caja_de_otro_dia' } },
+    })
+    const cierre = await pedir<CajaSinImportes>(frente, 'POST', '/caja/cerrar', { contado: 1 })
+    expect(cierre.body).toMatchObject({ id: abierta.body.id, abierta: false })
+    const privados = ['fondoInicial', 'totalVentas', 'totales', 'esperadoEfectivo', 'contadoEfectivo', 'diferencia', 'movimientos', 'arqueos']
+    for (const caja of [abierta, ayer, cierre]) {
+      expect(Object.keys(caja.body).filter((campo) => privados.includes(campo))).toEqual([])
+    }
+    expect((await pedir<Caja>(admin, 'GET', `/cajas/${abierta.body.id}`)).body).toMatchObject({
+      esperadoEfectivo: 53_000, contadoEfectivo: null, diferencia: null, arqueos: [],
+    })
+
+    await pedir(frente, 'POST', '/caja/abrir', { fondoInicial: 10_000 })
+    expect((await pedir<Venta>(frente, 'POST', '/ventas', unaChipa)).body.dia).toBe('2026-12-21')
+    expect((await pedir(admin, 'POST', '/caja/cerrar?punto=frente', {})).status).toBe(400)
+    const contado = await pedir<Caja>(admin, 'POST', '/caja/cerrar?punto=frente', { contado: 12_000 })
+    expect(contado.body).toMatchObject({ abierta: false, esperadoEfectivo: 13_000, contadoEfectivo: 12_000, diferencia: -1000 })
+  })
+
+  it('cada punto cobra su precio y consume primero los lotes más viejos de su depósito', async () => {
+    const { pedir, entrar, sql, admin, frente } = await cajas()
+    const comedor = await entrar('comedor')
+    const inicial = { sector: 'chiperia', productoId: CHIPA, tipo: 'stock_inicial', motivo: 'Inventario' }
+    await pedir(admin, 'POST', '/ajustes', { ...inicial, depositoId: 'venta', lote: 'CH-261201-1', cantidad: 3 })
+    await pedir(admin, 'POST', '/ajustes', { ...inicial, depositoId: 'venta', lote: 'CH-261202-1', cantidad: 6 })
+    await pedir(admin, 'POST', '/ajustes', { ...inicial, depositoId: 'comedor', lote: 'CH-261201-1', cantidad: 5 })
+    await pedir(frente, 'POST', '/caja/abrir', { fondoInicial: 0 })
+    await pedir(comedor, 'POST', '/caja/abrir', { fondoInicial: 0 })
+
+    const vender = (token: string, cantidad: number) => pedir<Venta>(token, 'POST', '/ventas', {
+      items: [{ productoId: CHIPA, cantidad }], medio: 'efectivo',
+    })
+    expect((await vender(frente, 5)).body.total).toBe(15_000)
+    expect((await vender(comedor, 2)).body.total).toBe(8000)
+    const salidas = await sql(`SELECT deposito_id, lote, cantidad FROM movimientos
+      WHERE tipo = 'venta' AND producto_id = ? ORDER BY deposito_id, lote`, CHIPA)
+    expect(salidas).toEqual([
+      { deposito_id: 'comedor', lote: 'CH-261201-1', cantidad: -2 },
+      { deposito_id: 'venta', lote: 'CH-261201-1', cantidad: -3 },
+      { deposito_id: 'venta', lote: 'CH-261202-1', cantidad: -2 },
+    ])
+    const catalogo = async (token: string) =>
+      (await pedir<ProductoVenta[]>(token, 'GET', '/ventas/productos')).body.find((p) => p.id === CHIPA)
+    expect(await catalogo(frente)).toMatchObject({ precio: 3000, stock: 4 })
+    expect(await catalogo(comedor)).toMatchObject({ precio: 4000, stock: 3 })
+  })
+
+  it('cobra a un cliente único por RUC y descuenta el vuelto solo del efectivo', async () => {
+    const { pedir, admin, frente } = await cajas()
+    await pedir(frente, 'POST', '/caja/abrir', { fondoInicial: 10_000 })
+    const cliente = { nombre: 'María Díaz', ruc: '001.234-5' }
+    const alta = (ruc: string) => pedir(frente, 'POST', '/ventas/clientes/nuevo', { nombre: cliente.nombre, ruc })
+    expect((await alta(cliente.ruc)).status).toBe(200)
+    expect(await alta('0012345')).toMatchObject({ status: 409, body: { error: { codigo: 'cliente_duplicado' } } })
+
+    const cobro = calcularCobroFrente([
+      { medio: 'tarjeta', importe: 3000 }, { medio: 'efectivo', importe: 10_000 },
+    ], 9000)
+    expect(cobro).toMatchObject({ valido: true, vuelto: 4000 })
+    const venta = await pedir<Venta>(frente, 'POST', '/ventas', {
+      items: [{ productoId: CHIPA, cantidad: 3 }], clienteNombre: cliente.nombre, clienteRuc: cliente.ruc,
+      pagos: cobro.pagos, recibido: cobro.recibido,
+    })
+    expect(venta.body).toMatchObject({
+      total: 9000, recibido: 10_000, vuelto: 4000,
+      pagos: [{ medio: 'tarjeta', importe: 3000 }, { medio: 'efectivo', importe: 6000 }],
+    })
+    expect((await pedir<Caja>(admin, 'GET', '/caja?punto=frente')).body.esperadoEfectivo).toBe(16_000)
+    const encontrados = await pedir(frente, 'POST', '/ventas/clientes', { buscar: 'Diaz 0012345' })
+    expect(encontrados.body).toMatchObject([cliente])
+  })
+
+  it('Comedor registra y busca clientes y ve las cinco facturas recientes de su propio punto', async () => {
+    const { pedir, entrar, frente } = await cajas()
+    const comedor = await entrar('comedor')
+    await pedir(comedor, 'POST', '/caja/abrir', { fondoInicial: 0 })
+    const cliente = { nombre: 'Ana Gómez', ruc: '003.456-7' }
+    expect((await pedir(comedor, 'POST', '/ventas/clientes/nuevo', cliente)).status).toBe(200)
+    const buscar = { buscar: 'Gomez 0034567' }
+    expect((await pedir(comedor, 'POST', '/ventas/clientes', buscar)).body).toMatchObject([cliente])
+    expect((await pedir(frente, 'POST', '/ventas/clientes', buscar)).body).toEqual([])
+    expect((await pedir(comedor, 'POST', '/ventas/clientes?punto=frente', buscar)).status).toBe(403)
+    const ids = []
+    for (let i = 0; i < 6; i++) ids.push((await pedir<Venta>(comedor, 'POST', '/ventas', unaChipa)).body.id)
+    const recientes = (await pedir<Venta[]>(comedor, 'GET', '/ventas')).body
+    expect(recientes.map((v) => v.id)).toEqual(ids.slice(1).reverse())
+  })
+
+  it('muestra las 5 recientes y limita la anulación propia a 5 minutos en Frente y Comedor', async () => {
+    const { pedir, entrar, sql, admin, frente } = await cajas()
+    const comedor = await entrar('comedor')
+    await pedir(admin, 'POST', '/usuarios', {
+      nombre: 'Relevo', usuario: 'relevo', clave: 'clave1234', rol: 'vendedor', puntos: ['frente'],
+    })
+    const relevo = await entrar('relevo', 'clave1234')
+    await pedir(frente, 'POST', '/caja/abrir', { fondoInicial: 0 })
+    await pedir(comedor, 'POST', '/caja/abrir', { fondoInicial: 0 })
+    const vender = async (token: string) => (await pedir<Venta>(token, 'POST', '/ventas', unaChipa)).body
+    const anular = (token: string, id: string) => pedir(token, 'POST', `/ventas/${id}/anular`, { motivo: 'Cobro errado' })
+    const propias: string[] = []
+    for (let i = 0; i < 5; i++) propias.push((await vender(frente)).id)
+    const ultima = await vender(relevo)
+    const otraCaja = await vender(comedor)
+    const recientes = (await pedir<Venta[]>(relevo, 'GET', '/ventas')).body
+    expect(recientes.map((v) => v.id)).toEqual([ultima.id, ...propias.slice(1).reverse()])
+    expect(recientes[0].anulableHasta).toBe('2026-12-20T14:05:00.000Z')
+    const recientesComedor = async () => (await pedir<Venta[]>(comedor, 'GET', '/ventas')).body
+    expect((await recientesComedor())[0].anulableHasta).toBe('2026-12-20T14:05:00.000Z')
+    expect((await anular(frente, propias[4])).status).toBe(403)
+    expect((await anular(frente, ultima.id)).status).toBe(403)
+
+    await pedir(relevo, 'POST', `/ventas/${ultima.id}/factura`)
+    vi.setSystemTime(new Date('2026-12-20T14:05:00Z'))
+    expect((await anular(comedor, otraCaja.id)).body.anulada).toBe(true)
+    expect((await anular(relevo, ultima.id)).body).toMatchObject({ anulada: true, factura: { anulada: true } })
+    expect(await sql('SELECT cantidad FROM movimientos WHERE venta_id = ? ORDER BY cantidad', ultima.id))
+      .toEqual([{ cantidad: -1 }, { cantidad: 1 }])
+    expect((await pedir<Caja>(admin, 'GET', '/caja?punto=frente')).body.totalVentas).toBe(15_000)
+    expect((await anular(frente, propias[4])).status).toBe(403)
+
+    const nueva = await vender(frente)
+    const nuevaComedor = await vender(comedor)
+    vi.setSystemTime(new Date('2026-12-20T14:10:00.001Z'))
+    expect((await anular(frente, nueva.id)).status).toBe(403)
+    expect((await recientesComedor())[0].anulableHasta).toBeNull()
+    expect((await anular(comedor, nuevaComedor.id)).status).toBe(403)
+    expect((await anular(admin, nuevaComedor.id)).body.anulada).toBe(true)
+  })
+
+  it('la vista previa no emite y reimprimir conserva la factura aunque cambie el talonario', async () => {
+    const { pedir, entrar, admin, frente } = await cajas()
+    const comedor = await entrar('comedor')
+    await pedir(admin, 'PUT', '/factura/config?talonario=comedor', { numeroInicial: 2000 })
+    await pedir(frente, 'POST', '/caja/abrir', { fondoInicial: 0 })
+    await pedir(comedor, 'POST', '/caja/abrir', { fondoInicial: 0 })
+    const venta = (await pedir<Venta>(frente, 'POST', '/ventas', unaChipa)).body
+    const ruta = `/ventas/${venta.id}/factura`
+    const vista = await pedir<{ venta: Venta; config: ConfigFactura }>(frente, 'GET', ruta)
+    expect(vista.body).toMatchObject({ config: { talonario: 'frente' }, venta: { factura: null } })
+    expect((await pedir<Venta>(frente, 'GET', `/ventas/${venta.id}`)).body.factura).toBeNull()
+
+    const imprimir = async (token: string, url: string) => (await pedir<{ venta: Venta }>(token, 'POST', url)).body.venta.factura!
+    const original = await imprimir(frente, ruta)
+    expect(original).toMatchObject({ talonario: 'frente', numeroCompleto: '001-001-0000001', impresiones: 1 })
+    const almuerzo = (await pedir<Venta>(comedor, 'POST', '/ventas', unaChipa)).body
+    expect(await imprimir(comedor, `/ventas/${almuerzo.id}/factura`)).toMatchObject({
+      talonario: 'comedor', numeroCompleto: '001-002-0002000',
+    })
+    await pedir(admin, 'PUT', '/factura/usos', { frente: 'comedor' })
+    expect(await imprimir(frente, ruta)).toMatchObject({ id: original.id, talonario: 'frente', numero: 1, impresiones: 2 })
+    const siguiente = (await pedir<Venta>(frente, 'POST', '/ventas', unaChipa)).body
+    expect(await imprimir(frente, `/ventas/${siguiente.id}/factura`)).toMatchObject({ talonario: 'comedor', numero: 2001 })
+
+    const sticks = await entrar('sticks')
+    const item = { productoId: 'prod-chipitas-01', cantidad: 3, lote: 'CS-261201-1' }
+    await pedir(admin, 'PATCH', `/productos/${item.productoId}`, { precioVenta: 6000 })
+    await pedir(admin, 'POST', '/ajustes', { ...item, sector: 'chipitas', tipo: 'stock_inicial', motivo: 'Inicial', depositoId: 'frio' })
+    const envio = await pedir(sticks, 'POST', '/envios', { sucursalId: 'suc-centro', desde: 'frio', items: [item] })
+    expect(await imprimir(sticks, `/envios/${envio.body.envioId}/factura`)).toMatchObject({ talonario: 'chipasticks', numero: 828 })
+  })
+})

@@ -9,6 +9,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "skipLibCheck": true,
+    "incremental": true,
     "noEmit": true,
     "isolatedModules": true,
     "types": ["vite/client"]

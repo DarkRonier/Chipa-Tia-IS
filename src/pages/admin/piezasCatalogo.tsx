@@ -17,9 +17,10 @@ export interface Campo {
  * Fila de catálogo: nombre, detalle y acciones. "Renombrar" abre la edición en línea de `campos`;
  * `guardar` recibe solo lo que cambió. Con `cambiarActivo` muestra Desactivar / Activar.
  */
-export function FilaEditable({ titulo, prefijo, detalle, activo = true, campos, guardar, cambiarActivo, textoEditar = 'Renombrar', debajo }: {
+export function FilaEditable({ titulo, prefijo, detalle, activo = true, campos, guardar, cambiarActivo, textoEditar = 'Renombrar', debajo, accionExtra }: {
   titulo: string
   prefijo?: ReactNode
+  accionExtra?: ReactNode
   detalle?: ReactNode
   activo?: boolean
   campos: Campo[]
@@ -58,6 +59,7 @@ export function FilaEditable({ titulo, prefijo, detalle, activo = true, campos, 
       </div>
       {!editando && (
         <div className="acciones-cat con-botones">
+          {accionExtra}
           <BotonIcono icono="editar" texto={`${textoEditar} ${titulo}`} palabra={textoEditar} onClick={abrir} />
           {cambiarActivo && (
             <BotonIcono

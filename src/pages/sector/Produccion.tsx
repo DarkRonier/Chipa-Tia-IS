@@ -1,7 +1,7 @@
 // C01–C03, E02–E04: el operador carga en un solo registro lo que usó (ENTRA: materia prima, o en los sectores con lotes sus lotes) y
 // lo que salió (SALE: cada producto con su destino, un depósito de venta o uno frío). En los sectores con lotes (CH, CS, PN) el sistema le devuelve
 // el código del lote de chipa. Pantalla en tres columnas pensada para tablet (Mati, 2026-12-18).
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { post } from '../../cliente/api'
 import { claveCarga, esProduccion, useCarga, type CargaProduccion, type FilaEntra, type FilaSale } from '../../cliente/borrador-carga'
@@ -58,10 +58,10 @@ function Formulario({ clave }: { clave: string }) {
   const [listo, setListo] = useState<Registro | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const avisar = useAvisoFlotante()
-  const guardarProduccion = useAccion((p: PedidoProduccion) => post<Registro>('/producciones', p))
+  const guardarProduccion = useAccion((p: PedidoProduccion) => post<Registro>('/producciones', p), 'inventario')
 
-  const lista = (productos.datos ?? []).filter((p) => p.activo)
-  const porId = new Map(lista.map((p) => [p.id, p]))
+  const lista = useMemo(() => (productos.datos ?? []).filter((p) => p.activo), [productos.datos])
+  const porId = useMemo(() => new Map(lista.map((p) => [p.id, p])), [lista])
   const otros = categorias.lista.find((c) => c.sistema)?.id ?? ''
   const categoriaDe = (p: Producto) => p.categoriaId ?? otros
   const disponibles = (lotes.datos ?? []).filter((l) => l.disponible)
@@ -185,9 +185,6 @@ function Formulario({ clave }: { clave: string }) {
       setConfirmacion(null)
       setListo(r)
       carga.limpiar({ ...vacia(), turno })
-      stock.recargar()
-      deHoy.recargar()
-      if (conLotes) lotes.recargar()
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } else if (conLotes) {
       lotes.recargar()

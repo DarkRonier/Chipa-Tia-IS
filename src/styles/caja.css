@@ -14,6 +14,191 @@
   .pos-carrito { scroll-margin-top: 0.5rem; }
 }
 
+/* Cierre breve de caja, también en celular. */
+.modal:has(.cierre-vendedor) {
+  width: min(27rem, calc(100vw - 2rem)); height: fit-content; max-height: calc(100dvh - 2rem); margin: auto; border-radius: 16px;
+}
+.modal:has(.cierre-vendedor) .modal-cabeza { border: 0; margin-bottom: 0; padding-bottom: 1rem; }
+.modal:has(.cierre-vendedor) .modal-cerrar { width: 44px; height: 44px; margin-right: -0.5rem; }
+.cierre-vendedor { display: grid; gap: 1rem; }
+.cierre-punto { display: flex; align-items: center; gap: 0.75rem; overflow-wrap: anywhere; }
+.cierre-punto svg { flex: none; padding: 0.55rem; background: var(--marca-claro); color: var(--marca-texto); border-radius: 10px; }
+.cierre-vendedor p { margin: 0; line-height: 1.5; }
+.cierre-vendedor .botones-par { margin: 0.25rem 0 0; gap: 0.75rem; }
+.cierre-vendedor .botones-par > button { min-height: 48px; padding-inline: 0.5rem; }
+
+/* Venta de Frente y Comedor: selector de Producción y detalle con los importes alineados. */
+.contenido:has(.pos-frente) { max-width: none; padding-bottom: 1rem; }
+.pos-frente { grid-template-columns: minmax(0, 1fr); }
+.pos-frente .pos-productos, .pos-frente .pos-carrito { min-width: 0; }
+/* El ancho real del selector cambia al plegar el menú. Tanto en categorías como en productos, hasta cuatro por fila. */
+.frente-selector .prod-selector-cuerpo { container: selector-frente / inline-size; max-height: 58dvh; }
+.frente-selector .prod-cuadros { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; }
+@container selector-frente (min-width: 22rem) {
+  .frente-selector .prod-cuadros { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container selector-frente (min-width: 30rem) {
+  .frente-selector .prod-cuadros { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.frente-selector .prod-cuadro { grid-template-columns: minmax(0, 1fr); align-content: start; overflow-wrap: anywhere; }
+.frente-selector .prod-cuadro:hover { border-color: var(--acento); }
+.frente-selector .prod-portada { width: 100%; }
+.frente-selector .prod-cuadro .img-producto { margin-inline: auto; max-width: clamp(88px, 21cqi, 160px); }
+.frente-selector .prod-cuadro-nombre { font-size: clamp(0.95rem, 2.4cqi, 1.1rem); font-weight: 600; }
+.frente-selector .prod-cuadro .chico { font-size: clamp(0.82rem, 2.1cqi, 0.95rem); }
+.frente-selector .prod-cuadro .chico:empty { display: none; }
+.frente-selector .frente-stock { padding: 0.65rem 0.9rem; border-top: 1px solid var(--borde); margin: 0; }
+.frente-par { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; overflow-wrap: anywhere; }
+.pos-frente .pos-carrito { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr auto; gap: 0; box-shadow: none; font-variant-numeric: tabular-nums; }
+.pos-frente h2 { margin: 0; }
+.pos-frente .carrito { align-content: start; gap: 0; min-height: 0; overflow-y: auto; }
+.pos-frente .linea-carrito { grid-template-columns: minmax(0, 1fr) 9.75rem 5.5rem; padding: 0.65rem 0; border-bottom: 1px solid var(--borde); overflow-wrap: anywhere; }
+.pos-frente .linea-carrito > :nth-child(2) { justify-content: center; text-align: center; }
+.pos-frente .linea-carrito > :last-child { text-align: right; }
+.pos-frente .cantidad-carrito button { cursor: pointer; }
+/* Con el panel angosto (tres columnas en una pantalla chica, o el celular) la cantidad baja debajo del nombre. Depende del
+   ancho del panel y no de la ventana: el menú lateral se pliega y cambia el espacio. */
+.pos-frente .pos-carrito { container: carrito / inline-size; }
+@container carrito (max-width: 360px) {
+  .pos-frente .linea-carrito { grid-template-columns: minmax(0, 1fr) auto; }
+  .pos-frente .linea-carrito > :nth-child(2) { grid-row: 2; justify-self: start; }
+  .pos-frente .linea-carrito > :last-child { grid-column: 2; grid-row: 1; }
+  .pos-frente .frente-columnas > :nth-child(2) { display: none; }
+}
+.pos-frente .frente-cantidad { min-width: 0; width: 4.25rem; min-height: 40px; padding: 0.25rem; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.peso-carrito { display: flex; align-items: center; gap: 0.5rem; width: 9.75rem; }
+.peso-carrito label { position: relative; min-width: 0; }
+.peso-carrito input { min-height: 40px; padding: 0.4rem 1.8rem 0.4rem 0.35rem; text-align: center; font-weight: 700; }
+.peso-carrito label span { position: absolute; right: 0.5rem; top: 50%; transform: translateY(-50%); color: var(--suave); pointer-events: none; }
+.peso-carrito input[aria-invalid=true] { border-color: var(--error); }
+.error-peso { display: block; color: var(--error); }
+.pos-frente .carrito input { scroll-margin-block: 0.6rem; }
+@media (max-width: 899px) {
+  .pos-frente .carrito input { scroll-margin-bottom: 6rem; }
+}
+.frente-columnas { margin-top: 0.6rem; }
+.frente-pie { display: grid; gap: 0.65rem; padding-top: 0.8rem; border-top: 2px dashed var(--borde); }
+.frente-pie .btn-primario { margin: 0; width: 100%; font-size: 1.15rem; }
+.acciones-comedor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.55rem; }
+.acciones-comedor > button { margin: 0; padding-inline: 0.4rem; font-weight: 700; }
+.acciones-comedor > .btn-secundario { font-size: 1rem; color: var(--marca-texto); border: 1px solid currentColor; background: var(--superficie); }
+@container carrito (max-width: 280px) {
+  .acciones-comedor > .btn-secundario { font-size: 0.9rem; padding-inline: 0.2rem; }
+}
+.barra-cobrar .acciones-comedor > button { min-height: 48px; padding-block: 0.35rem; font-size: 0.93rem; }
+.enviar-mesa { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.enviar-mesa .mesas-grilla { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); max-height: 50dvh; overflow: auto; padding: 5px; }
+.enviar-mesa .mesa { min-height: 80px; padding: 0.6rem; overflow-wrap: anywhere; }
+.enviar-mesa .mesa-total { font-size: 1rem; }
+.enviar-mesa .botones-par, .enviar-mesa p { margin: 0; }
+.enviar-mesa .botones-par > button { min-height: 48px; padding-inline: 0.45rem; overflow-wrap: anywhere; }
+/* Facturas recientes: las últimas ventas de la caja, con imprimir y, en la última, anular mientras dure el plazo. */
+.frente-recientes {
+  min-width: 0; margin: 0; align-content: start; grid-template-columns: minmax(0, 1fr); box-shadow: none;
+  font-variant-numeric: tabular-nums; height: clamp(16rem, 45dvh, 26rem); overflow-y: auto;
+}
+.frente-recuperada {
+  display: grid; gap: 0.5rem; padding: 0.65rem; border-radius: 8px; border-left: 3px solid var(--acento);
+  background: var(--aviso); font-size: 0.92rem; overflow-wrap: anywhere;
+}
+.frente-recuperada .frente-par { margin-top: 0.25rem; gap: 0.25rem; }
+.frente-recuperada .btn-discreto { justify-self: end; background: var(--superficie); white-space: normal; }
+.frente-recientes ul { list-style: none; margin: 0; padding: 0; display: grid; }
+.frente-recientes li { padding: 0.65rem 0; border-bottom: 1px solid var(--borde); }
+.frente-recuperada ~ ul li { padding-block: 0.3rem; }
+.frente-recientes li:first-child { padding-top: 0; }
+.frente-reciente { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
+.frente-reciente-pie { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.35rem 0.75rem; }
+.frente-reciente-pie > :first-child { flex: 1 1 6.5rem; min-width: 0; overflow-wrap: anywhere; }
+.frente-reciente-pie > :last-child { margin-left: auto; }
+.frente-reciente .acciones-icono { justify-content: flex-end; }
+/* El motivo a todo el ancho y los botones debajo: la columna es angosta. */
+.frente-anular { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.4rem; margin-top: 0.5rem; }
+.frente-anular input { grid-column: 1 / -1; min-width: 0; }
+.frente-anular :is(.btn-primario, .btn-secundario) { width: 100%; min-height: 44px; margin: 0; padding-inline: 0.5rem; }
+.frente-cobro, .frente-datos, .frente-pago, .frente-cliente, .frente-descuento { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
+.frente-cobro { margin: 0; padding: 0; min-width: 0; border: 0; gap: 0.85rem; }
+.frente-cobro :is(.chips, .fila-acciones, .vuelto, .filtros, .btn-primario, .btn-secundario) { margin: 0; }
+.modal.modal-grande:has(.frente-cobro) { width: min(850px, calc(100vw - 2rem)); }
+.frente-cobro :is(input, select, .campo) { min-width: 0; }
+.frente-cobro input:disabled { background: var(--discreto-fondo); color: var(--discreto-texto); -webkit-text-fill-color: currentColor; opacity: 1; }
+.frente-cobro input:enabled { background: var(--superficie); }
+.frente-identidad { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0.65rem; }
+.frente-cliente > .frente-par > strong { margin-right: auto; }
+.frente-cliente .btn-discreto { font-size: 0.9rem; min-height: 40px; padding-inline: 0.5rem; }
+.frente-alta { display: flex; align-items: center; gap: 0.5rem; justify-content: flex-end; }
+.frente-alta .error { margin: 0; font-size: 0.9rem; }
+.frente-alta .btn-primario { width: auto; min-height: 40px; padding-block: 0.35rem; }
+.frente-buscar { position: relative; }
+.frente-descuento { grid-template-columns: minmax(0, 1fr) 6rem; align-items: center; }
+.frente-porcentaje { position: relative; }
+.frente-porcentaje input { appearance: textfield; -moz-appearance: textfield; padding-right: 1.9rem; text-align: right; }
+.frente-porcentaje input::-webkit-outer-spin-button, .frente-porcentaje input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.frente-porcentaje .frente-signo { position: absolute; right: 0.65rem; bottom: 0; height: 48px; display: grid; align-items: center; font-size: 1rem; font-weight: 600; pointer-events: none; }
+.frente-pago { font-variant-numeric: tabular-nums; }
+.frente-medios { display: grid; gap: 0.45rem; min-width: 0; }
+.frente-medio { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; gap: 0.5rem; }
+.frente-medios.varios .frente-medio { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 40px; }
+.frente-medio input, .frente-medio span:last-child { text-align: right; }
+.frente-medio .btn-icono-accion { width: 40px; height: 40px; padding: 0; }
+.frente-medios .btn-discreto { justify-self: start; margin-top: 0.2rem; }
+.frente-medios .btn-discreto svg { width: 18px; height: 18px; }
+.frente-resumen { display: grid; gap: 0.6rem; border-top: 1px solid var(--borde); padding-top: 0.85rem; }
+.frente-pago .vuelto { font-size: 1.25rem; font-weight: 600; }
+.frente-pago .vuelto strong { font-size: 1.6rem; }
+@media (max-width: 420px), (min-width: 700px) and (max-width: 800px) {
+  .frente-medio { gap: 0.3rem; }
+  .frente-medio input, .frente-medio select { padding-inline: 0.35rem; }
+  .frente-pago .vuelto strong { font-size: 1.4rem; }
+}
+.frente-cobro .fila-acciones { flex-direction: row-reverse; }
+.frente-cobro .fila-acciones > button { flex: 1; padding-inline: 0.5rem; }
+.frente-cobro .chip { min-height: 42px; }
+.frente-cobro .total-compra { border-top: 1px dashed var(--borde); padding-top: 0.75rem; flex-wrap: wrap; }
+.frente-cobro .fila-acciones { position: sticky; bottom: -1.25rem; padding: 0.6rem 0 1.25rem; margin-bottom: -1.25rem; border-top: 1px solid var(--borde); background: var(--superficie); }
+.frente-cobro .chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.frente-cobro .chip { padding-inline: 0.2rem; }
+@media (min-width: 700px) {
+  .frente-cobro { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 0.75rem 1.5rem; }
+  .frente-cobro > :is(p, .fila-acciones) { grid-column: 1 / -1; margin: 0; }
+  .frente-cobro .frente-pago { border-left: 1px solid var(--borde); padding-left: 1.25rem; gap: 1rem; }
+  .frente-cobro .fila-acciones { padding-bottom: 0.6rem; bottom: -0.6rem; }
+}
+.frente-resultados {
+  position: absolute; top: 100%; left: 0; right: 0; z-index: 2; max-height: 11rem; overflow-y: auto;
+  border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); box-shadow: var(--sombra); padding: 0.4rem; font-size: 0.95rem;
+}
+.frente-resultados button { width: 100%; min-height: 46px; border: none; border-bottom: 1px solid var(--borde); padding: 0.5rem; color: var(--texto); background: var(--fondo); cursor: pointer; }
+.frente-resultados button:hover { background: var(--marca-claro); }
+@media (min-width: 900px) {
+  .pos-frente { --alto-panel: max(440px, calc(100dvh - 9.5rem)); grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: stretch; }
+  .pos-frente .pos-carrito, .frente-selector { height: var(--alto-panel); }
+  .pos-frente .frente-recientes { grid-column: 1 / -1; }
+  .frente-selector .prod-selector-cuerpo { max-height: none; }
+}
+/* Tres columnas: facturas recientes 25 %, productos 40 %, detalle de la venta 35 % (las proporciones se toman después de los
+   espacios). Las recientes van primero solo acá: apiladas, quedan debajo de la venta. */
+@media (min-width: 1100px) {
+  .pos-frente { grid-template-columns: minmax(0, 25fr) minmax(0, 40fr) minmax(0, 35fr); }
+  .pos-frente .frente-recientes { order: -1; grid-column: auto; height: var(--alto-panel); }
+}
+@media (max-width: 560px) {
+  .modal.modal-grande:has(.frente-cobro) { width: 100vw; }
+  .frente-cobro .fila-acciones > button { font-size: 0.92rem; }
+  .frente-descuento { grid-template-columns: minmax(0, 1fr) 5.5rem; }
+  .frente-cobro .chip { font-size: 0.83rem; }
+}
+@media (max-width: 365px), (min-width: 700px) and (max-width: 755px) {
+  .frente-descuento { grid-template-columns: minmax(0, 1fr); }
+  .frente-descuento .campo { grid-template-columns: 1fr 5.5rem; align-items: center; }
+}
+@media (max-width: 500px) {
+  .pos-frente .linea-carrito { grid-template-columns: minmax(0, 1fr) auto; }
+  .pos-frente .linea-carrito > :nth-child(2) { grid-row: 2; justify-self: start; }
+  .pos-frente .linea-carrito > :last-child { grid-column: 2; grid-row: 1; }
+  .pos-frente .frente-columnas > :nth-child(2) { display: none; }
+}
+
 /* ---------- Avisos de la caja ---------- */
 .aviso-mesas { background: var(--aviso); color: var(--texto); border-radius: 10px; padding: 0.6rem 0.8rem; }
 .filtros.anular > span { flex-basis: 100%; }
@@ -51,8 +236,6 @@
 .tipo-kilo:disabled { opacity: 0.55; cursor: not-allowed; }
 .precios-kilo { list-style: none; padding: 0; margin: 0.5rem 0; }
 .precios-kilo li { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.3rem 0; border-bottom: 1px solid var(--borde); }
-.buffet-kilo h2 { margin: 0; }
-.buffet-kilo { border-top: 4px solid var(--acento); }
 
 /* ---------- Tablero de mesas ---------- */
 .tablero-mesas { display: grid; gap: 0.75rem; align-items: start; }

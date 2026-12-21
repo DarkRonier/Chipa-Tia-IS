@@ -96,9 +96,10 @@ export function menuDe(quien: Quien, conLotes: boolean, sectores: { id: SectorId
     return grupos
   }
 
-  // Vendedor: la caja y, en solo lectura, el stock del depósito de su caja (Mati, 10/12).
+  // El vendedor de Comedor también tiene el tablero de mesas.
   agregar('Ventas', [
     p('caja.operar') && { a: '/caja', texto: 'Caja', icono: 'caja' },
+    p('mesas.operar') && { a: '/mesas', texto: 'Mesas', icono: 'mesas' },
     p('stock.ver')
       ? { a: '/depositos', texto: 'Depósitos', icono: 'stock' }
       : p('stock.ver_caja') && { a: '/depositos', texto: 'Stock de mi caja', icono: 'stock' },

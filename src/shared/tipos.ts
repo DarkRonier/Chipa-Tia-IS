@@ -832,6 +832,8 @@ export function describirParte(p: Pick<PartePago, 'medio' | 'banco' | 'chequeNum
 export interface Categoria {
   id: string
   nombre: string
+  /** Clave versionada de la portada; sin foto se muestran las iniciales. */
+  imagen: string | null
   activo: boolean
   /** Sectores que pueden cargar compras de los productos de esta categoría. */
   sectores: SectorId[]
@@ -929,6 +931,12 @@ export interface Compra {
   /** Solo en el detalle (GET /compras/:id) y para quien puede ver pagos. */
   pagos?: PagoProveedor[]
 }
+
+/** Recepción y stock, sin información del pago al proveedor. */
+export type CompraOperativa = Pick<Compra,
+  'id' | 'proveedorId' | 'proveedorNombre' | 'sector' | 'comprobante' | 'diaCompra' | 'total' | 'nota' |
+  'usuarioId' | 'usuarioNombre' | 'fecha' | 'items' | 'anuladaEn' | 'anuladaPorNombre' | 'motivoAnulacion'>
+export type CompraVisible = CompraOperativa | Compra
 
 export interface PedidoCompraItem {
   productoId?: string | null
@@ -1087,9 +1095,17 @@ export interface Caja {
   deOtroDia?: boolean
 }
 
+/**
+ * La caja como la recibe quien la opera sin `caja.arquear` (los vendedores; Mati, 20/12): sin el fondo, lo vendido, lo
+ * esperado ni los movimientos. Cuánto dinero debería haber lo sabe solo administración.
+ */
+export type CajaSinImportes = Pick<Caja, 'id' | 'punto' | 'puntoNombre' | 'tipo' | 'abierta' | 'abiertaPorNombre' | 'abiertaEn' | 'dia' | 'cerradaPorNombre' | 'cerradaEn' | 'deOtroDia'>
+
 // ---------- Ventas (M11) y factura (M12) ----------
 
 export interface ProductoVenta {
+  categoriaId: string | null
+  imagen: string | null
   id: string
   codigo: string
   nombre: string
@@ -1186,8 +1202,8 @@ export interface Venta {
   anuladaEn: string | null
   motivoAnulacion: string | null
   /**
-   * Solo para las cajas, en GET /ventas: hasta cuándo (ISO) pueden anular esta venta ellas mismas (su última venta,
-   * dentro de los 15 minutos). null o ausente: la anula el administrador.
+   * Solo para las cajas, en GET /ventas: hasta cuándo (ISO) pueden anular su última venta (5 minutos).
+   * En Frente debe ser también la última de la caja. null o ausente: la anula el administrador.
    */
   anulableHasta?: string | null
   /** Por qué se hizo el descuento (obligatorio con descuento o venta de Gs. 0). */

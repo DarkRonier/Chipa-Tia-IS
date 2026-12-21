@@ -3,7 +3,7 @@
 Todo vive bajo `/api` y responde JSON. Los tipos de cada cuerpo y respuesta están en
 [`src/shared/tipos.ts`](../src/shared/tipos.ts). La misma app de Hono (`src/server/app.ts`) corre en
 Cloudflare Workers (D1 + R2), dentro del navegador en la demo de GitHub Pages (sql.js) y en las pruebas.
-La planilla de comprobación del anexo está escrita como prueba en [`tests/anexo.test.ts`](../tests/anexo.test.ts).
+Las [pruebas de la API](../tests/) se agrupan por módulo. Los flujos entre módulos y los reintentos simultáneos se prueban en [`flujo-y-concurrencia.test.ts`](../tests/flujo-y-concurrencia.test.ts).
 
 ## Reglas generales
 
@@ -35,9 +35,9 @@ La planilla de comprobación del anexo está escrita como prueba en [`tests/anex
     (`/incidencias`) y da el visto bueno de la limpieza. Registra mermas y vencimientos en cualquier depósito
     (`stock.merma`, Mati 10/12). No carga producción ni lecturas, no mueve stock ni hace ajustes libres o stock inicial,
     no corrige y no entra a catálogos, usuarios, datos ni a la configuración del correo.
-  - **Vendedor** (antes Cajero y Caja Comedor): caja del frente, ventas y facturas; `/alertas` le devuelve `[]`. Puede leer los catálogos. Mati (10/12):
-    anula solo SU última venta durante 15 minutos (`ventas.anular_propia`; cualquier otra, `ventas.anular`, es del
-    administrador) y ve en solo lectura el stock de Venta frente (`stock.ver_caja`, `GET /stock/caja`). No ve Depósitos
+  - **Vendedor** (antes Cajero y Caja Comedor): caja del frente, ventas y facturas; `/alertas` le devuelve `[]`. Puede leer los catálogos.
+    Anula solo SU última venta durante 5 minutos (en el frente, solo mientras sea la última de la caja; `ventas.anular_propia`; cualquier otra, `ventas.anular`, es del
+    administrador) y ve en solo lectura el stock de Venta frente (`stock.ver_caja`, `GET /stock/caja`). Mati (20/12): abre y cierra la caja, pero no ve cuánto dinero debería haber ni la arquea (`caja.arquear` es de administración). No ve Depósitos
     completo (`stock.ver`): `/stock`, `/stock/vendido`, `/envios` y `/movimientos` le dan `403`, igual que mover o ajustar.
   - **Caja Comedor** (`caja_comedor`, migración 0022): lo mismo que el cajero, en la caja del comedor; lo que vende sale
     de «Venta comedor» (y es el depósito que ve en `GET /stock/caja`). Además maneja las mesas y el pesaje de los productos por kilo (`mesas.operar`, migración 0028).
@@ -366,9 +366,16 @@ Cada renglón con producto suma a su stock (movimiento `compra`, en el sector de
 depósito; si ya salió de ahí, `409 stock_insuficiente`.
 Lo pagado nunca supera el total (trigger `pagos_proveedor_sin_exceso`). Importes en guaraníes enteros.
 
+Sin `compras.pagar`, la creación, el listado y el detalle devuelven `CompraOperativa`: no incluyen `estado`,
+`pagado`, `saldo`, `vencida`, `vencimiento` del pago ni `pagos`. El filtro `estado` devuelve 403. Se conservan
+los importes de la compra, las anulaciones de stock y los vencimientos de los lotes de cada renglón.
+
 | Método | Ruta | Cuerpo / consulta | Respuesta |
 |---|---|---|---|
-| GET | `/categorias` | `?todos` (admin/supervisor) | `Categoria[]` |
+| GET | `/categorias` | `?todos` (admin/supervisor) | `Categoria[]` con `imagen` (clave de la portada o `null` para usar iniciales) |
+| GET | `/categorias/:id/imagen` | con sesión | `{ dataUrl }` o 404 si no hay portada |
+| PUT | `/categorias/:id/imagen` | `{ foto }` (data URL JPEG, PNG o WebP, hasta 1,5 MB) · admin y dev | `{ imagen }` con la nueva clave |
+| DELETE | `/categorias/:id/imagen` | admin y dev | `{ imagen: null }` |
 | POST | `/categorias` | `{ nombre, sectores?: SectorId[] }` · admin | `Categoria` |
 | PATCH | `/categorias/:id` | `{ nombre?, activo?, sectores? }` · admin | `Categoria` |
 | PATCH | `/productos/:id` | `{ categoriaId: string \| null, codigo?: string }` (además de lo de B01; `codigo` opcional, para buscar) · admin | `Producto` |
@@ -421,7 +428,7 @@ prima como la leche. También lleva `iva` (0, 5 o 10). Toda venta descuenta del 
 «Materia prima»; movimiento `venta`), sin frenarse nunca; en Chipería, por lote, el más viejo primero
 (lo que no alcanza sale sin lote). Solo el **cajero** y la **caja del comedor** registran ventas (`ventas.registrar`); el administrador opera la
 caja, ve las ventas, anula cualquiera (`ventas.anular`, solo él) y factura, pero no vende. Las cajas anulan solo su
-última venta durante 15 minutos (`ventas.anular_propia`, Mati 10/12). El supervisor no entra.
+última venta durante 5 minutos (`ventas.anular_propia`); en el frente, como máximo hasta la venta siguiente. El supervisor no entra. Cuánto dinero debería haber en una caja lo sabe solo administración (`caja.arquear`): el vendedor la recibe sin importes, no la arquea y la cierra marcando la hora. Nadie carga ingresos ni retiros a mano en la caja.
 
 Revisión 2026-11-30: un retiro en efectivo no puede pasar el efectivo esperado (`400` «En la caja hay Gs. …», I9);
 anular un movimiento pide `motivo` (queda en `MovimientoCaja.motivoAnulacion`) y un arqueo o cierre sin `contado`
@@ -432,19 +439,21 @@ comedor no se cierra con mesas abiertas o con pagos parciales (`409 mesas_abiert
 
 | Método | Ruta | Cuerpo / consulta | Respuesta |
 |---|---|---|---|
-| GET | `/caja` | — | `Caja \| null` (la abierta, con totales por medio y movimientos; `deOtroDia: true` si se abrió un día anterior) |
-| POST | `/caja/abrir` | `{ fondoInicial }` | `Caja` (`409` si ya hay una abierta) |
-| POST | `/caja/movimientos` | `{ tipo: ingreso \| retiro, concepto, importe, medio? }` | `Caja` |
-| POST | `/caja/movimientos/:id/anular` | `{ motivo }` (solo los cargados a mano) | `Caja` |
-| POST | `/caja/arqueos` | `{ contado, nota? }` (arqueo parcial, sin cerrar) | `Caja` |
-| POST | `/caja/cerrar` | `{ contado, nota? }` | `Caja` cerrada con `diferencia` |
+| GET | `/caja` | — | `Caja \| null` (la abierta; `deOtroDia: true` si se abrió un día anterior). Con `caja.arquear` (administración) trae totales por medio, lo esperado, movimientos y arqueos; el vendedor recibe `CajaSinImportes`: quién la abrió y cuándo, sin ningún importe |
+| POST | `/caja/abrir` | `{ fondoInicial }` | `Caja` o `CajaSinImportes`, según quién pide (`409` si ya hay una abierta) |
+| POST | `/caja/movimientos` | — | `403` siempre: en la caja no se cargan ingresos ni retiros a mano (los pagos van desde y hacia administración) |
+| POST | `/caja/movimientos/:id/anular` | `{ motivo }` (solo los cargados a mano que hayan quedado) · `caja.arquear` | `Caja` |
+| POST | `/caja/arqueos` | `{ contado, nota? }` (arqueo parcial, sin cerrar) · `caja.arquear` | `Caja` |
+| POST | `/caja/cerrar` | Administración: `{ contado, nota? }`. Vendedor: sin cuerpo; queda la hora y quién cerró, sin contar el efectivo (`contado` y `diferencia` en `null`; lo esperado se guarda para administración) | `Caja` cerrada con `diferencia`, o `CajaSinImportes` |
 | GET | `/cajas` | `?desde&hasta` · admin | `Caja[]` |
-| GET | `/cajas/:id` | — · admin | `Caja` |
-| GET | `/ventas/productos` | — | `ProductoVenta[]` (con precio y `stock` en el depósito de la caja: «Venta frente» o «Venta comedor»; la del comedor lista solo las categorías que recibe Venta comedor, con los productos por kilo marcados `porKilo: true`; la del frente no los lista). No pide `stock.ver` |
-| GET | `/ventas` | `?caja&desde&hasta` (cada caja, por defecto la suya abierta) · cajero y admin | `Venta[]`; a las cajas, en su última venta de la caja abierta, `anulableHasta` (ISO: hasta cuándo la pueden anular ellas; en las demás, `null`) |
+| GET | `/cajas/:id` | — · `caja.arquear` | `Caja` |
+| GET | `/ventas/productos` | `?punto` | `ProductoVenta[]` activos con precio de esa caja, `categoriaId`, referencia `imagen` y `stock` de su depósito. El frente excluye los productos por kilo. |
+| POST | `/ventas/clientes` | `?punto` · `{ buscar }` | Vendedor de Frente o Comedor: hasta 12 coincidencias por nombre y/o RUC del padrón y de ventas no anuladas de ese punto. Desde dos caracteres; devuelve nombre, RUC y dirección, sin el historial. |
+| POST | `/ventas/clientes/nuevo` | `?punto` · `{ nombre, ruc }` | Alta independiente del cobro en un punto autorizado y activo. RUC/CI único sin puntos, espacios ni guiones. `409` para duplicados o el documento `1` (Varios). |
+| GET | `/ventas` | Administración: `?caja&cajaDe&usuario&desde&hasta`. Vendedor: solo las últimas 5 de la caja abierta de su punto (no elige otra) | `Venta[]`; a las cajas, `anulableHasta` (ISO) en la venta que pueden anular ellas y `null` en las demás |
 | GET | `/ventas/:id` | — | `Venta` |
 | POST | `/ventas` | `PedidoVenta`: `{ items: [{ productoId, cantidad } \| { productoId: <producto por kilo>, pesoGramos }], descuento?, motivoDescuento?, medio \| pagos: [{ medio, importe, banco?, chequeNumero? }], recibido?, clienteNombre?, clienteRuc? }` (`pagos`: cobro híbrido, las partes suman justo el total; `recibido` se compara con la parte en efectivo; `pesoGramos`: lo que marca la balanza, que ya descuenta el plato (el sistema no resta tara); queda un renglón por plato con `pesoGramos`, cantidad 1 y el precio del kilo de ese producto; solo en la caja del comedor y solo para productos por kilo: `400` «… se vende por unidad, no por peso» si no lo es) | `Venta` · solo cajero y caja comedor (`409 caja_de_otro_dia` si la caja abierta es de un día anterior: «Esta caja se abrió el 09/12. Cerrala (contá el efectivo) y abrí una nueva para vender hoy.») |
-| POST | `/ventas/:id/anular` | `{ motivo }` (solo con la caja abierta, si no `409 caja_cerrada`; devuelve el stock al mismo depósito y lote y anula la factura; ya anulada: `409 venta_anulada`, el stock vuelve una sola vez aunque lleguen dos pedidos a la vez) · admin, cualquier venta; cajero y caja comedor (`ventas.anular_propia`), solo la última venta que registraron ellos en su caja (contando las anuladas: anulada la última, la anterior no pasa a ser anulable) y dentro de los 15 minutos; si no, `403` «Solo podés anular tu última venta durante 15 minutos. Pedile al administrador que la anule.». Una venta de mesa se anula entera y la mesa no se reabre. Los demás roles: `403` «…la anula el administrador: pedíselo.» | `Venta` |
+| POST | `/ventas/:id/anular` | `{ motivo }` (solo con la caja abierta, si no `409 caja_cerrada`; devuelve el stock al mismo depósito y lote y anula la factura; ya anulada: `409 venta_anulada`, el stock vuelve una sola vez aunque lleguen dos pedidos a la vez) · admin, cualquier venta; cajero y caja comedor (`ventas.anular_propia`), solo la última venta que registraron ellos en su caja (contando las anuladas: anulada la última, la anterior no pasa a ser anulable) y dentro de los 5 minutos; si no, `403` «Solo podés anular tu última venta durante 5 minutos. Pedile al administrador que la anule.». En el frente además tiene que ser la última venta de la caja: cualquier venta nueva en esa caja termina la oportunidad (`403` «Solo podés anular la última venta de la caja durante 5 minutos. Pedile al administrador que la anule.»). Una venta de mesa se anula entera y la mesa no se reabre. Los demás roles: `403` «…la anula el administrador: pedíselo.» | `Venta` |
 | GET | `/factura/config?talonario=` | — (`frente`, `comedor` o `chipasticks`; sin decir, `comedor`) | `ConfigFactura` del talonario (timbrado, vigencia, prefijo, primer y último número y posiciones en mm; la hoja es siempre oficio 216 × 330 mm con original y duplicado) |
 | GET | `/factura/proxima?talonario=` | — · admin | `{ numero, numeroCompleto }`: la próxima factura que va a salir de ese talonario |
 | PUT | `/factura/config?talonario=` | `ConfigFactura` · admin | `ConfigFactura` |
@@ -480,6 +489,7 @@ Ver: `mesas.operar` (caja comedor) o el administrador; cargar y cobrar: solo `me
 | PATCH | `/mesas/:id` | `{ nombre?, activa? }` · dev | `Mesa` (`409 mesa_ocupada` si se desactiva con la cuenta abierta) |
 | GET | `/mesas/:id/cuenta` | — | `CuentaMesa \| null` (renglones, pagos, `porComensal` con lo que debe cada uno, `sinAsignar`, `falta`) |
 | POST | `/mesas/:id/items` | `{ productoId, pesoGramos, comensal? }` (plato: un producto por kilo y lo que marca la balanza, ya sin el plato; sin `productoId`: `400` «Elegí qué se pesa…») o `{ productoId, cantidad?, comensal? }` (por unidad; un producto por kilo sin peso: `400`) | `CuentaMesa` (abre la cuenta si la mesa estaba libre) |
+| POST | `/mesas/:id/items?punto=…` | Desde Caja: `{ items, cuentaId, subtotal }`, de 1 a 100 renglones como arriba, `cuentaId` es `null` para mesa libre | `CuentaMesa`; agrega todo junto sin cobrar. Si cambia la cuenta o el importe, `409` sin agregar nada. |
 | PATCH | `/mesas/:id/items/:item` | `{ comensal }` | `CuentaMesa` (`409 ya_pagado` si ese comensal ya pagó lo suyo) |
 | POST | `/mesas/:id/items/:item/quitar` | — | `CuentaMesa` (queda en el registro de cambios; `409 ya_pagado` como arriba) |
 | POST | `/mesas/:id/liberar` | — (solo sin renglones ni pagos) | `Mesa` |

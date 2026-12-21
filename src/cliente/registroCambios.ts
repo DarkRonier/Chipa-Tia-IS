@@ -161,8 +161,10 @@ function especial(a: Auditoria, antes: unknown, despues: unknown, sector: (s: Se
     const punto = typeof x.puntoNombre === 'string' ? `caja ${x.puntoNombre}`
       : x.punto === 'frente' ? 'caja del frente' : x.punto === 'comedor' ? 'caja del comedor' : null
     const diferencia = num(y.diferencia)
-    const detalle = [
-      `Ventas: ${gs(num(x.totalVentas))}${typeof x.cantidadVentas === 'number' ? ` (${x.cantidadVentas === 1 ? '1 venta' : `${x.cantidadVentas} ventas`})` : ''}.`,
+    const ventas = `Ventas: ${gs(num(x.totalVentas))}${typeof x.cantidadVentas === 'number' ? ` (${x.cantidadVentas === 1 ? '1 venta' : `${x.cantidadVentas} ventas`})` : ''}.`
+    // El vendedor cierra marcando la hora (Mati, 20/12): no hay efectivo contado ni diferencia.
+    const detalle = typeof y.contado !== 'number' ? [ventas, `Efectivo que tenía que haber: ${gs(num(y.esperado))}. Cerró sin contar el efectivo.`] : [
+      ventas,
       `Efectivo que tenía que haber: ${gs(num(y.esperado))}. Contó ${gs(num(y.contado))}.`,
       diferencia === 0 ? 'No faltó ni sobró nada.' : diferencia < 0 ? `Faltaron ${gs(-diferencia)}.` : `Sobraron ${gs(diferencia)}.`,
     ]

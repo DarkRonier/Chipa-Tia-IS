@@ -21,10 +21,9 @@ export function GestionPuntos() {
   const [editando, setEditando] = useState<string | null>(null)
   const [nuevoNombre, setNuevoNombre] = useState('')
   const [desactivando, setDesactivando] = useState<string | null>(null)
-  const recargar = puntos.recargar
-  const crear = useAccion(() => post<PuntoVenta>('/puntos-venta', { nombre, tipo }).then((r) => { recargar(); return r }))
+  const crear = useAccion(() => post<PuntoVenta>('/puntos-venta', { nombre, tipo }))
   const cambiar = useAccion((id: string, cambio: { nombre?: string; activo?: boolean }) =>
-    patch<PuntoVenta>(`/puntos-venta/${id}`, cambio).then((r) => { recargar(); return r }))
+    patch<PuntoVenta>(`/puntos-venta/${id}`, cambio))
   const delTipo = puntos.lista.filter((p) => p.tipo === tipo).length
   const sugerido = `${NOMBRE_TIPO_PUNTO[tipo]} ${delTipo + 1}`
   return (

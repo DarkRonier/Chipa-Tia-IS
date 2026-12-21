@@ -21,11 +21,11 @@ import { MAX_PESO_PLATO, montoPlato } from '../../shared/mesas'
 import { anulablePropiaHasta, limiteEnvios, MINUTOS_ANULAR_PROPIA, puede } from '../../shared/permisos'
 import {
   DEPOSITO, MEDIO_CON_BANCO, MEDIOS_PAGO, NOMBRE_TIPO_PUNTO, TALONARIOS, USOS_FACTURA, tipoDePunto,
-  type Arqueo, type Caja, type ConfigFactura, type EnvioHoy, type Factura, type Iva, type MedioPago, type MovimientoCaja, type PartePago, type ProductoVenta,
+  type Arqueo, type Caja, type CajaSinImportes, type ConfigFactura, type EnvioHoy, type Factura, type Iva, type MedioPago, type MovimientoCaja, type PartePago, type ProductoVenta,
   type PuntoCaja, type PuntoVenta, type SectorId, type TipoPunto, type TalonarioId, type TotalesMedio, type UsoFactura, type UsosFactura, type Venta, type VentaItem,
 } from '../../shared/tipos'
-import { sentenciaAuditoria } from '../auditoria'
-import { ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
+import { sentenciaAuditoria, sentenciaAuditoriaSi } from '../auditoria'
+import { ahora, ejecutar, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1, UsuarioSesion, ValorSQL } from '../entorno'
 import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
 import { sqlMovimientoDelSector } from '../productosDelSector'
@@ -96,7 +96,7 @@ export const esDeOtroDia = (caja: { dia: string }) => caja.dia < ahora().dia
  */
 export function controlarCajaDelDia(caja: { dia: string }, para = 'vender hoy') {
   if (!esDeOtroDia(caja)) return
-  throw conflicto('caja_de_otro_dia', `Esta caja se abrió el ${diaLegible(caja.dia).slice(0, 5)}. Cerrala (contá el efectivo) y abrí una nueva para ${para}.`)
+  throw conflicto('caja_de_otro_dia', `Esta caja se abrió el ${diaLegible(caja.dia).slice(0, 5)}. Cerrala y abrí una nueva para ${para}.`)
 }
 
 /** El punto de venta del pedido (?punto=<id>); ver `puntoDe`. */
@@ -300,11 +300,22 @@ async function mesasAlCerrar(db: BaseD1, cajaId: string): Promise<SentenciaD1[]>
 }
 
 const SOLO_CAJA = 'La caja la manejan los vendedores y el administrador.'
+const SOLO_ADMIN = 'El dinero de la caja lo controla administración.'
+
+/**
+ * La caja como la ve quien pide (Mati, 20/12): cuánto dinero debería haber lo sabe solo administración (`caja.arquear`).
+ * El vendedor recibe quién la abrió y cuándo, sin el fondo, lo vendido, lo esperado, los movimientos ni los arqueos.
+ */
+function paraQuien(u: UsuarioSesion, caja: Caja): Caja | CajaSinImportes {
+  if (puede(u, 'caja.arquear')) return caja
+  const { id, punto, puntoNombre, tipo, abierta, abiertaPorNombre, abiertaEn, dia, cerradaPorNombre, cerradaEn, deOtroDia } = caja
+  return { id, punto, puntoNombre, tipo, abierta, abiertaPorNombre, abiertaEn, dia, cerradaPorNombre, cerradaEn, deOtroDia }
+}
 
 /** La caja abierta con sus movimientos y arqueos, o null si está cerrada. */
 rutasCaja.get('/caja', requiere('caja.operar', SOLO_CAJA), async (c) => {
   const abierta = await cajaAbierta(c.env.DB, (await puntoDelPedido(c)).id)
-  return c.json<Caja | null>(abierta ? { ...await detalleCaja(c.env.DB, abierta.id), deOtroDia: esDeOtroDia(abierta) } : null)
+  return c.json(abierta ? paraQuien(c.get('usuario'), { ...await detalleCaja(c.env.DB, abierta.id), deOtroDia: esDeOtroDia(abierta) }) : null)
 })
 
 rutasCaja.post('/caja/abrir', requiere('caja.operar', SOLO_CAJA), async (c) => {
@@ -325,38 +336,15 @@ rutasCaja.post('/caja/abrir', requiere('caja.operar', SOLO_CAJA), async (c) => {
     if (e instanceof Error && /UNIQUE/i.test(e.message)) throw conflicto('caja_abierta', 'La caja ya está abierta.')
     throw e
   }
-  return c.json<Caja>(await detalleCaja(db, id))
+  return c.json(paraQuien(u, await detalleCaja(db, id)))
 })
 
-rutasCaja.post('/caja/movimientos', requiere('caja.operar', SOLO_CAJA), async (c) => {
-  const db = c.env.DB
-  const u = c.get('usuario')
-  const b = await cuerpo(c)
-  const caja = await cajaAbiertaObligatoria(db, await puntoDelPedido(c))
-  if (b.tipo !== 'ingreso' && b.tipo !== 'retiro') throw invalido('Elegí si es un ingreso o un retiro.')
-  const importe = importeGs(b.importe, 'el importe')
-  const medio = vacio(b.medio) ? 'efectivo' : medioPago(b.medio)
-  const concepto = texto(b.concepto, 'el concepto', { max: 200 })
-  // Un cero de más no se guarda sin que nadie lo note (revisión 2026-11-30, I9): no sale más efectivo del que hay.
-  if (b.tipo === 'retiro' && medio === 'efectivo') {
-    const [actual] = await leerCajas(db, 'WHERE c.id = ?', caja.id)
-    if (importe > actual.esperadoEfectivo) {
-      throw invalido(`En la caja hay ${gs(Math.max(0, actual.esperadoEfectivo))}. No se pueden retirar ${gs(importe)}. Revisá el importe.`)
-    }
-  }
-  const { fecha, dia } = ahora()
-  try {
-    await db.batch([sentenciaMovimientoCaja(db, {
-      id: nuevoId(), cajaId: caja.id, tipo: b.tipo, medio, importe, concepto, origen: 'manual', origenId: null, usuarioId: u.id, fecha, dia,
-    })])
-  } catch (e) {
-    if (esCajaCerrada(e)) throw cajaCerradaError()
-    throw e
-  }
-  return c.json<Caja>(await detalleCaja(db, caja.id))
+// Mati (20/12): en la caja no se cargan ingresos ni retiros a mano; los pagos van desde y hacia administración.
+rutasCaja.post('/caja/movimientos', requiere('caja.operar', SOLO_CAJA), () => {
+  throw prohibido('En la caja no se cargan ingresos ni retiros: los pagos se hacen desde administración.')
 })
 
-rutasCaja.post('/caja/movimientos/:id/anular', requiere('caja.operar', SOLO_CAJA), async (c) => {
+rutasCaja.post('/caja/movimientos/:id/anular', requiere('caja.arquear', SOLO_ADMIN), async (c) => {
   const db = c.env.DB
   const u = c.get('usuario')
   const m = await una<{ caja_id: string; origen: string; anulado_en: string | null; cerrada_en: string | null; punto: PuntoCaja; punto_nombre: string | null }>(
@@ -412,12 +400,36 @@ async function arquear(db: BaseD1, punto: PuntoVenta, usuarioId: string, b: Reco
   return detalleCaja(db, caja.id)
 }
 
-rutasCaja.post('/caja/arqueos', requiere('caja.operar', SOLO_CAJA), async (c) => {
+/**
+ * Cierre del vendedor (Mati, 20/12): queda la hora y quién cerró, sin contar el efectivo. Lo esperado se guarda para
+ * administración y no se le informa.
+ */
+async function cerrarSinContar(db: BaseD1, punto: PuntoVenta, u: UsuarioSesion) {
+  const caja = await cajaAbiertaObligatoria(db, punto)
+  const pasarMesas = punto.tipo === 'comedor' ? await mesasAlCerrar(db, caja.id) : []
+  const [actual] = await leerCajas(db, 'WHERE c.id = ?', caja.id)
+  const esperado = actual.esperadoEfectivo
+  const [, cierre] = await db.batch([
+    // Antes del cierre y solo si sigue abierta: dos cierres a la vez dejan una sola línea.
+    sentenciaAuditoriaSi(db, { tabla: 'cajas', registroId: caja.id, accion: 'cerrar', usuarioId: u.id, antes: actual, despues: { esperado, contado: null, diferencia: null, nota: '' } },
+      'SELECT 1 FROM cajas WHERE id = ? AND cerrada_en IS NULL', caja.id),
+    sentencia(db, 'UPDATE cajas SET cerrada_por = ?, cerrada_en = ?, esperado_efectivo = ?, resumen_cierre = ? WHERE id = ? AND cerrada_en IS NULL',
+      u.id, ahora().fecha, esperado, JSON.stringify(actual.totales), caja.id),
+    ...pasarMesas,
+  ])
+  if (!cierre.meta.changes) throw cajaCerradaError()
+  return paraQuien(u, await detalleCaja(db, caja.id))
+}
+
+rutasCaja.post('/caja/arqueos', requiere('caja.arquear', SOLO_ADMIN), async (c) => {
   return c.json<Caja>(await arquear(c.env.DB, await puntoDelPedido(c), c.get('usuario').id, await cuerpo(c), false))
 })
 
 rutasCaja.post('/caja/cerrar', requiere('caja.operar', SOLO_CAJA), async (c) => {
-  return c.json<Caja>(await arquear(c.env.DB, await puntoDelPedido(c), c.get('usuario').id, await cuerpo(c), true))
+  const u = c.get('usuario')
+  const punto = await puntoDelPedido(c)
+  if (!puede(u, 'caja.arquear')) return c.json(await cerrarSinContar(c.env.DB, punto, u))
+  return c.json<Caja>(await arquear(c.env.DB, punto, u.id, await cuerpo(c), true))
 })
 
 /** Historial de cajas (administrador). */
@@ -432,7 +444,7 @@ rutasCaja.get('/cajas', requiere('reportes.detallados', 'El historial de cajas l
   return c.json<Caja[]>(await leerCajas(c.env.DB, partes.length ? `WHERE ${partes.join(' AND ')}` : '', ...params))
 })
 
-rutasCaja.get('/cajas/:id', requiere('caja.operar', SOLO_CAJA), async (c) => {
+rutasCaja.get('/cajas/:id', requiere('caja.arquear', SOLO_ADMIN), async (c) => {
   return c.json<Caja>(await detalleCaja(c.env.DB, c.req.param('id')))
 })
 
@@ -447,7 +459,7 @@ export async function alertasCaja(db: BaseD1, u: Pick<UsuarioSesion, 'rol' | 'pu
     if (!c || c.dia >= hoy) continue
     const cual = varias ? `La caja ${punto.nombre}` : 'La caja'
     r.push({
-      tipo: 'caja_sin_cerrar', sector: null, texto: `${cual} está abierta desde el ${diaLegible(c.dia)}: arqueala y cerrala.`,
+      tipo: 'caja_sin_cerrar', sector: null, texto: `${cual} está abierta desde el ${diaLegible(c.dia)}: cerrala.`,
       enlace: varias && punto.id !== puntos[0].id ? `/caja?punto=${encodeURIComponent(punto.id)}` : '/caja',
     })
   }
@@ -474,6 +486,8 @@ export interface FilaProductoVenta {
   /** 0 = esta caja no lo vende nunca (la del frente no vende lo que se cobra por kilo). */
   en_esta_caja: number
   categoria: string | null
+  categoria_id: string | null
+  imagen_clave: string | null
   stock: number
 }
 
@@ -489,7 +503,7 @@ const columnaPrecio = (tipo: TipoPunto) => (tipo === 'comedor' ? 'p.precio_comed
 const sqlProductoVenta = (tipo: TipoPunto) => `SELECT p.id, p.codigo, p.nombre, p.sector, s.nombre AS sector_nombre, ${columnaPrecio(tipo)} AS precio_venta, p.iva, p.activo, s.con_lotes, p.sin_stock, p.por_kilo,
     ${depositoDeVenta(tipo)} AS deposito_id,
     ${tipo === 'comedor' ? '1' : 'p.por_kilo = 0'} AS en_esta_caja,
-    (SELECT nombre FROM categorias WHERE id = p.categoria_id) AS categoria,
+    p.categoria_id, p.imagen_clave, (SELECT nombre FROM categorias WHERE id = p.categoria_id) AS categoria,
     COALESCE((SELECT SUM(m.cantidad) FROM movimientos m WHERE m.sector = p.sector AND m.producto_id = p.id AND m.deposito_id = ${depositoDeVenta(tipo)}), 0) AS stock
   FROM productos p JOIN sectores s ON s.id = p.sector`
 
@@ -627,10 +641,67 @@ rutasCaja.get('/ventas/productos', requiere('ventas.registrar'), async (c) => {
   )
   return c.json<ProductoVenta[]>(filas.map((f) => ({
     id: f.id, codigo: f.codigo, nombre: f.nombre, sector: f.sector, sectorNombre: f.sector_nombre, precio: f.precio_venta!, iva: f.iva,
-    stock: f.stock,
+    categoriaId: f.categoria_id, imagen: f.imagen_clave, stock: f.stock,
     sinStock: !!f.sin_stock,
     porKilo: !!f.por_kilo,
   })))
+})
+
+async function puntoClientes(c: Context<Entorno>) {
+  const punto = await puntoDelPedido(c)
+  if (!punto.activo) throw prohibido('Solo para cajas activas.')
+  return punto.id
+}
+
+const documentoVenta = "replace(replace(replace(v.cliente_ruc, '-', ''), '.', ''), ' ', '')"
+
+rutasCaja.post('/ventas/clientes/nuevo', requiere('ventas.registrar'), async (c) => {
+  const punto = await puntoClientes(c)
+  const b = await cuerpo(c)
+  const nombre = texto(b.nombre, 'el nombre', { max: 120 })
+  const ruc = texto(b.ruc, 'el RUC o CI', { max: 30 })
+  const documento = ruc.replace(/[. -]/g, '')
+  if (!/^\d+$/.test(documento)) throw invalido('RUC o CI inválido.')
+  if (documento === '1') throw conflicto('documento_reservado', 'El RUC 1 está reservado para Varios.')
+  // Una sola operación: también se consideran los clientes anteriores al padrón, sin tocar las ventas.
+  const resultado = await ejecutar(c.env.DB, `
+    INSERT INTO clientes (documento, nombre, ruc, punto, usuario_id, creado_en)
+    SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
+      SELECT 1 FROM ventas v
+      WHERE v.anulada_en IS NULL AND v.cliente_nombre <> '' AND ${documentoVenta} = ?
+    ) ON CONFLICT(documento) DO NOTHING`,
+    documento, nombre, ruc, punto, c.get('usuario').id, ahora().fecha, documento)
+  if (!resultado.meta.changes) throw conflicto('cliente_duplicado', 'El RUC o CI ya está registrado.')
+  return c.json({ nombre, ruc, direccion: '' })
+})
+
+// POST para no dejar documentos en la URL. SQLite solo pasa a minúsculas las letras ASCII.
+const nombreBuscable = [...'áéíóúüñÁÉÍÓÚÜÑ'].reduce((sql, letra) =>
+  `replace(${sql}, '${letra}', '${letra.normalize('NFD')[0]}')`, 'nombre')
+
+rutasCaja.post('/ventas/clientes', requiere('ventas.registrar'), async (c) => {
+  const punto = await puntoClientes(c)
+  const buscar = textoOpcional((await cuerpo(c)).buscar, 'La búsqueda', 150) ?? ''
+  const palabras = buscar.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[.\-]/g, '').split(/\s+/).filter(Boolean)
+  if (palabras.join('').length < 2) return c.json([])
+  const clientes = await todas<ReturnType<typeof leerCliente>>(c.env.DB, `
+    WITH datos AS (
+      SELECT nombre, ruc, '' AS direccion, documento, 1 AS registrado, 0 AS numero FROM clientes WHERE punto = ?
+      UNION ALL
+      SELECT v.cliente_nombre, v.cliente_ruc, v.cliente_direccion, ${documentoVenta}, 0, v.numero
+      FROM ventas v JOIN cajas k ON k.id = v.caja_id
+      WHERE k.punto = ? AND v.anulada_en IS NULL AND v.cliente_nombre <> ''
+        AND (lower(v.cliente_nombre) <> 'varios' OR v.cliente_ruc <> '')
+    ), ultimos AS (
+      SELECT *, lower(${nombreBuscable}) AS nombre_busca, row_number() OVER (
+        PARTITION BY coalesce(nullif(documento, ''), 'nombre:' || nombre || direccion)
+        ORDER BY registrado DESC, numero DESC
+      ) AS fila FROM datos
+    )
+    SELECT nombre, ruc, direccion FROM ultimos WHERE fila = 1 AND documento <> '1'
+      AND ${palabras.map(() => "instr(nombre_busca || ' ' || documento, ?) > 0").join(' AND ')}
+    ORDER BY registrado DESC, numero DESC, nombre LIMIT 12`, punto, punto, ...palabras)
+  return c.json(clientes)
 })
 
 interface FilaVenta {
@@ -727,44 +798,60 @@ export async function unaVenta(db: BaseD1, id: string): Promise<Venta> {
 rutasCaja.get('/ventas', verVentas, async (c) => {
   const q = c.req.query()
   const db = c.env.DB
+  const u = c.get('usuario')
+  const todasLasCajas = puede(u, 'reportes.detallados')
   const partes: string[] = []
   const params: ValorSQL[] = []
-  if (!vacio(q.caja)) {
+  // El vendedor ve las últimas cinco de la caja abierta de su punto y de ninguna otra.
+  let suCaja: { id: string; tipo: TipoPunto } | null = null
+  if (!todasLasCajas) {
+    const punto = await puntoDelPedido(c)
+    const abierta = await cajaAbierta(db, punto.id)
+    if (!abierta) return c.json<Venta[]>([])
+    suCaja = { id: abierta.id, tipo: punto.tipo }
+    partes.push(`v.id IN (SELECT id FROM ventas WHERE caja_id = ? ORDER BY numero DESC LIMIT ${VENTAS_RECIENTES})`)
+    params.push(abierta.id)
+  } else if (!vacio(q.caja)) {
     partes.push('v.caja_id = ?')
     params.push(texto(q.caja, 'la caja', { max: 100 }))
-  } else if (!puede(c.get('usuario'), 'reportes.detallados')) {
-    // El cajero (o la caja del comedor) ve las ventas de su caja abierta.
-    const abierta = await cajaAbierta(db, (await puntoDelPedido(c)).id)
-    if (!abierta) return c.json<Venta[]>([])
-    partes.push('v.caja_id = ?')
-    params.push(abierta.id)
   }
   const desde = diaOpcional(q.desde, 'La fecha desde')
   const hasta = diaOpcional(q.hasta, 'La fecha hasta')
   if (desde) { partes.push('v.dia >= ?'); params.push(desde) }
   if (hasta) { partes.push('v.dia <= ?'); params.push(hasta) }
   // El administrador filtra todas las ventas por quién vendió y por caja (Mati, 2026-12-18).
-  if (puede(c.get('usuario'), 'reportes.detallados')) {
+  if (todasLasCajas) {
     if (!vacio(q.usuario)) { partes.push('v.usuario_id = ?'); params.push(texto(q.usuario, 'el usuario', { max: 100 })) }
     if (!vacio(q.cajaDe)) { partes.push('k.punto = ?'); params.push(texto(q.cajaDe, 'la caja', { max: 100 })) }
   }
   const ventas = await leerVentas(db, partes.length ? `WHERE ${partes.join(' AND ')}` : '', ...params)
-  // Las cajas (Mati, 10/12): en su última venta, hasta cuándo la pueden anular ellas mismas.
-  const u = c.get('usuario')
-  if (puede(u, 'ventas.anular_propia') && !puede(u, 'ventas.anular')) {
-    const abierta = await cajaAbierta(db, (await puntoDelPedido(c)).id)
-    const ultima = abierta ? await ultimaVentaPropia(db, abierta.id, u.id) : null
-    for (const v of ventas) v.anulableHasta = v.cajaId === abierta?.id ? anulablePropiaHasta(v, ultima) : null
+  // Las cajas: hasta cuándo pueden anular ellas mismas la venta que les toca (ver `anulablePorLaCaja`).
+  if (suCaja && puede(u, 'ventas.anular_propia') && !puede(u, 'ventas.anular')) {
+    const ultima = await anulablePorLaCaja(db, suCaja.id, suCaja.tipo, u.id)
+    for (const v of ventas) v.anulableHasta = anulablePropiaHasta(v, ultima)
   }
   return c.json<Venta[]>(ventas)
 })
 
-/** La última venta (anulada o no) que registró un usuario en una caja, o null. */
-async function ultimaVentaPropia(db: BaseD1, cajaId: string, usuarioId: string): Promise<string | null> {
-  return (await una<{ id: string }>(db, 'SELECT id FROM ventas WHERE caja_id = ? AND usuario_id = ? ORDER BY numero DESC LIMIT 1', cajaId, usuarioId))?.id ?? null
+/** Cuántas ventas ve el vendedor al lado de la venta en curso. */
+const VENTAS_RECIENTES = 5
+
+/**
+ * Comedor: la última venta del usuario. En Frente además tiene que ser la última de la caja.
+ * Cuentan también las anuladas: anulada la última, la anterior no pasa a ser anulable.
+ */
+async function anulablePorLaCaja(db: BaseD1, cajaId: string, tipo: TipoPunto, usuarioId: string) {
+  if (tipo !== 'frente') {
+    const f = await una<{ id: string }>(db, 'SELECT id FROM ventas WHERE caja_id = ? AND usuario_id = ? ORDER BY numero DESC LIMIT 1', cajaId, usuarioId)
+    return f?.id ?? null
+  }
+  const f = await una<{ id: string; usuario_id: string }>(db, 'SELECT id, usuario_id FROM ventas WHERE caja_id = ? ORDER BY numero DESC LIMIT 1', cajaId)
+  return f?.usuario_id === usuarioId ? f.id : null
 }
 
-export const MENSAJE_ANULAR_PROPIA = `Solo podés anular tu última venta durante ${MINUTOS_ANULAR_PROPIA} minutos. Pedile al administrador que la anule.`
+const mensajeAnularPropia = (tipo: TipoPunto) => tipo === 'frente'
+  ? `Solo podés anular la última venta de la caja durante ${MINUTOS_ANULAR_PROPIA} minutos. Pedile al administrador que la anule.`
+  : `Solo podés anular tu última venta durante ${MINUTOS_ANULAR_PROPIA} minutos. Pedile al administrador que la anule.`
 
 /** Anular: el administrador cualquier venta (`ventas.anular`); las cajas, solo su última y por poco tiempo (`ventas.anular_propia`). */
 const puedeAnular: MiddlewareHandler<Entorno> = async (c, next) => {
@@ -831,9 +918,9 @@ rutasCaja.post('/ventas', requiere('ventas.registrar'), async (c) => {
   return c.json<Venta>(await unaVenta(db, id))
 })
 
-// Anular una venta es del administrador (acordado con Mati). Mati (10/12): cada caja anula además SU última venta
-// durante 15 minutos, con la caja abierta; cualquier otra se la pide al administrador. Es la misma anulación (devuelve
-// el stock y anula la factura). Una venta de mesa se anula entera y la mesa no se reabre.
+// Con la caja abierta, el vendedor puede anular su última venta dentro del plazo; cualquier otra se la pide
+// al administrador. La anulación devuelve el stock y anula la factura. Una venta de mesa se anula entera
+// y la mesa no se reabre.
 rutasCaja.post('/ventas/:id/anular', puedeAnular, async (c) => {
   const db = c.env.DB
   const u = c.get('usuario')
@@ -846,8 +933,10 @@ rutasCaja.post('/ventas/:id/anular', puedeAnular, async (c) => {
   )
   if (caja) soloSuCaja(u, { id: caja.punto, nombre: caja.punto_nombre ?? caja.punto })
   if (caja?.cerrada_en) throw conflicto('caja_cerrada', 'Esa venta es de una caja que ya se cerró: no se puede anular.')
-  if (!puede(u, 'ventas.anular') && !anulablePropiaHasta(venta, await ultimaVentaPropia(db, venta.cajaId, u.id))) {
-    throw prohibido(MENSAJE_ANULAR_PROPIA)
+  if (!puede(u, 'ventas.anular')) {
+    const tipo = tipoDePunto(venta.punto)
+    const ultima = await anulablePorLaCaja(db, venta.cajaId, tipo, u.id)
+    if (!anulablePropiaHasta(venta, ultima)) throw prohibido(mensajeAnularPropia(tipo))
   }
   const movs = await todas<{ sector: SectorId; producto_id: string; deposito_id: string; lote: string | null; cantidad: number }>(
     db, `SELECT sector, producto_id, deposito_id, lote, cantidad FROM movimientos WHERE venta_id = ? AND tipo = 'venta'`, venta.id,
