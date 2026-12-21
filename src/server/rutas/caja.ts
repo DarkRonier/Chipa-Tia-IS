@@ -18,7 +18,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import type { Alerta } from '../../shared/alertas'
 import { diaLegible, diaPY } from '../../shared/hora'
 import { MAX_PESO_PLATO, montoPlato } from '../../shared/mesas'
-import { anulablePropiaHasta, limiteEnvios, MINUTOS_ANULAR_FRENTE, MINUTOS_ANULAR_PROPIA, puede } from '../../shared/permisos'
+import { anulablePropiaHasta, limiteEnvios, MINUTOS_ANULAR_PROPIA, puede } from '../../shared/permisos'
 import {
   DEPOSITO, MEDIO_CON_BANCO, MEDIOS_PAGO, NOMBRE_TIPO_PUNTO, TALONARIOS, USOS_FACTURA, tipoDePunto,
   type Arqueo, type Caja, type CajaSinImportes, type ConfigFactura, type EnvioHoy, type Factura, type Iva, type MedioPago, type MovimientoCaja, type PartePago, type ProductoVenta,
@@ -827,8 +827,8 @@ rutasCaja.get('/ventas', verVentas, async (c) => {
   const ventas = await leerVentas(db, partes.length ? `WHERE ${partes.join(' AND ')}` : '', ...params)
   // Las cajas: hasta cuándo pueden anular ellas mismas la venta que les toca (ver `anulablePorLaCaja`).
   if (suCaja && puede(u, 'ventas.anular_propia') && !puede(u, 'ventas.anular')) {
-    const { ultima, minutos } = await anulablePorLaCaja(db, suCaja.id, suCaja.tipo, u.id)
-    for (const v of ventas) v.anulableHasta = anulablePropiaHasta(v, ultima, new Date(), minutos)
+    const ultima = await anulablePorLaCaja(db, suCaja.id, suCaja.tipo, u.id)
+    for (const v of ventas) v.anulableHasta = anulablePropiaHasta(v, ultima)
   }
   return c.json<Venta[]>(ventas)
 })
@@ -837,22 +837,20 @@ rutasCaja.get('/ventas', verVentas, async (c) => {
 const VENTAS_RECIENTES = 5
 
 /**
- * La venta que una caja anula sin el administrador, y por cuántos minutos. Sigue siendo solo una venta propia (Mati,
- * 10/12). Comedor: la última del usuario, 15 minutos. Frente (Mati, 20/12): además tiene que ser la última de la caja
- * (cualquier venta nueva en esa caja, de quien sea, termina la oportunidad) y son 5 minutos. Cuentan también las
- * anuladas: anulada la última, la anterior no pasa a ser anulable.
+ * Comedor: la última venta del usuario. En Frente además tiene que ser la última de la caja.
+ * Cuentan también las anuladas: anulada la última, la anterior no pasa a ser anulable.
  */
 async function anulablePorLaCaja(db: BaseD1, cajaId: string, tipo: TipoPunto, usuarioId: string) {
   if (tipo !== 'frente') {
     const f = await una<{ id: string }>(db, 'SELECT id FROM ventas WHERE caja_id = ? AND usuario_id = ? ORDER BY numero DESC LIMIT 1', cajaId, usuarioId)
-    return { ultima: f?.id ?? null, minutos: MINUTOS_ANULAR_PROPIA }
+    return f?.id ?? null
   }
   const f = await una<{ id: string; usuario_id: string }>(db, 'SELECT id, usuario_id FROM ventas WHERE caja_id = ? ORDER BY numero DESC LIMIT 1', cajaId)
-  return { ultima: f?.usuario_id === usuarioId ? f.id : null, minutos: MINUTOS_ANULAR_FRENTE }
+  return f?.usuario_id === usuarioId ? f.id : null
 }
 
 const mensajeAnularPropia = (tipo: TipoPunto) => tipo === 'frente'
-  ? `Solo podés anular la última venta de la caja durante ${MINUTOS_ANULAR_FRENTE} minutos. Pedile al administrador que la anule.`
+  ? `Solo podés anular la última venta de la caja durante ${MINUTOS_ANULAR_PROPIA} minutos. Pedile al administrador que la anule.`
   : `Solo podés anular tu última venta durante ${MINUTOS_ANULAR_PROPIA} minutos. Pedile al administrador que la anule.`
 
 /** Anular: el administrador cualquier venta (`ventas.anular`); las cajas, solo su última y por poco tiempo (`ventas.anular_propia`). */
@@ -920,9 +918,9 @@ rutasCaja.post('/ventas', requiere('ventas.registrar'), async (c) => {
   return c.json<Venta>(await unaVenta(db, id))
 })
 
-// Anular una venta es del administrador (acordado con Mati). Mati (10/12): cada caja anula además SU última venta
-// durante 15 minutos, con la caja abierta; cualquier otra se la pide al administrador. Es la misma anulación (devuelve
-// el stock y anula la factura). Una venta de mesa se anula entera y la mesa no se reabre.
+// Con la caja abierta, el vendedor puede anular su última venta dentro del plazo; cualquier otra se la pide
+// al administrador. La anulación devuelve el stock y anula la factura. Una venta de mesa se anula entera
+// y la mesa no se reabre.
 rutasCaja.post('/ventas/:id/anular', puedeAnular, async (c) => {
   const db = c.env.DB
   const u = c.get('usuario')
@@ -937,8 +935,8 @@ rutasCaja.post('/ventas/:id/anular', puedeAnular, async (c) => {
   if (caja?.cerrada_en) throw conflicto('caja_cerrada', 'Esa venta es de una caja que ya se cerró: no se puede anular.')
   if (!puede(u, 'ventas.anular')) {
     const tipo = tipoDePunto(venta.punto)
-    const { ultima, minutos } = await anulablePorLaCaja(db, venta.cajaId, tipo, u.id)
-    if (!anulablePropiaHasta(venta, ultima, new Date(), minutos)) throw prohibido(mensajeAnularPropia(tipo))
+    const ultima = await anulablePorLaCaja(db, venta.cajaId, tipo, u.id)
+    if (!anulablePropiaHasta(venta, ultima)) throw prohibido(mensajeAnularPropia(tipo))
   }
   const movs = await todas<{ sector: SectorId; producto_id: string; deposito_id: string; lote: string | null; cantidad: number }>(
     db, `SELECT sector, producto_id, deposito_id, lote, cantidad FROM movimientos WHERE venta_id = ? AND tipo = 'venta'`, venta.id,
