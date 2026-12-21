@@ -489,6 +489,7 @@ Ver: `mesas.operar` (caja comedor) o el administrador; cargar y cobrar: solo `me
 | PATCH | `/mesas/:id` | `{ nombre?, activa? }` · dev | `Mesa` (`409 mesa_ocupada` si se desactiva con la cuenta abierta) |
 | GET | `/mesas/:id/cuenta` | — | `CuentaMesa \| null` (renglones, pagos, `porComensal` con lo que debe cada uno, `sinAsignar`, `falta`) |
 | POST | `/mesas/:id/items` | `{ productoId, pesoGramos, comensal? }` (plato: un producto por kilo y lo que marca la balanza, ya sin el plato; sin `productoId`: `400` «Elegí qué se pesa…») o `{ productoId, cantidad?, comensal? }` (por unidad; un producto por kilo sin peso: `400`) | `CuentaMesa` (abre la cuenta si la mesa estaba libre) |
+| POST | `/mesas/:id/items?punto=…` | Desde Caja: `{ items, cuentaId, subtotal }`, de 1 a 100 renglones como arriba, `cuentaId` es `null` para mesa libre | `CuentaMesa`; agrega todo junto sin cobrar. Si cambia la cuenta o el importe, `409` sin agregar nada. |
 | PATCH | `/mesas/:id/items/:item` | `{ comensal }` | `CuentaMesa` (`409 ya_pagado` si ese comensal ya pagó lo suyo) |
 | POST | `/mesas/:id/items/:item/quitar` | — | `CuentaMesa` (queda en el registro de cambios; `409 ya_pagado` como arriba) |
 | POST | `/mesas/:id/liberar` | — (solo sin renglones ni pagos) | `Mesa` |

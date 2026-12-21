@@ -29,7 +29,6 @@
 
 /* Venta de Frente y Comedor: selector de Producción y detalle con los importes alineados. */
 .contenido:has(.pos-frente) { max-width: none; padding-bottom: 1rem; }
-.titulo-accion.acciones-comedor { display: flex; gap: 0.5rem; }
 .pos-frente { grid-template-columns: minmax(0, 1fr); }
 .pos-frente .pos-productos, .pos-frente .pos-carrito { min-width: 0; }
 /* El ancho real del selector cambia al plegar el menú. Tanto en categorías como en productos, hasta cuatro por fila. */
@@ -70,6 +69,19 @@
 .frente-columnas { margin-top: 0.6rem; }
 .frente-pie { display: grid; gap: 0.65rem; padding-top: 0.8rem; border-top: 2px dashed var(--borde); }
 .frente-pie .btn-primario { margin: 0; width: 100%; font-size: 1.15rem; }
+.acciones-comedor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.55rem; }
+.acciones-comedor > button { margin: 0; padding-inline: 0.4rem; font-weight: 700; }
+.acciones-comedor > .btn-secundario { font-size: 1rem; color: var(--marca-texto); border: 1px solid currentColor; background: var(--superficie); }
+@container carrito (max-width: 280px) {
+  .acciones-comedor > .btn-secundario { font-size: 0.9rem; padding-inline: 0.2rem; }
+}
+.barra-cobrar .acciones-comedor > button { min-height: 48px; padding-block: 0.35rem; font-size: 0.93rem; }
+.enviar-mesa { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.enviar-mesa .mesas-grilla { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); max-height: 50dvh; overflow: auto; padding: 5px; }
+.enviar-mesa .mesa { min-height: 80px; padding: 0.6rem; overflow-wrap: anywhere; }
+.enviar-mesa .mesa-total { font-size: 1rem; }
+.enviar-mesa .botones-par, .enviar-mesa p { margin: 0; }
+.enviar-mesa .botones-par > button { min-height: 48px; padding-inline: 0.45rem; overflow-wrap: anywhere; }
 /* Facturas recientes: las últimas ventas de la caja, con imprimir y, en la última, anular mientras dure el plazo. */
 .frente-recientes {
   min-width: 0; margin: 0; align-content: start; grid-template-columns: minmax(0, 1fr); box-shadow: none;

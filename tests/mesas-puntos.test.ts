@@ -62,6 +62,38 @@ describe('mesas y puntos de venta', () => {
     expect(exceso.status).toBe(400)
   })
 
+  it('envía el detalle completo a una mesa libre u ocupada, sin cobrar ni dejar cargas parciales', async () => {
+    const { pedir, entrar } = await nuevaPrueba()
+    const dev = await entrar('dev')
+    const comedor = await entrar('comedor')
+    const frente = await entrar('cajero')
+    const productoId = 'prod-cocina-02'
+    await pedir(dev, 'PATCH', `/productos/${productoId}`, { precioComedor: 8000 })
+    const mesa = (await pedir<Mesa>(dev, 'POST', '/mesas', { nombre: 'Mesa 3' })).body
+    const ruta = `/mesas/${mesa.id}`
+    const items = [{ productoId, cantidad: 2 }, { productoId: BUFFET, pesoGramos: 400 }]
+    const pedido = { items, cuentaId: null, subtotal: 46_000 }
+    const enviar = (datos: object) => pedir<CuentaMesa>(comedor, 'POST', `${ruta}/items?punto=comedor`, datos)
+    expect((await pedir(frente, 'POST', `${ruta}/items`, pedido)).status).toBe(403)
+    expect((await enviar(pedido)).status).toBe(409)
+    await pedir(comedor, 'POST', '/caja/abrir', { fondoInicial: 0 })
+    expect((await enviar({ ...pedido, items: [...items, { productoId: BUFFET, pesoGramos: 5001 }] })).status).toBe(400)
+    expect((await pedir(comedor, 'GET', `${ruta}/cuenta`)).body).toBeNull()
+    const primera = (await enviar(pedido)).body
+    expect(primera).toMatchObject({ total: 46_000, pagado: 0, items: [
+      { productoId, cantidad: 2 }, { productoId: BUFFET, pesoGramos: 400 },
+    ] })
+    expect((await enviar(pedido)).status).toBe(409)
+    const agregar = { ...pedido, cuentaId: primera.id }
+    expect((await enviar({ ...agregar, subtotal: 1 })).status).toBe(409)
+    expect((await enviar(agregar)).body).toMatchObject({ id: primera.id, total: 92_000, renglones: 4, pagado: 0 })
+    expect((await pedir(comedor, 'GET', '/ventas')).body).toEqual([])
+    const pago = await pedir<ResultadoPagoMesa>(comedor, 'POST', `${ruta}/pagos`, { medio: 'efectivo' })
+    expect(pago.body.venta?.total).toBe(92_000)
+    expect((await enviar(agregar)).status).toBe(409)
+    expect((await pedir(comedor, 'GET', '/ventas')).body).toHaveLength(1)
+  })
+
   it('el primer pago queda en la mesa y el último genera una sola venta con ambos medios', async () => {
     const { pedir, entrar } = await nuevaPrueba()
     const comedor = await entrar('comedor')

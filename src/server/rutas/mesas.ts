@@ -25,7 +25,7 @@ import { ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1 } from '../entorno'
 import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
 import { requiere, soloDev } from '../sesion'
-import { booleano, cuerpo, texto, textoOpcional } from '../validar'
+import { booleano, cuerpo, lista, texto, textoOpcional } from '../validar'
 import {
   cajaAbierta, cajaCerradaError, controlarCajaDelDia, controlarVendible, esDeOtroDia, esCajaCerrada, leerCliente, leerCobro, medioPrincipal, pesoPlato,
   productosDeVenta, sentenciasVenta, unaVenta, type LineaVenta,
@@ -247,9 +247,8 @@ async function cuentaObligatoria(db: BaseD1, mesaId: string): Promise<CuentaMesa
 }
 
 /**
- * Carga un renglón a la mesa (y abre su cuenta si estaba libre): un plato pesado (`productoId` de un producto por kilo y
- * `pesoGramos`: lo que marca la balanza, ya sin el plato) o un producto por unidad (`productoId` y `cantidad`). Solo con
- * la caja del comedor abierta.
+ * Desde Mesas se carga un renglón. Desde Caja se envía el detalle completo a la cuenta elegida.
+ * Validamos todo antes del batch que abre la cuenta (si hace falta) y agrega los renglones.
  */
 rutasMesas.post('/mesas/:id/items', operar, async (c) => {
   const db = c.env.DB
@@ -260,37 +259,50 @@ rutasMesas.post('/mesas/:id/items', operar, async (c) => {
   const caja = await cajaDelComedor(c)
   if (!caja) throw cajaCerradaError()
   controlarCajaDelDia(caja, 'cargar las mesas de hoy')
-  const comensal = leerComensal(b.comensal)
-  const porPeso = b.pesoGramos !== undefined && b.pesoGramos !== null
-  if (porPeso && (b.productoId === undefined || b.productoId === null || b.productoId === '')) throw invalido('Elegí qué se pesa: Buffet general, Buffet Asados o Ensaladas.')
-  const productoId = texto(b.productoId, 'el producto', { max: 100 })
-  const p = (await productosDeVenta(db, 'comedor', [productoId])).get(productoId)
-  if (!p) throw invalido('Ese producto no existe. Recargá la página y probá de nuevo.')
-  controlarVendible(p, 'comedor')
-  let renglon: { cantidad: number; peso: number | null; precio: number; subtotal: number }
-  if (porPeso) {
-    if (!p.por_kilo) throw invalido(`${p.nombre} se vende por unidad, no por peso.`)
-    const gramos = pesoPlato(b.pesoGramos)
-    renglon = { cantidad: 1, peso: gramos, precio: p.precio_venta!, subtotal: montoPlato(gramos, p.precio_venta!) }
-  } else {
+  const desdeCaja = b.items !== undefined
+  const entradas = desdeCaja ? lista<Record<string, unknown>>(b.items, 'el detalle', { min: 1, max: 100 }) : [b]
+  const ids = entradas.map((item) => {
+    if (item?.pesoGramos != null && !item.productoId) throw invalido('Elegí qué se pesa: Buffet general, Buffet Asados o Ensaladas.')
+    return texto(item?.productoId, 'el producto', { max: 100 })
+  })
+  const productos = await productosDeVenta(db, 'comedor', ids)
+  const renglones = entradas.map((item, i) => {
+    const p = productos.get(ids[i])
+    if (!p) throw invalido('Ese producto no existe. Recargá la página y probá de nuevo.')
+    controlarVendible(p, 'comedor')
+    const comensal = leerComensal(item.comensal)
+    const precio = p.precio_venta!
+    if (item.pesoGramos != null) {
+      if (!p.por_kilo) throw invalido(`${p.nombre} se vende por unidad, no por peso.`)
+      const peso = pesoPlato(item.pesoGramos)
+      return { p, comensal, cantidad: 1, peso, precio, subtotal: montoPlato(peso, precio) }
+    }
     if (p.por_kilo) throw invalido(`${p.nombre} se carga pesando el plato.`)
-    const n = b.cantidad ?? 1
+    const n = item.cantidad ?? 1
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 100) throw invalido(`La cantidad de ${p.nombre} tiene que ser un número entero entre 1 y 100.`)
-    renglon = { cantidad: n, peso: null, precio: p.precio_venta!, subtotal: n * p.precio_venta! }
+    return { p, comensal, cantidad: n, peso: null, precio, subtotal: n * precio }
+  })
+  if (desdeCaja && b.subtotal !== renglones.reduce((s, r) => s + r.subtotal, 0)) {
+    throw conflicto('precio_modificado', 'Cambió el importe del pedido. Revisá los precios antes de enviarlo.')
   }
   const { fecha } = ahora()
   const abierta = await cuentaAbierta(db, mesa.id)
+  if (desdeCaja && b.cuentaId !== (abierta?.id ?? null)) {
+    throw conflicto('cuenta_modificada', 'La cuenta de esa mesa cambió. Volvé a elegir la mesa.')
+  }
   const cuentaId = abierta?.id ?? nuevoId()
   const sentencias: SentenciaD1[] = []
   if (!abierta) {
     sentencias.push(sentencia(db, 'INSERT INTO mesa_cuentas (id, mesa_id, caja_id, abierta_por, abierta_en) VALUES (?, ?, ?, ?, ?)', cuentaId, mesa.id, caja.id, u.id, fecha))
   }
-  sentencias.push(sentencia(
-    db,
-    `INSERT INTO mesa_items (id, cuenta_id, orden, producto_id, nombre, cantidad, peso_gramos, precio_unitario, subtotal, iva, comensal, usuario_id, fecha)
-     VALUES (?, ?, (SELECT COALESCE(MAX(orden), -1) + 1 FROM mesa_items WHERE cuenta_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    nuevoId(), cuentaId, cuentaId, p.id, p.nombre, renglon.cantidad, renglon.peso, renglon.precio, renglon.subtotal, p.iva, comensal, u.id, fecha,
-  ))
+  for (const { p, cantidad, peso, precio, subtotal, comensal } of renglones) {
+    sentencias.push(sentencia(
+      db,
+      `INSERT INTO mesa_items (id, cuenta_id, orden, producto_id, nombre, cantidad, peso_gramos, precio_unitario, subtotal, iva, comensal, usuario_id, fecha)
+       VALUES (?, ?, (SELECT COALESCE(MAX(orden), -1) + 1 FROM mesa_items WHERE cuenta_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      nuevoId(), cuentaId, cuentaId, p.id, p.nombre, cantidad, peso, precio, subtotal, p.iva, comensal, u.id, fecha,
+    ))
+  }
   try {
     await db.batch(sentencias)
   } catch (e) {

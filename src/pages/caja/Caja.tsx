@@ -6,7 +6,7 @@
 // una caja con su apertura y su cierre. Los del comedor venden de Venta comedor al precio comedor y tienen además las
 // mesas y el pesaje de los productos por kilo (./Mesas.tsx). Con varias cajas se elige arriba en cuál se está.
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Navigate, useSearchParams } from 'react-router-dom'
 import { ErrorDeApi, post } from '../../cliente/api'
 import { claveBorradorVenta, descuentoFrente, guardarBorradorVenta, leerBorradorVenta, type PlatoVenta } from '../../cliente/borrador-venta'
 import { calcularCobroFrente } from '../../cliente/cobro-frente'
@@ -32,7 +32,7 @@ import {
 } from '../../shared/tipos'
 import { ConfigurarFactura, useFactura } from './Factura'
 import RecientesFrente, { detalleCobro } from './RecientesFrente'
-import TableroMesas, { PesarPlato, SEGUNDOS_REFRESCO_MESAS } from './Mesas'
+import TableroMesas, { EnviarAMesa, PesarPlato, SEGUNDOS_REFRESCO_MESAS } from './Mesas'
 import '../../styles/compras.css'
 import '../../styles/caja.css'
 import BotonIcono, { Acciones } from '../../components/BotonIcono'
@@ -40,25 +40,26 @@ import { parteNueva, type ParteForm } from '../../components/PartesPago'
 
 type Pestana = 'mesas' | 'vender' | 'ventas' | 'caja' | 'factura' | 'historial'
 
-export default function Caja() {
+export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
   const puede = usePuede()
   const u = useUsuario()
   const [params, setParams] = useSearchParams()
   // El vendedor maneja las cajas que tiene permitidas (si son varias, elige); el administrador mira cualquiera.
   const todosLosPuntos = usePuntos()
-  const activos = todosLosPuntos.activos.filter((p) => u.rol !== 'vendedor' || u.puntos.includes(p.id))
-  const puntos: PuntoCaja[] = activos.length ? activos.map((p) => p.id) : u.rol === 'vendedor' ? u.puntos : ['frente']
+  const soloVender = puede('ventas.registrar')
+  const activos = todosLosPuntos.activos.filter((p) => !soloVender || u.puntos.includes(p.id))
+  const disponibles = activos.length ? activos.map((p) => p.id) : soloVender ? u.puntos : ['frente']
+  const puntos = enMesas ? disponibles.filter((id) => tipoDePunto(id) === 'comedor') : disponibles
   const eligePunto = puntos.length > 1
   const pedido = params.get('punto')
   const punto: PuntoCaja = pedido && puntos.includes(pedido) ? pedido : puntos[0] ?? 'frente'
   const tipo = tipoDePunto(punto)
   const caja = useConsulta<TipoCaja | CajaSinImportes | null>('/caja', { punto })
-  const soloVender = puede('ventas.registrar')
   const operaMesas = tipo === 'comedor' && puede('mesas.operar')
   const [cerrando, setCerrando] = useState(false)
   // La caja recién cerrada, para mostrar el resumen del cierre (I11) en vez de pasar directo a «Abrir caja».
   const [cerrada, setCerrada] = useState<TipoCaja | CajaSinImportes | null>(null)
-  const pestanas: [Pestana, string][] = soloVender ? [['vender', 'Vender']] : [
+  const pestanas: [Pestana, string][] = soloVender ? [enMesas ? ['mesas', 'Mesas'] : ['vender', 'Vender']] : [
     ...(tipo === 'comedor' && puede('reportes.detallados') ? [['mesas', 'Mesas'] as [Pestana, string]] : []),
     ['ventas', 'Ventas'],
     ['caja', 'Caja y cierre'],
@@ -66,9 +67,7 @@ export default function Caja() {
     ...(puede('reportes.detallados') ? [['historial', 'Cajas anteriores'] as [Pestana, string]] : []),
   ]
   const pedida = params.get('ver')
-  // Los dos tipos de vendedor entran directamente a Vender. Mesas se abre desde la cabecera del comedor.
-  const pestana: Pestana = operaMesas && pedida === 'mesas' ? 'mesas'
-    : pestanas.some(([p]) => p === pedida) ? (pedida as Pestana) : pestanas[0][0]
+  const pestana: Pestana = pestanas.some(([p]) => p === pedida) ? (pedida as Pestana) : pestanas[0][0]
   const ir = (p: Pestana, pu: PuntoCaja = punto) => {
     setCerrada(null)
     setParams(pu !== puntos[0] ? { ver: p, punto: pu } : { ver: p }, { replace: true })
@@ -91,17 +90,15 @@ export default function Caja() {
     if (mesasSinCaja) recargarCaja()
   }, [mesasSinCaja, recargarCaja])
   useRefresco(recargarCaja, SEGUNDOS_REFRESCO_MESAS * 1000, mesasSinCaja)
+  if (enMesas && !operaMesas) return <Navigate to="/caja" replace />
+  if (!enMesas && operaMesas && pedida === 'mesas') return <Navigate to={`/mesas?punto=${encodeURIComponent(punto)}`} replace />
   return (
     <>
       <div className="titulo">
-        <span className="icono-titulo"><Icono nombre="caja" /></span><h1>{soloVender || eligePunto || tipo === 'frente' ? 'Caja' : `Caja ${todosLosPuntos.nombre(punto)}`}</h1>
+        <span className="icono-titulo"><Icono nombre={enMesas ? 'mesas' : 'caja'} /></span>
+        <h1>{enMesas ? 'Mesas' : soloVender || eligePunto || tipo === 'frente' ? 'Caja' : `Caja ${todosLosPuntos.nombre(punto)}`}</h1>
         {soloVender && caja.datos && (
-          <div className={operaMesas ? 'titulo-accion acciones-comedor' : 'titulo-accion'}>
-            {operaMesas && (
-              <button type="button" className="btn-secundario btn-accion" onClick={() => ir(pestana === 'mesas' ? 'vender' : 'mesas')}>
-                {pestana === 'mesas' ? 'Vender' : 'Mesas'}
-              </button>
-            )}
+          <div className="titulo-accion">
             <button type="button" className="btn-secundario btn-accion" onClick={() => setCerrando(true)}>Cerrar caja</button>
           </div>
         )}
@@ -133,7 +130,7 @@ export default function Caja() {
                   boton={soloVender ? 'Cerrar caja' : 'Ir a Caja y cierre'} alIrAlCierre={() => (soloVender ? setCerrando(true) : ir('caja'))} />
               )}
               {pestana === 'mesas' && <TableroMesas soloCobrar={!!c.deOtroDia} punto={punto} />}
-              {pestana === 'vender' && !c.deOtroDia && <Vender key={punto} punto={punto} alCajaDeOtroDia={recargarCaja} />}
+              {pestana === 'vender' && !c.deOtroDia && <Vender key={punto} operaMesas={operaMesas} punto={punto} alCajaDeOtroDia={recargarCaja} />}
               {pestana === 'ventas' && <VentasDeLaCaja cajaId={c.id} punto={punto} />}
               {pestana === 'caja' && (conImportes(c) ? <EstadoCaja caja={c} alCerrar={setCerrada} /> : (
                 <div className="tarjeta">
@@ -258,7 +255,7 @@ function AbrirCaja({ punto }: { punto: PuntoCaja }) {
 
 let siguientePlato = 1
 
-function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia: () => void }) {
+function Vender({ punto, operaMesas, alCajaDeOtroDia }: { punto: PuntoCaja; operaMesas: boolean; alCajaDeOtroDia: () => void }) {
   const { id: usuarioId } = useUsuario()
   const claveBorrador = claveBorradorVenta(usuarioId, punto)
   const [borrador] = useState(() => {
@@ -273,6 +270,8 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
   const [platos, setPlatos] = useState<PlatoVenta[]>(borrador?.platos ?? [])
   const [revision, setRevision] = useState(0)
   const [facturando, setFacturando] = useState(false)
+  const [eligiendoMesa, setEligiendoMesa] = useState(false)
+  const [enviadaA, setEnviadaA] = useState('')
   const [estadoCliente, setEstadoCliente] = useState<EstadoCliente>('listo')
   const [porcentaje, setPorcentaje] = useState(borrador?.porcentaje ?? 0)
   const [personalizado, setPersonalizado] = useState(borrador?.personalizado ?? ![0, 10, 20].includes(porcentaje))
@@ -322,6 +321,7 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
     })
   }
   const agregar = (p: ProductoVenta) => {
+    setEnviadaA('')
     if (p.porKilo) setPesando({ id: p.id, nombre: p.nombre, precioKilo: p.precio, iva: p.iva, activo: true })
     else sumar(p.id, 1)
   }
@@ -345,13 +345,18 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
     setConCliente(false)
     setPartes([parteNueva()])
   }
+  const items: PedidoVenta['items'] = [
+    ...lineas.map((l) => ({ productoId: l.p.id, cantidad: l.n })),
+    ...platos.map((x) => ({ productoId: x.productoId, pesoGramos: x.gramos })),
+  ]
+  const botonCobrar = <button type="button" className="btn-primario" disabled={!cantidad} onClick={abrirCobro}>Cobrar</button>
+  const botonMesa = operaMesas && (
+    <button type="button" className="btn-secundario" disabled={!cantidad} onClick={() => setEligiendoMesa(true)}>Enviar a Mesa</button>
+  )
   const cobrar = async () => {
     if (!puedeConfirmar) return
     const v = await vender.ejecutar({
-      items: [
-        ...lineas.map((l) => ({ productoId: l.p.id, cantidad: l.n })),
-        ...platos.map((x) => ({ productoId: x.productoId, pesoGramos: x.gramos })),
-      ],
+      items,
       descuento,
       motivoDescuento: permiteMotivo ? motivoDescuento.trim() || undefined : undefined,
       medio: finales.length === 1 ? finales[0].medio : undefined,
@@ -423,11 +428,13 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
                 </div>
               ))}
             </div>
+          ) : enviadaA ? (
+            <p role="status">Pedido enviado a <strong>{enviadaA}</strong>. Pendiente de cobro.</p>
           ) : <p className="suave">Elegí una categoría y tocá un producto para agregarlo.</p>}
           <div className="frente-pie">
             {descuento > 0 && <div className="frente-par suave"><span>Descuento ({porcentaje} %)</span><span>−{gs(descuento)}</span></div>}
             <div className="total-compra" aria-live="polite"><span>Total</span><strong>{gs(total)}</strong></div>
-            <button type="button" className="btn-primario" disabled={!cantidad} onClick={abrirCobro}>Cobrar</button>
+            {operaMesas ? <div className="acciones-comedor">{botonMesa}{botonCobrar}</div> : botonCobrar}
           </div>
         </div>
         <RecientesFrente punto={punto} imprimir={(ruta) => void factura.imprimir(ruta)} ocupado={factura.enviando} error={factura.error}
@@ -435,6 +442,11 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
             cantidad, total, descartar: limpiar, revisarDescuento: !!borrador?.descuento && borrador.porcentaje === undefined,
           } : null} />
       </div>
+      {operaMesas && eligiendoMesa && (
+        <EnviarAMesa punto={punto} items={items} cantidad={cantidad} subtotal={subtotal} descuento={descuento} conCliente={conCliente}
+          alCerrar={() => setEligiendoMesa(false)}
+          alEnviar={(nombre) => { limpiar(); setEligiendoMesa(false); setEnviadaA(nombre) }} />
+      )}
       {pesando && (
         <Modal titulo="Pesar un plato" alCerrar={() => setPesando(null)}>
           <PesarPlato config={{ productos: [pesando] }} alAgregar={agregarPlato} />
@@ -469,9 +481,16 @@ function Vender({ punto, alCajaDeOtroDia }: { punto: PuntoCaja; alCajaDeOtroDia:
       {/* Celular: se abre el mismo cobro que desde el detalle. */}
       {cantidad > 0 && (
         <div className="barra-cobrar no-imprimir">
-          <button type="button" className="btn-primario" onClick={abrirCobro}>
-            {cantidad} {cantidad === 1 ? 'producto' : 'productos'} · {gs(total)} — Cobrar
-          </button>
+          {operaMesas ? (
+            <div className="acciones-comedor">
+              {botonMesa}
+              <button type="button" className="btn-primario" onClick={abrirCobro}>Cobrar · {gs(total)}</button>
+            </div>
+          ) : (
+            <button type="button" className="btn-primario" onClick={abrirCobro}>
+              {cantidad} {cantidad === 1 ? 'producto' : 'productos'} · {gs(total)} — Cobrar
+            </button>
+          )}
         </div>
       )}
       {factura.vista}

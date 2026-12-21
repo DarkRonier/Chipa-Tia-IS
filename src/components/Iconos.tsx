@@ -176,6 +176,13 @@ const DIBUJOS = {
       <path d="M9 4h6v3.5H9zM7 17.2h10" />
     </>
   ),
+  // Mesa con dos sillas, vista desde arriba.
+  mesas: (
+    <>
+      <rect x="3" y="7" width="18" height="10" rx="2" />
+      <path d="M8 7V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v3M8 17v3a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-3" />
+    </>
+  ),
   // Billete: ingresos y egresos.
   dinero: (
     <>
