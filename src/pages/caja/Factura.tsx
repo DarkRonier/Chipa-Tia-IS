@@ -233,6 +233,21 @@ function ConsejoImpresora() {
   )
 }
 
+/** En Mesas ya se confirmó la impresión. Usamos la hoja registrada y el ajuste de esta impresora. */
+export function useFacturaDirecta() {
+  const [hoja, setHoja] = useState<{ venta: Venta; config: ConfigFactura } | null>(null)
+  const { ejecutar, enviando, error, limpiarError } = useAccion((ruta: string) =>
+    post<{ venta: Venta; config: ConfigFactura }>(ruta), 'factura')
+  const imprimir = useCallback(async (ruta: string) => {
+    const r = await ejecutar(ruta)
+    if (!r) return false
+    setHoja({ venta: r.venta, config: conCorrimiento(r.config, leerCorrimiento()) })
+    return true
+  }, [ejecutar])
+  const vista = hoja && <Imprimir {...hoja} alTerminar={() => setHoja(null)} />
+  return { imprimir, vista, enviando: enviando || !!hoja, error, limpiarError }
+}
+
 /**
  * Factura de `ruta` (`/ventas/:id/factura` o `/envios/:id/factura`): primero la pide sin registrar nada (GET) y abre la
  * ventana; recién al tocar «Imprimir» la deja registrada (POST) y abre el diálogo de impresión. Así una venta no

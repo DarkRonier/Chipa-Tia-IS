@@ -115,9 +115,14 @@ export interface PedidoPagoMesa {
   itemIds?: string[]
   /** De quién es el pago ('' o ausente = lo que falta de la mesa, todo junto). */
   comensal?: string
+  /** Sobre el saldo o los ítems a facturar, nunca sobre un anticipo. */
+  descuento?: number
+  motivoDescuento?: string
   medio?: MedioPago
   pagos?: PartePago[]
   recibido?: number | null
+  /** Vuelto en efectivo mostrado al cobrar. El servidor comprueba el importe. */
+  vuelto?: number
   clienteNombre?: string
   clienteRuc?: string
   clienteDireccion?: string

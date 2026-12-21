@@ -26,7 +26,7 @@ import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
 import { requiere, soloDev } from '../sesion'
 import { booleano, cuerpo, lista, texto, textoOpcional } from '../validar'
 import {
-  cajaAbierta, cajaCerradaError, controlarCajaDelDia, controlarVendible, esDeOtroDia, esCajaCerrada, leerCliente, leerCobro, medioPrincipal, pesoPlato,
+  cajaAbierta, cajaCerradaError, controlarCajaDelDia, controlarVendible, esDeOtroDia, esCajaCerrada, leerCliente, leerCobro, leerDescuento, medioPrincipal, pesoPlato,
   productosDeVenta, sentenciasVenta, unaVenta, type LineaVenta,
 } from './caja'
 import { leerPuntos, puntoDe } from './puntos'
@@ -74,7 +74,7 @@ async function leerMesas(db: BaseD1, todasLasMesas: boolean, id?: string): Promi
     `SELECT m.id, m.nombre, m.orden, m.activa, mc.id AS cuenta_id, mc.abierta_en, u.nombre AS abierta_por,
             COALESCE((SELECT SUM(i.subtotal) FROM mesa_items i WHERE i.cuenta_id = mc.id AND i.quitado_en IS NULL), 0) AS total,
             COALESCE((SELECT COUNT(*) FROM mesa_items i WHERE i.cuenta_id = mc.id AND i.quitado_en IS NULL), 0) AS renglones,
-            COALESCE((SELECT SUM(p.importe) FROM mesa_pagos p WHERE p.cuenta_id = mc.id AND p.anulado_en IS NULL), 0) AS pagado
+            COALESCE((SELECT SUM(p.importe * p.signo) FROM mesa_pagos p WHERE p.cuenta_id = mc.id AND p.anulado_en IS NULL), 0) AS pagado
        FROM mesas m
        LEFT JOIN mesa_cuentas mc ON mc.mesa_id = m.id AND mc.cerrada_en IS NULL
        LEFT JOIN usuarios u ON u.id = mc.abierta_por
@@ -177,7 +177,7 @@ async function detalleCuenta(db: BaseD1, cuentaId: string): Promise<CuentaMesa> 
     ),
     todas<{ registro: string; comensal: string; medio: MedioPago; importe: number; banco: string; cheque_numero: string; recibido: number | null; usuario: string; fecha: string }>(
       db,
-      `SELECT p.registro, p.comensal, p.medio, p.importe, p.banco, p.cheque_numero, p.recibido, u.nombre AS usuario, p.fecha
+      `SELECT p.registro, p.comensal, p.medio, p.importe * p.signo AS importe, p.banco, p.cheque_numero, p.recibido, u.nombre AS usuario, p.fecha
          FROM mesa_pagos p JOIN usuarios u ON u.id = p.usuario_id WHERE p.cuenta_id = ? AND p.anulado_en IS NULL ORDER BY p.fecha, p.orden`,
       cuentaId,
     ),
@@ -429,7 +429,11 @@ rutasMesas.post('/mesas/:id/pagos', operar, async (c) => {
     throw invalido('Incluí también los consumos sin importe para que no queden solos en la mesa.')
   }
   if (debe <= 0) throw invalido(comensal ? `${comensal} ya pagó lo suyo.` : 'La mesa ya está paga.')
-  const { partes, recibido } = leerCobro(b, debe)
+  const factura = separar || debe === cuenta.falta
+  // Los pagos a cuenta ya recibidos no se descuentan de nuevo.
+  const { descuento, motivoDescuento, total } = leerDescuento(b, debe)
+  if (!factura && descuento) throw invalido('El descuento se aplica al facturar, no al registrar un pago parcial.')
+  const { partes, medio, recibido } = leerCobro(b, total)
   const registro = nuevoId()
   // Una mesa que quedó abierta en la caja de ayer se cobra igual (para poder cerrarla), y la venta va al día de esa caja:
   // así «Cajas» y «Ventas» de ese día coinciden (evaluación ronda 4, hallazgo 1).
@@ -437,13 +441,13 @@ rutasMesas.post('/mesas/:id/pagos', operar, async (c) => {
   const dia = esDeOtroDia(caja) ? caja.dia : hoy
   const sentencias: SentenciaD1[] = partes.map((x, i) => sentencia(
     db,
-    `INSERT INTO mesa_pagos (id, cuenta_id, caja_id, registro, orden, comensal, medio, importe, banco, cheque_numero, recibido, usuario_id, fecha)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    nuevoId(), cuenta.id, caja.id, registro, i, comensal, x.medio, x.importe, x.banco, x.chequeNumero, i === 0 ? recibido : null, u.id, fecha,
+    `INSERT INTO mesa_pagos (id, cuenta_id, caja_id, registro, orden, comensal, medio, importe, signo, banco, cheque_numero, recibido, usuario_id, fecha)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    nuevoId(), cuenta.id, caja.id, registro, i, comensal, x.medio, Math.abs(x.importe), Math.sign(x.importe), x.banco, x.chequeNumero, i === 0 ? recibido : null, u.id, fecha,
   ))
   const pendienteId = separar ? nuevoId() : null
   let ventaId: string | null = null
-  if (separar || debe === cuenta.falta) {
+  if (factura) {
     // La venta de la mesa: cada plato con su peso y su monto, y todas las partes de cobro (las de antes y esta).
     const productos = await productosDeVenta(db, 'comedor', [...new Set(items.map((i) => i.productoId))])
     const lineas: LineaVenta[] = items.map((i) => {
@@ -456,8 +460,8 @@ rutasMesas.post('/mesas/:id/pagos', operar, async (c) => {
     const unSoloPago = cuenta.pagos.length === 0
     sentencias.push(
       ...await sentenciasVenta(db, {
-        id: ventaId, cajaId: caja.id, usuarioId: u.id, fecha, dia, lineas, descuento: 0, motivoDescuento: '',
-        partes: cobro, medio: medioPrincipal(cobro), recibido: unSoloPago ? recibido : null, cliente: leerCliente(b),
+        id: ventaId, cajaId: caja.id, usuarioId: u.id, fecha, dia, lineas, descuento, motivoDescuento,
+        partes: cobro, medio: unSoloPago ? medio : medioPrincipal(cobro), recibido: unSoloPago ? recibido : null, cliente: leerCliente(b),
       }),
       sentencia(db, "UPDATE mesa_cuentas SET cerrada_en = ?, estado = 'cobrada', venta_id = ? WHERE id = ? AND cerrada_en IS NULL", fecha, ventaId, cuenta.id),
     )

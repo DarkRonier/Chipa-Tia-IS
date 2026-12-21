@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { calcularCobroFrente } from '../src/cliente/cobro-frente'
-import type { Caja, CajaSinImportes, ConfigFactura, ProductoVenta, Venta } from '../src/shared/tipos'
+import type { Caja, CajaSinImportes, ConfigFactura, ProductoVenta, ReporteDetallado, Venta } from '../src/shared/tipos'
 import { nuevaPrueba } from './ayuda'
 
 const CHIPA = 'prod-chiperia-01'
@@ -101,6 +101,50 @@ describe('caja, ventas y facturación', () => {
     expect((await pedir<Caja>(admin, 'GET', '/caja?punto=frente')).body.esperadoEfectivo).toBe(16_000)
     const encontrados = await pedir(frente, 'POST', '/ventas/clientes', { buscar: 'Diaz 0012345' })
     expect(encontrados.body).toMatchObject([cliente])
+  })
+
+  it('rechaza pagos, efectivo recibido o vuelto en una cortesía sin registrar ventas ni mover stock', async () => {
+    const { pedir, frente, sql } = await cajas()
+    await pedir(frente, 'POST', '/caja/abrir', { fondoInicial: 0 })
+    const vender = (datos: object) => pedir<Venta>(frente, 'POST', '/ventas', {
+      ...unaChipa, descuento: 3000, motivoDescuento: 'Cortesía', ...datos,
+    })
+    expect.soft((await vender({ pagos: [{ medio: 'efectivo', importe: 3000 }] })).status).toBe(400)
+    expect.soft((await vender({ recibido: 3000 })).status).toBe(400)
+    expect.soft((await vender({ vuelto: 3000 })).status).toBe(400)
+    expect.soft((await vender({ recibido: 3000, vuelto: 3000 })).status).toBe(400)
+    expect((await pedir(frente, 'GET', '/ventas')).body).toEqual([])
+    expect(await sql("SELECT cantidad FROM movimientos WHERE tipo = 'venta' AND producto_id = ?", CHIPA)).toEqual([])
+    expect((await vender({})).body).toMatchObject({ total: 0, pagos: [] })
+    expect((await vender({ pagos: [], recibido: null, vuelto: 0 })).body).toMatchObject({ total: 0, pagos: [] })
+    expect((await vender({ recibido: 0 })).body).toMatchObject({ total: 0, pagos: [] })
+  })
+
+  it('da vuelto en efectivo sobre una transferencia sin alterar ventas, arqueo ni anulación', async () => {
+    const { pedir, frente, admin } = await cajas()
+    await pedir(frente, 'POST', '/caja/abrir', { fondoInicial: 10_000 })
+    const cobro = calcularCobroFrente([{ medio: 'transferencia', importe: 7000, banco: 'ueno' }], 3000)
+    expect(cobro).toMatchObject({ valido: true, abonado: 7000, vuelto: 4000 })
+    const pedido = { items: unaChipa.items, pagos: cobro.pagos, recibido: cobro.recibido }
+    // No entregar dinero por un total desactualizado ni aceptar importes negativos del cliente.
+    expect((await pedir(frente, 'POST', '/ventas', pedido)).status).toBe(400)
+    expect((await pedir(frente, 'POST', '/ventas', { ...pedido, vuelto: 5000 })).status).toBe(400)
+    expect((await pedir(frente, 'POST', '/ventas', {
+      ...pedido, pagos: [...pedido.pagos, { medio: 'efectivo', importe: -4000 }],
+    })).status).toBe(400)
+    const venta = await pedir<Venta>(frente, 'POST', '/ventas', { ...pedido, vuelto: cobro.vuelto })
+    expect(venta.body).toMatchObject({
+      total: 3000, recibido: 0, vuelto: 4000,
+      pagos: [{ medio: 'transferencia', importe: 7000, banco: 'ueno' }, { medio: 'efectivo', importe: -4000 }],
+    })
+    const caja = async () => (await pedir<Caja>(admin, 'GET', '/caja?punto=frente')).body
+    expect(await caja()).toMatchObject({ totalVentas: 3000, esperadoEfectivo: 6000 })
+    const reporte = (await pedir<ReporteDetallado>(admin, 'GET', '/reportes/detallado')).body
+    expect(reporte.ventas.total).toBe(3000)
+    expect(reporte.ie.resultado).toBe(3000)
+    expect(reporte.ventas.porMedio.find((p) => p.medio === 'efectivo')?.importe).toBe(-4000)
+    expect((await pedir(frente, 'POST', `/ventas/${venta.body.id}/anular`, { motivo: 'Cobro errado' })).status).toBe(200)
+    expect(await caja()).toMatchObject({ totalVentas: 0, esperadoEfectivo: 10_000 })
   })
 
   it('Comedor registra y busca clientes y ve las cinco facturas recientes de su propio punto', async () => {

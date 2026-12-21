@@ -97,14 +97,14 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
       <div className="titulo">
         <span className="icono-titulo"><Icono nombre={enMesas ? 'mesas' : 'caja'} /></span>
         <h1>{enMesas ? 'Mesas' : soloVender || eligePunto || tipo === 'frente' ? 'Caja' : `Caja ${todosLosPuntos.nombre(punto)}`}</h1>
-        {soloVender && caja.datos && (
+        {!enMesas && soloVender && caja.datos && (
           <div className="titulo-accion">
             <button type="button" className="btn-secundario btn-accion" onClick={() => setCerrando(true)}>Cerrar caja</button>
           </div>
         )}
       </div>
       {/* Con la caja de otro día a la vista, el aviso de abajo (con el botón al cierre) reemplaza a este. */}
-      {!(necesitaCaja && !eligePunto && caja.datos?.deOtroDia) && <Avisos tipos={['caja_sin_cerrar']} />}
+      {!enMesas && !(necesitaCaja && !eligePunto && caja.datos?.deOtroDia) && <Avisos tipos={['caja_sin_cerrar']} />}
       {eligePunto && pestana !== 'factura' && pestana !== 'historial' && !todasLasVentas && (
         <div className="segmentado" role="tablist" aria-label="Qué caja">
           {puntos.map((pu) => (
@@ -125,11 +125,11 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
         <ConDatos consulta={caja}>
           {(c) => !c ? (cerrada ? <ResumenCierre caja={cerrada} alAbrirOtra={() => setCerrada(null)} /> : <AbrirCaja punto={punto} />) : (
             <>
-              {c.deOtroDia && (
+              {!enMesas && c.deOtroDia && (
                 <CajaDeOtroDia caja={c} enElCierre={pestana === 'caja'} conMesas={pestana === 'mesas'} cuenta={conImportes(c)}
                   boton={soloVender ? 'Cerrar caja' : 'Ir a Caja y cierre'} alIrAlCierre={() => (soloVender ? setCerrando(true) : ir('caja'))} />
               )}
-              {pestana === 'mesas' && <TableroMesas soloCobrar={!!c.deOtroDia} punto={punto} />}
+              {pestana === 'mesas' && <TableroMesas key={punto} soloCobrar={!!c.deOtroDia} punto={punto} />}
               {pestana === 'vender' && !c.deOtroDia && <Vender key={punto} operaMesas={operaMesas} punto={punto} alCajaDeOtroDia={recargarCaja} />}
               {pestana === 'ventas' && <VentasDeLaCaja cajaId={c.id} punto={punto} />}
               {pestana === 'caja' && (conImportes(c) ? <EstadoCaja caja={c} alCerrar={setCerrada} /> : (
@@ -138,7 +138,7 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
                   <button type="button" className="btn-primario" onClick={() => setCerrando(true)}>Cerrar caja</button>
                 </div>
               ))}
-              {cerrando && !conImportes(c) && <CerrarSinContar caja={c} alVolver={() => setCerrando(false)} alCerrar={(x) => { setCerrando(false); setCerrada(x) }} />}
+              {!enMesas && cerrando && !conImportes(c) && <CerrarSinContar caja={c} alVolver={() => setCerrando(false)} alCerrar={(x) => { setCerrando(false); setCerrada(x) }} />}
             </>
           )}
         </ConDatos>
@@ -468,7 +468,7 @@ function PedidoEnCaja({ punto, operaMesas, alCajaDeOtroDia, claveBorrador, desti
       motivoDescuento: permiteMotivo ? motivoDescuento.trim() || undefined : undefined,
       medio: finales.length === 1 ? finales[0].medio : undefined,
       pagos: total > 0 ? finales : undefined,
-      recibido: cobroFrente.recibido,
+      recibido: cobroFrente.recibido, vuelto: cobroFrente.vuelto,
       clienteNombre: cliente.nombre,
       clienteRuc: cliente.ruc,
       clienteDireccion: cliente.direccion,
@@ -476,13 +476,6 @@ function PedidoEnCaja({ punto, operaMesas, alCajaDeOtroDia, claveBorrador, desti
     if (v) limpiar()
   }
 
-  const motivo = (
-    <label className="campo">
-      <span>Motivo</span>
-      <input disabled={!permiteMotivo} required={pideMotivo} value={permiteMotivo ? motivoDescuento : ''} maxLength={200}
-        onChange={(e) => setMotivoDescuento(e.target.value)} />
-    </label>
-  )
   const confirmar = (
     <>
       {problema && <p className="chico diferencia-negativa">{problema}</p>}
@@ -580,10 +573,9 @@ function PedidoEnCaja({ punto, operaMesas, alCajaDeOtroDia, claveBorrador, desti
             <div className="frente-datos">
               <ClienteFrente punto={punto} cliente={cliente} estado={estadoCliente} setEstado={setEstadoCliente}
                 elegir={(c, con) => { setCliente(c); setConCliente(con) }} />
-              <strong>Descuento</strong>
               <DescuentoFrente porcentaje={porcentaje} personalizado={personalizado}
-                cambiar={(valor, libre) => { setPorcentaje(valor); setPersonalizado(libre) }} />
-              {motivo}
+                cambiar={(valor, libre) => { setPorcentaje(valor); setPersonalizado(libre) }}
+                pideMotivo={pideMotivo} motivo={motivoDescuento} cambiarMotivo={setMotivoDescuento} />
             </div>
             <div className="frente-pago">
               <div className="frente-par suave"><span>Subtotal</span><span>{gs(subtotal)}</span></div>

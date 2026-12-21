@@ -216,6 +216,100 @@ describe('mesas y puntos de venta', () => {
     })
   })
 
+  it('no convierte un cobro desactualizado en cortesía si otro operador quitó un consumo', async () => {
+    const { pedir, entrar } = await nuevaPrueba()
+    const vendedor = await entrar('comedor')
+    const otro = await entrar('comedor2')
+    const mesa = ok(await pedir<Mesa>(await entrar('dev'), 'POST', '/mesas', { nombre: 'Mesa 10' }))
+    const ruta = `/mesas/${mesa.id}`
+    ok(await pedir(vendedor, 'POST', '/caja/abrir', { fondoInicial: 0 }))
+    const cuenta = ok(await pedir<CuentaMesa>(vendedor, 'POST', `${ruta}/items`, {
+      cuentaId: null, subtotal: 10_000, items: [{ productoId: ENSALADAS, pesoGramos: 150 }, { productoId: ENSALADAS, pesoGramos: 100 }],
+    }))
+    const cobro = {
+      cuentaId: cuenta.id, descuento: 4000, motivoDescuento: 'Promo',
+      pagos: [{ medio: 'efectivo', importe: 6000 }], recibido: 6000, vuelto: 0,
+    }
+    const pendiente = ok(await pedir<CuentaMesa>(otro, 'POST', `${ruta}/items/${cuenta.items[0].id}/quitar`))
+    expect(pendiente).toMatchObject({ id: cuenta.id, falta: 4000, pagado: 0 })
+    expect.soft((await pedir(vendedor, 'POST', `${ruta}/pagos`, cobro)).status).toBe(400)
+    expect.soft(ok(await pedir(vendedor, 'GET', '/ventas'))).toEqual([])
+    expect(ok(await pedir(vendedor, 'GET', `${ruta}/cuenta`))).toEqual(pendiente)
+  })
+
+  it('descuenta solo los ítems facturados y permite dar el resto de cortesía con motivo', async () => {
+    const { pedir, entrar } = await nuevaPrueba()
+    const vendedor = await entrar('comedor')
+    const mesa = ok(await pedir<Mesa>(await entrar('dev'), 'POST', '/mesas', { nombre: 'Mesa 10' }))
+    const ruta = `/mesas/${mesa.id}`
+    ok(await pedir(vendedor, 'POST', '/caja/abrir', { fondoInicial: 0 }))
+    const cuenta = ok(await pedir<CuentaMesa>(vendedor, 'POST', `${ruta}/items`, {
+      cuentaId: null, subtotal: 10_000, items: [{ productoId: ENSALADAS, pesoGramos: 150 }, { productoId: ENSALADAS, pesoGramos: 100 }],
+    }))
+    const pagar = (datos: object) => pedir<ResultadoPagoMesa>(vendedor, 'POST', `${ruta}/pagos`, datos)
+    const seleccion = { cuentaId: cuenta.id, itemIds: [cuenta.items[0].id], medio: 'efectivo', descuento: 600 }
+    expect((await pagar({ ...seleccion, motivoDescuento: '   ' })).status).toBe(400)
+    expect((await pagar({ ...seleccion, descuento: 6001, motivoDescuento: 'Promo' })).status).toBe(400)
+    const parcial = ok(await pagar({ ...seleccion, motivoDescuento: 'Promo', recibido: 6000, vuelto: 600 }))
+    expect(parcial.venta).toMatchObject({ subtotal: 6000, descuento: 600, motivoDescuento: 'Promo', total: 5400, vuelto: 600 })
+    expect(parcial.cuenta).toMatchObject({ total: 4000, pagado: 0, falta: 4000 })
+    const resto = ok(await pagar({ cuentaId: parcial.cuenta!.id, descuento: 4000, motivoDescuento: 'Cortesía', pagos: [], vuelto: 0 }))
+    expect(resto).toMatchObject({ cuenta: null, venta: { subtotal: 4000, descuento: 4000, total: 0, pagos: [] } })
+  })
+
+  it('descuenta del saldo final sin modificar anticipos ni devolver lo ya pagado', async () => {
+    const { pedir, entrar } = await nuevaPrueba()
+    const vendedor = await entrar('comedor')
+    const mesa = ok(await pedir<Mesa>(await entrar('dev'), 'POST', '/mesas', { nombre: 'Mesa 1' }))
+    const ruta = `/mesas/${mesa.id}`
+    ok(await pedir(vendedor, 'POST', '/caja/abrir', { fondoInicial: 0 }))
+    const cuenta = ok(await pedir<CuentaMesa>(vendedor, 'POST', `${ruta}/items`, {
+      productoId: ENSALADAS, pesoGramos: 150, comensal: 'Ana',
+    }))
+    ok(await pedir(vendedor, 'POST', `${ruta}/items`, { productoId: ENSALADAS, pesoGramos: 100 }))
+    const pagar = (datos: object) => pedir<ResultadoPagoMesa>(vendedor, 'POST', `${ruta}/pagos`, {
+      cuentaId: cuenta.id, medio: 'efectivo', ...datos,
+    })
+    expect((await pagar({ comensal: 'Ana', descuento: 600, motivoDescuento: 'Promo' })).status).toBe(400)
+    expect(ok(await pagar({ comensal: 'Ana' })).cuenta).toMatchObject({ pagado: 6000, falta: 4000 })
+    expect((await pagar({ descuento: 5000, motivoDescuento: 'Promo' })).status).toBe(400)
+    const final = ok(await pagar({ descuento: 400, motivoDescuento: 'Promo', medio: 'tarjeta' }))
+    expect(final.venta).toMatchObject({ subtotal: 10_000, descuento: 400, total: 9600,
+      pagos: [{ medio: 'efectivo', importe: 6000 }, { medio: 'tarjeta', importe: 3600 }],
+    })
+  })
+
+  it('conserva el cheque completo y descuenta de caja solo el vuelto neto, aun en pagos parciales', async () => {
+    const { pedir, entrar } = await nuevaPrueba()
+    const dev = await entrar('dev')
+    const comedor = await entrar('comedor')
+    const mesa = ok(await pedir<Mesa>(dev, 'POST', '/mesas', { nombre: 'Mesa 10' }))
+    const ruta = `/mesas/${mesa.id}`
+    ok(await pedir(comedor, 'POST', '/caja/abrir', { fondoInicial: 10_000 }))
+    const cuenta = ok(await pedir<CuentaMesa>(comedor, 'POST', `${ruta}/items`, {
+      productoId: ENSALADAS, pesoGramos: 150, comensal: 'Ana',
+    }))
+    ok(await pedir(comedor, 'POST', `${ruta}/items`, { productoId: ENSALADAS, pesoGramos: 100 }))
+    const cheque = { medio: 'cheque' as const, importe: 7000, banco: 'ueno', chequeNumero: '0012' }
+    const efectivo = { medio: 'efectivo' as const, importe: 1000 }
+    const cobro = calcularCobroFrente([cheque, efectivo], 6000)
+    expect(cobro).toMatchObject({ valido: true, abonado: 8000, recibido: 1000, vuelto: 2000 })
+    expect(calcularCobroFrente([efectivo, cheque], 6000)).toEqual(cobro)
+    expect(calcularCobroFrente([{ ...cheque, banco: '' }], 6000).valido).toBe(false)
+    expect(calcularCobroFrente([efectivo], 6000).valido).toBe(false)
+    const primero = ok(await pedir<ResultadoPagoMesa>(comedor, 'POST', `${ruta}/pagos`, {
+      cuentaId: cuenta.id, comensal: 'Ana', pagos: cobro.pagos, recibido: cobro.recibido, vuelto: cobro.vuelto,
+    }))
+    const neto = { medio: 'efectivo', importe: -1000 }
+    expect(primero.cuenta).toMatchObject({ pagado: 6000, falta: 4000, pagos: [{
+      total: 6000, partes: [cheque, neto], recibido: 1000, vuelto: 2000,
+    }] })
+    expect(ok(await pedir<Mesa[]>(comedor, 'GET', '/mesas'))[0].cuenta?.pagado).toBe(6000)
+    const final = ok(await pedir<ResultadoPagoMesa>(comedor, 'POST', `${ruta}/pagos`, { cuentaId: cuenta.id, medio: 'tarjeta' }))
+    expect(final.venta).toMatchObject({ total: 10_000, pagos: [cheque, neto, { medio: 'tarjeta', importe: 4000 }] })
+    expect(ok(await pedir<Caja>(dev, 'GET', '/caja?punto=comedor')).esperadoEfectivo).toBe(9000)
+  })
+
   it('el primer pago queda en la mesa y el último genera una sola venta con todos los medios', async () => {
     const prueba = await nuevaPrueba()
     const { pedir, entrar } = prueba
