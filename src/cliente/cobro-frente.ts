@@ -7,11 +7,11 @@ export function calcularCobroFrente(filas: Monto[], total: number) {
   const montos = total === 0 ? [] : filas.filter((f) => f.importe > 0)
   const abonado = montos.reduce((s, f) => s + f.importe, 0)
   const efectivo = montos.reduce((s, f) => s + (f.medio === 'efectivo' ? f.importe : 0), 0)
-  const exceso = abonado - efectivo > total
-  const vuelto = exceso ? 0 : Math.max(0, abonado - total)
-  const valido = !exceso && abonado >= total && montos.every((p) => p.medio !== 'cheque' || !!p.banco?.trim())
+  const vuelto = Math.max(0, abonado - total)
+  const valido = abonado >= total && montos.every((p) => p.medio !== 'cheque' || !!p.banco?.trim())
 
-  // El vuelto solo sale del efectivo, esté en la fila que esté. Nunca enviar partes en cero.
+  // Conservar íntegros los cheques y demás medios. Si el vuelto supera el efectivo
+  // recibido, el servidor registra la diferencia como salida de efectivo de la venta.
   let porDevolver = vuelto
   const pagos: PartePago[] = []
   for (const { medio, importe, banco = '', chequeNumero = '' } of montos) {
@@ -22,5 +22,5 @@ export function calcularCobroFrente(filas: Monto[], total: number) {
       banco: MEDIO_CON_BANCO[medio] ? banco.trim() : '', chequeNumero: medio === 'cheque' ? chequeNumero.trim() : '',
     })
   }
-  return { abonado, vuelto, exceso, valido, pagos, recibido: efectivo || null }
+  return { abonado, vuelto, valido, pagos, recibido: efectivo > 0 || vuelto > 0 ? efectivo : null }
 }

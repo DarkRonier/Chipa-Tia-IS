@@ -1186,9 +1186,9 @@ export interface Venta {
   total: number
   /** Medio principal (la parte más grande); el detalle está en `pagos`. */
   medio: MedioPago
-  /** Cómo se cobró, parte por parte (una sola si se pagó con un solo medio). */
+  /** Partes netas. Solo el efectivo puede ser negativo, si se dio más vuelto que efectivo recibido. */
   pagos: PartePago[]
-  /** Efectivo que entregó el cliente (para el vuelto de la parte en efectivo). */
+  /** Efectivo entregado por el cliente; puede ser cero si se da vuelto de otro medio. */
   recibido: number | null
   vuelto: number | null
   usuarioId: string
@@ -1223,9 +1223,11 @@ export interface PedidoVenta {
   motivoDescuento?: string
   /** Un solo medio por el total (forma corta) … */
   medio?: MedioPago
-  /** … o varias partes que suman el total (pago híbrido). */
+  /** … o partes positivas, con el efectivo neto si lo hay. El excedente no efectivo requiere vuelto. */
   pagos?: { medio: MedioPago; importe: number; banco?: string; chequeNumero?: string }[]
   recibido?: number | null
+  /** Vuelto en efectivo mostrado al cobrar. El servidor comprueba el importe. */
+  vuelto?: number
   clienteNombre?: string
   clienteRuc?: string
   clienteDireccion?: string
