@@ -1,15 +1,15 @@
 // M14: ingresos y egresos, gastos fijos (sueldos incluidos) y el reporte detallado del administrador.
 // - Lo que viene de otros módulos entra solo y no se carga a mano: las ventas (ingreso, por día y medio de pago) y los
 //   pagos a proveedores (egreso). Así nada se cuenta dos veces.
-// - A mano (solo el administrador) se cargan los demás movimientos: fecha, concepto, categoría, importe y medio. Si
-//   el dinero sale de la caja abierta (o entra a ella), queda también como movimiento de esa caja, en el mismo paso.
+// - Sueldos, gastos fijos y movimientos manuales se registran por separado. No afectan al cajón
+//   ni al resultado de ventas menos pagos a proveedores. No se administra un saldo de efectivo.
 // - Gastos fijos: el administrador define cada uno (alquiler, luz, cada sueldo…) con su importe y el día del mes en
 //   que vence. Cada mes se marca como pagado y queda como un egreso. Los sueldos son gastos fijos con la marca
 //   «sueldo»; no hay módulo de sueldos (Mati, 2026-11-14).
 // - El supervisor solo ve los egresos por pagos a proveedores.
 import { Hono } from 'hono'
 import type { Alerta } from '../../shared/alertas'
-import { diaLegible, inicioDeMes } from '../../shared/hora'
+import { diaLegible, diaPY, inicioDeMes } from '../../shared/hora'
 import { puede } from '../../shared/permisos'
 import {
   MEDIOS_PAGO, describirParte,
@@ -17,14 +17,11 @@ import {
 } from '../../shared/tipos'
 import { sentenciaAuditoria } from '../auditoria'
 import { ahora, nuevoId, sentencia, todas, una } from '../db'
-import type { BaseD1, Entorno, SentenciaD1 } from '../entorno'
+import type { BaseD1, Entorno } from '../entorno'
 import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
 import { requiere } from '../sesion'
 import { booleano, cuerpo, dia, diaOpcional, texto } from '../validar'
-import {
-  cajaAbierta, cajaCerradaError, esCajaCerrada, importeGs, leerCajas, leerVentas, medioPago, sentenciaMovimientoCaja,
-  sentenciasAnularMovimientoCaja,
-} from './caja'
+import { importeGs, leerCajas, medioPago, sentenciasAnularMovimientoCaja } from './caja'
 import { reporteCompras } from './compras'
 
 export const rutasFinanzas = new Hono<Entorno>()
@@ -49,7 +46,7 @@ function rango(q: Record<string, string>) {
 
 // ---------- Gastos fijos y sueldos ----------
 
-interface FilaGasto { id: string; nombre: string; categoria: string; importe: number; dia_del_mes: number; es_sueldo: number; activo: number }
+interface FilaGasto { id: string; nombre: string; categoria: string; importe: number; dia_del_mes: number; es_sueldo: number; activo: number; creado_en: string }
 const aGasto = (f: FilaGasto): GastoFijo => ({
   id: f.id, nombre: f.nombre, categoria: f.categoria, importe: f.importe, diaDelMes: f.dia_del_mes, esSueldo: !!f.es_sueldo, activo: !!f.activo,
 })
@@ -77,7 +74,7 @@ export async function gastosDelMes(db: BaseD1, periodo: string): Promise<GastoFi
       ORDER BY g.es_sueldo DESC, g.dia_del_mes, g.nombre`,
     periodo,
   )
-  return filas.map((f) => ({
+  return filas.filter((f) => f.movimiento_id !== null || diaPY(f.creado_en).slice(0, 7) <= periodo).map((f) => ({
     ...aGasto(f), periodo, pagado: f.movimiento_id !== null, movimientoId: f.movimiento_id, importePagado: f.importe_pagado,
     vence: venceEn(periodo, f.dia_del_mes),
   }))
@@ -129,39 +126,21 @@ rutasFinanzas.patch('/gastos-fijos/:id', requiere('ie.completo', SOLO_ADMIN), as
   return c.json<GastoFijo>(despues)
 })
 
-/** Sentencias de un movimiento de I/E y, si sale de (o entra a) la caja abierta, su movimiento de caja. */
-async function sentenciasIE(db: BaseD1, m: {
+/** Un asiento administrativo no mueve dinero de las cajas de ventas. */
+async function registrarIE(db: BaseD1, m: {
   id: string; tipo: 'ingreso' | 'egreso'; diaMov: string; concepto: string; categoria: string; importe: number; medio: MedioPago
-  gastoFijoId: string | null; periodo: string | null; desdeCaja: boolean; usuarioId: string
-}): Promise<SentenciaD1[]> {
+  gastoFijoId: string | null; periodo: string | null; usuarioId: string
+}) {
   const { fecha, dia: hoy } = ahora()
-  let cajaMovId: string | null = null
-  const extra: SentenciaD1[] = []
-  if (m.desdeCaja) {
-    const caja = await cajaAbierta(db)
-    if (!caja) throw conflicto('caja_cerrada', 'La caja está cerrada: no puede salir (ni entrar) dinero de ella. Desmarcá «desde la caja» o abrila.')
-    cajaMovId = nuevoId()
-    extra.push(sentenciaMovimientoCaja(db, {
-      id: cajaMovId, cajaId: caja.id, tipo: m.tipo === 'egreso' ? 'retiro' : 'ingreso', medio: m.medio, importe: m.importe,
-      concepto: m.concepto, origen: 'ie', origenId: m.id, usuarioId: m.usuarioId, fecha, dia: hoy,
-    }))
-  }
-  return [
-    ...extra,
-    sentencia(
-      db,
-      `INSERT INTO ie_movimientos (id, tipo, dia_mov, concepto, categoria, importe, medio, gasto_fijo_id, periodo, caja_movimiento_id, usuario_id, fecha, dia)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      m.id, m.tipo, m.diaMov, m.concepto, m.categoria, m.importe, m.medio, m.gastoFijoId, m.periodo, cajaMovId, m.usuarioId, fecha, hoy,
-    ),
-  ]
-}
-
-async function correr(db: BaseD1, sentencias: SentenciaD1[]) {
+  if (m.diaMov > hoy) throw invalido('La fecha no puede ser posterior a hoy.')
   try {
-    await db.batch(sentencias)
+    await db.batch([sentencia(
+      db,
+      `INSERT INTO ie_movimientos (id, tipo, dia_mov, concepto, categoria, importe, medio, gasto_fijo_id, periodo, usuario_id, fecha, dia)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      m.id, m.tipo, m.diaMov, m.concepto, m.categoria, m.importe, m.medio, m.gastoFijoId, m.periodo, m.usuarioId, fecha, hoy,
+    )])
   } catch (e) {
-    if (esCajaCerrada(e)) throw cajaCerradaError()
     if (e instanceof Error && /UNIQUE/i.test(e.message) && /ie_movimientos/.test(e.message)) {
       throw conflicto('ya_pagado', 'Ese gasto fijo ya está pagado en ese mes.')
     }
@@ -173,9 +152,11 @@ rutasFinanzas.post('/gastos-fijos/:id/pagar', requiere('ie.completo', SOLO_ADMIN
   const db = c.env.DB
   const u = c.get('usuario')
   const b = await cuerpo(c)
+  if (b.desdeCaja) throw invalido('Los gastos fijos y sueldos no salen de las cajas de ventas.')
   const f = await una<FilaGasto>(db, 'SELECT * FROM gastos_fijos WHERE id = ?', c.req.param('id'))
   if (!f) throw noEncontrado('No se encontró ese gasto fijo.')
   const periodo = periodoDe(b.periodo)
+  if (periodo < diaPY(f.creado_en).slice(0, 7)) throw invalido('El gasto todavía no existía en ese mes.')
   const ya = await una<{ id: string }>(db, 'SELECT id FROM ie_movimientos WHERE gasto_fijo_id = ? AND periodo = ? AND anulado_en IS NULL', f.id, periodo)
   if (ya) throw conflicto('ya_pagado', 'Ese gasto fijo ya está pagado en ese mes.')
   const importe = vacio(b.importe) ? f.importe : importeGs(b.importe, 'el importe')
@@ -183,10 +164,10 @@ rutasFinanzas.post('/gastos-fijos/:id/pagar', requiere('ie.completo', SOLO_ADMIN
   const hoy = ahora().dia
   const diaMov = diaOpcional(b.dia, 'La fecha') ?? hoy
   const [a, m] = periodo.split('-')
-  await correr(db, await sentenciasIE(db, {
+  await registrarIE(db, {
     id: nuevoId(), tipo: 'egreso', diaMov, concepto: `${f.nombre} (${m}/${a})`, categoria: f.es_sueldo ? 'Sueldos' : f.categoria, importe,
-    medio: medioPago(b.medio ?? 'transferencia'), gastoFijoId: f.id, periodo, desdeCaja: b.desdeCaja === true, usuarioId: u.id,
-  }))
+    medio: medioPago(b.medio ?? 'transferencia'), gastoFijoId: f.id, periodo, usuarioId: u.id,
+  })
   return c.json<GastoFijoMes[]>(await gastosDelMes(db, periodo))
 })
 
@@ -208,21 +189,20 @@ export async function alertasGastosFijos(db: BaseD1): Promise<Alerta[]> {
 rutasFinanzas.post('/ie', requiere('ie.completo', SOLO_ADMIN), async (c) => {
   const db = c.env.DB
   const b = await cuerpo(c)
+  if (b.desdeCaja) throw invalido('Los movimientos de Administración no afectan las cajas de ventas.')
   if (b.tipo !== 'ingreso' && b.tipo !== 'egreso') throw invalido('Elegí si es un ingreso o un egreso.')
-  const hoy = ahora().dia
-  const diaMov = diaOpcional(b.dia, 'La fecha') ?? hoy
-  if (diaMov > hoy) throw invalido('La fecha no puede ser posterior a hoy.')
+  const diaMov = diaOpcional(b.dia, 'La fecha') ?? ahora().dia
   const id = nuevoId()
   const concepto = texto(b.concepto, 'el concepto', { max: 200 })
   // Sin categoría, se dice cuáles hay (revisión 2026-11-30, M10).
   if (typeof b.categoria !== 'string' || !b.categoria.trim()) {
     throw invalido(`Elegí una categoría: ${CATEGORIAS_IE[b.tipo].join(', ')}.`)
   }
-  await correr(db, await sentenciasIE(db, {
+  await registrarIE(db, {
     id, tipo: b.tipo, diaMov, concepto, categoria: texto(b.categoria, 'la categoría', { max: 60 }),
-    importe: importeGs(b.importe, 'el importe'), medio: medioPago(b.medio), gastoFijoId: null, periodo: null, desdeCaja: b.desdeCaja === true,
+    importe: importeGs(b.importe, 'el importe'), medio: medioPago(b.medio), gastoFijoId: null, periodo: null,
     usuarioId: c.get('usuario').id,
-  }))
+  })
   return c.json({ id })
 })
 
@@ -247,16 +227,16 @@ rutasFinanzas.post('/ie/:id/anular', requiere('ie.completo', SOLO_ADMIN), async 
 // ---------- Consulta y resumen ----------
 
 export async function resumenIE(db: BaseD1, desde: string, hasta: string, soloProveedores: boolean): Promise<ResumenIE> {
-  const proveedores = await todas<{ id: string; dia_pago: string; importe: number; medio: MedioPago; banco: string; cheque_numero: string; proveedor: string; comprobante: string; usuario: string }>(
+  const proveedores = await todas<{ id: string; dia_pago: string; importe: number; medio: MedioPago; banco: string; cheque_numero: string; caja_movimiento_id: string | null; proveedor: string; comprobante: string; usuario: string }>(
     db,
-    `SELECT g.id, g.dia_pago, g.importe, g.medio, g.banco, g.cheque_numero, p.nombre AS proveedor, c.comprobante, u.nombre AS usuario
+    `SELECT g.id, g.dia_pago, g.importe, g.medio, g.banco, g.cheque_numero, g.caja_movimiento_id, p.nombre AS proveedor, c.comprobante, u.nombre AS usuario
        FROM pagos_proveedor g JOIN compras c ON c.id = g.compra_id JOIN proveedores p ON p.id = g.proveedor_id JOIN usuarios u ON u.id = g.usuario_id
       WHERE g.anulado_en IS NULL AND c.anulada_en IS NULL AND g.dia_pago >= ? AND g.dia_pago <= ?`,
     desde, hasta,
   )
   const movimientos: MovimientoIE[] = proveedores.map((g) => ({
     id: g.id, tipo: 'egreso', dia: g.dia_pago, concepto: `Pago a ${g.proveedor}${g.comprobante ? ` (${g.comprobante})` : ''}${g.banco ? ` · ${describirParte({ medio: g.medio, banco: g.banco, chequeNumero: g.cheque_numero })}` : ''}`,
-    categoria: 'Pagos a proveedores', importe: g.importe, medio: g.medio, origen: 'proveedor', usuarioNombre: g.usuario, anulado: false, desdeCaja: false,
+    categoria: 'Pagos a proveedores', importe: g.importe, medio: g.medio, origen: 'proveedor', usuarioNombre: g.usuario, anulado: false, desdeCaja: g.caja_movimiento_id !== null,
   }))
   if (!soloProveedores) {
     const [ventas, manuales] = await Promise.all([
@@ -288,10 +268,15 @@ export async function resumenIE(db: BaseD1, desde: string, hasta: string, soloPr
     )
   }
   movimientos.sort((a, b) => b.dia.localeCompare(a.dia) || a.tipo.localeCompare(b.tipo))
-  const vigentes = movimientos.filter((m) => !m.anulado)
+  const vigentes = movimientos.filter((m) => !m.anulado && (m.origen === 'venta' || m.origen === 'proveedor'))
   const suma = (t: 'ingreso' | 'egreso') => vigentes.filter((m) => m.tipo === t).reduce((s, m) => s + m.importe, 0)
   const categorias = new Map<string, { tipo: 'ingreso' | 'egreso'; categoria: string; importe: number }>()
+  const dias = new Map<string, ResumenIE['porDia'][number]>()
   for (const m of vigentes) {
+    const dia = dias.get(m.dia) ?? { dia: m.dia, ingresos: 0, egresos: 0 }
+    if (m.tipo === 'ingreso') dia.ingresos += m.importe
+    else dia.egresos += m.importe
+    dias.set(m.dia, dia)
     const k = `${m.tipo}|${m.categoria}`
     if (!categorias.has(k)) categorias.set(k, { tipo: m.tipo, categoria: m.categoria, importe: 0 })
     categorias.get(k)!.importe += m.importe
@@ -300,6 +285,7 @@ export async function resumenIE(db: BaseD1, desde: string, hasta: string, soloPr
   const egresos = suma('egreso')
   return {
     desde, hasta, soloProveedores, ingresos, egresos, resultado: ingresos - egresos,
+    porDia: [...dias.values()].sort((a, b) => a.dia.localeCompare(b.dia)),
     porCategoria: [...categorias.values()].sort((a, b) => a.tipo.localeCompare(b.tipo) || b.importe - a.importe),
     porMedio: MEDIOS_PAGO.map((medio) => ({
       medio,
@@ -334,43 +320,88 @@ function mesesEntre(desde: string, hasta: string): string[] {
   for (;;) {
     const p = `${a}-${String(m).padStart(2, '0')}`
     r.push(p)
-    if (p >= fin || r.length > 36) return r
+    if (p >= fin) return r
+    if (r.length >= 120) throw invalido('Elegí un período de hasta 10 años para el reporte detallado.')
     m++
     if (m > 12) { m = 1; a++ }
   }
 }
 
+/** Sumar antes de cargar detalles evita que el listado o los cobros mixtos alteren el total. */
+async function resumenVentas(db: BaseD1, desde: string, hasta: string): Promise<ReporteDetallado['ventas']> {
+  const [dias, medios, productos] = await Promise.all([
+    todas<{ dia: string; cantidad: number; sinCobro: number; bruto: number; descuentos: number; importe: number; anuladas: number; facturas: number }>(db,
+      `SELECT v.dia,
+              SUM(v.anulada_en IS NULL AND v.total > 0) AS cantidad,
+              SUM(v.anulada_en IS NULL AND v.total = 0) AS sinCobro,
+              SUM(CASE WHEN v.anulada_en IS NULL THEN v.subtotal ELSE 0 END) AS bruto,
+              SUM(CASE WHEN v.anulada_en IS NULL THEN v.descuento ELSE 0 END) AS descuentos,
+              SUM(CASE WHEN v.anulada_en IS NULL THEN v.total ELSE 0 END) AS importe,
+              SUM(v.anulada_en IS NOT NULL) AS anuladas,
+              SUM(v.anulada_en IS NULL AND EXISTS (SELECT 1 FROM facturas f WHERE f.venta_id = v.id)) AS facturas
+         FROM ventas v WHERE v.dia BETWEEN ? AND ? GROUP BY v.dia ORDER BY v.dia`, desde, hasta),
+    todas<{ medio: MedioPago; cantidad: number; importe: number }>(db,
+      `SELECT p.medio, COUNT(DISTINCT v.id) AS cantidad, SUM(p.importe * p.signo) AS importe
+         FROM venta_pagos p JOIN ventas v ON v.id = p.venta_id
+        WHERE v.anulada_en IS NULL AND v.dia BETWEEN ? AND ? GROUP BY p.medio`, desde, hasta),
+    todas<ReporteDetallado['ventas']['porProducto'][number]>(db,
+      `SELECT i.producto_id AS productoId, MAX(i.nombre) AS nombre, SUM(i.cantidad) AS cantidad,
+              SUM(i.peso_gramos) AS pesoGramos, SUM(i.subtotal) AS importe
+         FROM venta_items i JOIN ventas v ON v.id = i.venta_id
+        WHERE v.anulada_en IS NULL AND v.dia BETWEEN ? AND ? GROUP BY i.producto_id ORDER BY importe DESC, nombre`, desde, hasta),
+  ])
+  const sumar = (campo: Exclude<keyof typeof dias[number], 'dia'>) => dias.reduce((s, d) => s + d[campo], 0)
+  const cantidad = sumar('cantidad')
+  const total = sumar('importe')
+  return {
+    cantidad, total, sinCobro: sumar('sinCobro'), bruto: sumar('bruto'), descuentos: sumar('descuentos'),
+    anuladas: sumar('anuladas'), facturas: sumar('facturas'), ticketPromedio: cantidad ? Math.round(total / cantidad) : 0,
+    porDia: dias.filter((d) => d.cantidad || d.sinCobro).map(({ dia, cantidad, importe }) => ({ dia, cantidad, importe })),
+    porMedio: medios.sort((a, b) => MEDIOS_PAGO.indexOf(a.medio) - MEDIOS_PAGO.indexOf(b.medio)),
+    porProducto: productos,
+  }
+}
+
+/** El pendiente pertenece al mes; lo pagado se atribuye a la fecha real del pago, aun si es de otro mes. */
+async function gastosDelRango(db: BaseD1, desde: string, hasta: string): Promise<GastoFijoMes[]> {
+  const meses = mesesEntre(desde, hasta)
+  const [gastos, pagos] = await Promise.all([
+    todas<FilaGasto>(db, 'SELECT * FROM gastos_fijos ORDER BY dia_del_mes, nombre'),
+    todas<{ id: string; gasto_fijo_id: string; periodo: string; dia_mov: string; importe: number }>(db,
+      `SELECT id, gasto_fijo_id, periodo, dia_mov, importe FROM ie_movimientos
+        WHERE gasto_fijo_id IS NOT NULL AND anulado_en IS NULL AND dia_mov <= ? AND (dia_mov >= ? OR periodo BETWEEN ? AND ?)`,
+      hasta, desde, meses[0], meses[meses.length - 1]),
+  ])
+  const porId = new Map(gastos.map((g) => [g.id, g]))
+  const cubiertos = new Set(pagos.map((p) => `${p.gasto_fijo_id}|${p.periodo}`))
+  const detalle: GastoFijoMes[] = []
+  for (const p of pagos) {
+    if (p.dia_mov < desde) continue
+    const g = porId.get(p.gasto_fijo_id)!
+    detalle.push({ ...aGasto(g), periodo: p.periodo, pagado: true, movimientoId: p.id, importePagado: p.importe, vence: venceEn(p.periodo, g.dia_del_mes) })
+  }
+  for (const g of gastos) {
+    const alta = diaPY(g.creado_en)
+    if (!g.activo || alta > hasta) continue
+    for (const periodo of meses) {
+      if (periodo < alta.slice(0, 7) || cubiertos.has(`${g.id}|${periodo}`)) continue
+      detalle.push({ ...aGasto(g), periodo, pagado: false, movimientoId: null, importePagado: null, vence: venceEn(periodo, g.dia_del_mes) })
+    }
+  }
+  return detalle.sort((a, b) => a.periodo.localeCompare(b.periodo) || a.nombre.localeCompare(b.nombre))
+}
+
 rutasFinanzas.get('/reportes/detallado', requiere('reportes.detallados', 'El reporte detallado lo ve el administrador.'), async (c) => {
   const db = c.env.DB
   const { desde, hasta } = rango(c.req.query())
-  const [ventas, cajas, ie, compras] = await Promise.all([
-    leerVentas(db, 'WHERE v.dia >= ? AND v.dia <= ?', desde, hasta),
+  const [ventas, cajas, ie, compras, gastos] = await Promise.all([
+    resumenVentas(db, desde, hasta),
     leerCajas(db, 'WHERE c.dia >= ? AND c.dia <= ?', desde, hasta),
     resumenIE(db, desde, hasta, false),
     reporteCompras(db, desde, hasta),
+    gastosDelRango(db, desde, hasta),
   ])
-  const vigentes = ventas.filter((v) => !v.anulada)
-  // Se cuentan las ventas cobradas, igual que la caja y «Ventas del día» (M7): las de Gs. 0 (descuento total, con
-  // motivo) no suman ventas.
-  const cobradas = vigentes.filter((v) => v.total > 0)
-  const total = vigentes.reduce((s, v) => s + v.total, 0)
-  const productos = new Map<string, { productoId: string; nombre: string; cantidad: number; importe: number }>()
-  for (const v of vigentes) {
-    for (const i of v.items) {
-      if (!productos.has(i.productoId)) productos.set(i.productoId, { productoId: i.productoId, nombre: i.nombre, cantidad: 0, importe: 0 })
-      const p = productos.get(i.productoId)!
-      p.cantidad += i.cantidad
-      p.importe += i.subtotal
-    }
-  }
-  const dias = new Map<string, { dia: string; cantidad: number; importe: number }>()
-  for (const v of vigentes) {
-    if (!dias.has(v.dia)) dias.set(v.dia, { dia: v.dia, cantidad: 0, importe: 0 })
-    if (v.total > 0) dias.get(v.dia)!.cantidad++
-    dias.get(v.dia)!.importe += v.total
-  }
-  // Sueldos y gastos fijos de los meses del rango.
-  const gastos = (await Promise.all(mesesEntre(desde, hasta).map((p) => gastosDelMes(db, p)))).flat()
+  const arqueadas = cajas.filter((c) => c.diferencia !== null)
   const sueldos = gastos.filter((g) => g.esSueldo)
   const fijos = gastos.filter((g) => !g.esSueldo)
   const pagadoDe = (l: GastoFijoMes[]) => l.filter((g) => g.pagado).reduce((s, g) => s + (g.importePagado ?? 0), 0)
@@ -379,24 +410,9 @@ rutasFinanzas.get('/reportes/detallado', requiere('reportes.detallados', 'El rep
   return c.json<ReporteDetallado>({
     desde,
     hasta,
-    ventas: {
-      cantidad: cobradas.length,
-      bruto: vigentes.reduce((s, v) => s + v.subtotal, 0),
-      descuentos: vigentes.reduce((s, v) => s + v.descuento, 0),
-      total,
-      anuladas: ventas.length - vigentes.length,
-      ticketPromedio: cobradas.length ? Math.round(total / cobradas.length) : 0,
-      porMedio: MEDIOS_PAGO.map((medio) => {
-        // Una venta con pago híbrido cuenta en cada medio que usó, con el importe de esa parte.
-        const l = vigentes.filter((v) => v.pagos.some((x) => x.medio === medio))
-        return { medio, cantidad: l.length, importe: l.reduce((s, v) => s + v.pagos.filter((x) => x.medio === medio).reduce((t, x) => t + x.importe, 0), 0) }
-      }).filter((x) => x.cantidad),
-      porDia: [...dias.values()].sort((a, b) => a.dia.localeCompare(b.dia)),
-      porProducto: [...productos.values()].sort((a, b) => b.importe - a.importe),
-      facturas: vigentes.filter((v) => v.factura).length,
-    },
+    ventas,
     cajas,
-    diferenciasCaja: cajas.reduce((s, x) => s + (x.diferencia ?? 0), 0),
+    diferenciasCaja: arqueadas.length ? arqueadas.reduce((s, x) => s + x.diferencia!, 0) : null,
     ie: resumen,
     sueldos: { pagados: pagadoDe(sueldos), pendientes: pendienteDe(sueldos), detalle: sueldos },
     gastosFijos: { pagados: pagadoDe(fijos), pendientes: pendienteDe(fijos) },

@@ -34,18 +34,24 @@ it('cuadra las ventas de frente y comedor y el pago al proveedor con ambos cierr
   ok(await pedir(comedor, 'POST', '/ventas', {
     items: [{ productoId: buffet, pesoGramos: 400 }], medio: 'efectivo',
   }))
-  ok(await pedir(supervisor, 'POST', `/compras/${compra.id}/pagos`, {
-    importe: 15_000, medio: 'efectivo', desdeCaja: true,
+  ok(await pedir(admin, 'POST', `/compras/${compra.id}/pagos`, {
+    importe: 15_000, medio: 'efectivo',
   }))
 
-  const cierreFrente = ok(await pedir<Caja>(admin, 'POST', '/caja/cerrar', { contado: 55_000 }))
+  const cierreFrente = ok(await pedir<Caja>(admin, 'POST', '/caja/cerrar', { contado: 70_000 }))
   const cierreComedor = ok(await pedir<Caja>(admin, 'POST', '/caja/cerrar?punto=comedor', { contado: 34_000 }))
-  expect(cierreFrente).toMatchObject({ abierta: false, diferencia: 0, esperadoEfectivo: 55_000 })
+  expect(cierreFrente).toMatchObject({ abierta: false, diferencia: 0, esperadoEfectivo: 70_000 })
+  expect(cierreFrente.totales).toEqual(expect.arrayContaining([
+    expect.objectContaining({ medio: 'efectivo', esperado: 70_000 }),
+    expect.objectContaining({ medio: 'tarjeta', esperado: 10_000 }),
+  ]))
   expect(cierreComedor).toMatchObject({ abierta: false, diferencia: 0, esperadoEfectivo: 34_000 })
   const ie = ok(await pedir<ResumenIE>(admin, 'GET', '/ie'))
   expect(ie).toMatchObject({ ingresos: 54_000, egresos: 15_000, resultado: 39_000 })
   const detalle = ok(await pedir<ReporteDetallado>(admin, 'GET', '/reportes/detallado'))
   expect(detalle.ventas).toMatchObject({ cantidad: 2, total: ie.ingresos })
+  expect(detalle.ventas.porProducto).toContainEqual(expect.objectContaining({ productoId: buffet, cantidad: 1, pesoGramos: 400 }))
+  expect(detalle.ie.porDia).toMatchObject([{ ingresos: 54_000, egresos: 15_000 }])
   expect(detalle.compras).toEqual({ total: 40_000, pagado: ie.egresos, deudaTotal: 25_000 })
   expect(detalle.cajas).toEqual(expect.arrayContaining([
     expect.objectContaining({ punto: 'frente', totalVentas: 30_000 }),

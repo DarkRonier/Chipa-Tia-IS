@@ -21,6 +21,7 @@ import { sqlDelSector } from '../productosDelSector'
 const soloAdmin = requiere('catalogos.editar', 'Solo el administrador puede hacer esto.')
 const editaProductos = requiere('productos.editar', 'Solo el administrador o el supervisor pueden cambiar productos.')
 const SOLO_ADMIN_PRECIO = 'El precio de venta y el IVA los define solo el administrador.'
+const SOLO_ADMIN_ESTADO = 'Solo el administrador puede activar o desactivar productos y cambiar «Sin stock».'
 import { booleano, cuerpo, entero, texto, textoOpcional } from '../validar'
 
 export const rutasCatalogos = new Hono<Entorno>()
@@ -219,11 +220,14 @@ rutasCatalogos.post('/productos', editaProductos, async (c) => {
   const precioVenta = precioOpcional(b.precioVenta)
   const precioComedor = precioOpcional(b.precioComedor)
   const iva = b.iva === undefined ? 10 : ivaDe(b.iva)
-  // El supervisor da de alta productos, pero sin precio: lo pone el administrador.
-  if ((precioVenta !== null || precioComedor !== null) && !tienePermiso(c.get('usuario'), 'catalogos.editar')) throw prohibido(SOLO_ADMIN_PRECIO)
+  // El formulario también envía el IVA predeterminado cuando el selector está deshabilitado.
+  if ((precioVenta !== null || precioComedor !== null || iva !== 10) && !tienePermiso(c.get('usuario'), 'catalogos.editar')) {
+    throw prohibido(SOLO_ADMIN_PRECIO)
+  }
   const codigo = textoOpcional(b.codigo, 'El código', 30) ?? ''
   const subcategoria = textoOpcional(b.subcategoria, 'La subcategoría', 60) ?? ''
   const sinStock = b.sinStock === undefined ? false : booleano(b.sinStock, 'sin stock')
+  if (sinStock && !tienePermiso(c.get('usuario'), 'catalogos.editar')) throw prohibido(SOLO_ADMIN_ESTADO)
   const nuevo: Producto = {
     id: nuevoId(), sector, nombre, unidad, activo: true, categoriaId, subcategoria, sinStock, precioVenta, precioComedor, imagen: null, iva, codigo, tipo,
   }
@@ -256,8 +260,12 @@ rutasCatalogos.patch('/productos/:id', editaProductos, async (c) => {
   if (b.tipo !== undefined) despues.tipo = tipoProducto(b.tipo)
   if (b.subcategoria !== undefined) despues.subcategoria = textoOpcional(b.subcategoria, 'La subcategoría', 60) ?? ''
   if (b.sinStock !== undefined) despues.sinStock = booleano(b.sinStock, 'sin stock')
-  if ((despues.precioVenta !== antes.precioVenta || despues.precioComedor !== antes.precioComedor || despues.iva !== antes.iva) && !tienePermiso(c.get('usuario'), 'catalogos.editar')) {
-    throw prohibido(SOLO_ADMIN_PRECIO)
+  const administra = tienePermiso(c.get('usuario'), 'catalogos.editar')
+  if (!administra) {
+    if (despues.activo !== antes.activo || despues.sinStock !== antes.sinStock) throw prohibido(SOLO_ADMIN_ESTADO)
+    if (despues.precioVenta !== antes.precioVenta || despues.precioComedor !== antes.precioComedor || despues.iva !== antes.iva) {
+      throw prohibido(SOLO_ADMIN_PRECIO)
+    }
   }
   if (despues.sinStock && !antes.sinStock) {
     const f = await una<{ n: number }>(
@@ -267,11 +275,12 @@ rutasCatalogos.patch('/productos/:id', editaProductos, async (c) => {
   }
   if (despues.nombre !== antes.nombre || despues.tipo !== antes.tipo) await productoSinRepetir(db, antes.sector, despues.tipo, despues.nombre, antes.id)
   await guardarProducto(db, despues, [
+    // Un cambio de datos básicos no debe pisar una decisión concurrente de administración.
     sentencia(db,
-      `UPDATE productos SET nombre = ?, unidad = ?, activo = ?, categoria_id = ?, subcategoria = ?, sin_stock = ?, precio_venta = ?, precio_comedor = ?, iva = ?,
-              codigo = ?, tipo = ? WHERE id = ?`,
-      despues.nombre, despues.unidad, despues.activo, despues.categoriaId, despues.subcategoria, despues.sinStock ? 1 : 0, despues.precioVenta, despues.precioComedor,
-      despues.iva, despues.codigo, despues.tipo, antes.id),
+      `UPDATE productos SET nombre = ?, unidad = ?, categoria_id = ?, subcategoria = ?, codigo = ?, tipo = ?
+       ${administra ? ', activo = ?, sin_stock = ?, precio_venta = ?, precio_comedor = ?, iva = ?' : ''} WHERE id = ?`,
+      despues.nombre, despues.unidad, despues.categoriaId, despues.subcategoria, despues.codigo, despues.tipo,
+      ...(administra ? [Number(despues.activo), Number(despues.sinStock), despues.precioVenta, despues.precioComedor, despues.iva] : []), antes.id),
     sentenciaAuditoria(db, {
       tabla: 'productos', registroId: antes.id, accion: accionDe(antes.activo, despues.activo), usuarioId: c.get('usuario').id, antes, despues,
     }),

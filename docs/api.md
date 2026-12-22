@@ -78,7 +78,7 @@ Las [pruebas de la API](../tests/) se agrupan por módulo. Los flujos entre mód
 - **Fechas.** `fecha` es ISO en UTC y la pone el servidor (el cliente nunca la manda); `dia` es el día
   calendario en Paraguay (`AAAA-MM-DD`), calculado al guardar. Los filtros `desde`/`hasta` son días inclusivos
   que comparan contra `dia`. Listados: el más nuevo primero, con tope (producciones y limpiezas 1000,
-  movimientos sin paginar y lecturas 2000, auditoría 500).
+  movimientos sin paginar y lecturas 2000, auditoría sin paginar 500).
 - **Consultas.** Los filtros sí/no aceptan `1` o `true` (`?disponibles=1`, `?todos=true`).
 - **Cantidades.** Enteros: producción ≥ 0, stock > 0 (el servidor pone el signo), hasta 1.000.000.
 - **Nada se borra.** Productos, máquinas, áreas, tareas, sucursales, usuarios y lotes de materia prima se
@@ -125,7 +125,7 @@ Las [pruebas de la API](../tests/) se agrupan por módulo. Los flujos entre mód
 
 Lectura para cualquier usuario con sesión: el operador ve solo lo activo de su sector (las sucursales y los
 sectores son de todos). Escritura solo admin, salvo productos: `POST`/`PATCH /productos` también el supervisor
-(permiso `productos.editar`), pero el precio de venta y el IVA solo el admin (`403`). `todos=1` incluye inactivos (para el administrador y el supervisor).
+(permiso `productos.editar`), pero los precios, IVA, activación, desactivación y «Sin stock» se reservan a `catalogos.editar` (`403`). El supervisor crea productos activos con control de stock, sin precios y con IVA predeterminado. `todos=1` incluye inactivos (para el administrador y el supervisor).
 Los `PATCH` sin ningún campo editable dan `400`.
 
 | Método | Ruta | Cuerpo / consulta | Respuesta |
@@ -231,7 +231,7 @@ acepta igual al editar.
 | POST | `/envios` | `PedidoEnvio` (`desde?` almacén, por defecto Frío) | `RespuestaEnvio` (una línea por ítem, mismo `envioId`, todo o nada) |
 | POST | `/ajustes` | `PedidoAjuste` (`depositoId?`, por defecto `frio`) · `merma` y `vencimiento`: admin y supervisor (`stock.merma`); `ajuste` y `stock_inicial`: solo admin (`stock.ajustar`; el supervisor recibe `403`) | `Movimiento` |
 | POST | `/transferencias` | `PedidoTransferencia`: `{ sector?, productoId, lote?, cantidad, desde, hacia }` | `Movimiento[]` (par `transferencia`: −N en `desde`, +N en `hacia`) |
-| GET | `/movimientos` | `?sector&desde&hasta&sucursal&producto&tipo&lote&deposito&todos&pagina` · admin, supervisor, dev y sectores (las cajas no: `403`) | `Movimiento[]` o `PaginaMovimientos` si se indica `pagina` |
+| GET | `/movimientos` | `?sector&desde&hasta&sucursal&producto&tipo&lote&deposito&todos&pagina` · admin, supervisor, dev y sectores (las cajas no: `403`) | `Movimiento[]` o `PaginaMovimientos` si se indica `pagina` (totales `porUnidad` del filtro completo; las transferencias internas no se suman) |
 
 - **Depósitos.** Cada movimiento lleva `depositoId` (y `depositoNombre` al leerlo). `StockFila` trae `total` (todos
   los depósitos), `porDeposito` (`{ venta: 3, frio: 8 }`, sin los que están en 0) y, en Chipería, `lotes` con
@@ -344,7 +344,7 @@ acepta igual al editar.
 |---|---|---|---|
 | GET | `/limpiezas` | `?sector&area&desde&hasta&sinControlar` | `Limpieza[]` (marcas en el orden de la planilla) |
 | POST | `/limpiezas` | `PedidoLimpieza` | `Limpieza` |
-| POST | `/limpiezas/:id/control` | · admin o supervisor | `Limpieza` (`409 ya_controlada`) |
+| POST | `/limpiezas/:id/control` | admin o supervisor · `?enGrupo=1` solo para planillas sin tareas marcadas «No se hizo» (`409 requiere_revision`); las demás se controlan individualmente | `Limpieza` (`409 ya_controlada`) |
 
 - `POST`: el área tiene que existir (`404`), estar activa (`400`) y ser del sector del operador (`403`). El
   administrador indica `sector` cuando el área la cargan varios sectores (`400` si falta).
@@ -358,15 +358,15 @@ acepta igual al editar.
 
 Roles: los **sectores** cargan compras de los productos cuya categoría el administrador habilitó para ese sector (solo
 cuenta la categoría: la harina es una sola y la compra cualquier sector con «Materia prima»), y ven solo las compras que cargaron (sin pagos ni saldos). **Supervisor y administrador** compran
-cualquier producto (y renglones de texto libre, como un flete, que no tocan el stock), gestionan proveedores, marcan
-pagos (parciales o totales), anulan compras y pagos, y ven el reporte. El cajero no entra.
+cualquier producto (y renglones de texto libre, como un flete, que no tocan el stock), gestionan proveedores,
+anulan compras sin pagos y consultan saldos y reportes. Solo Administración registra y anula pagos. El cajero no entra.
 
 Cada renglón con producto suma a su stock (movimiento `compra`, en el sector del producto): los de venta directa en
 «Venta frente» y la materia prima en «Materia prima». Anular una compra (sin pagos) descuenta ese stock del mismo
 depósito; si ya salió de ahí, `409 stock_insuficiente`.
 Lo pagado nunca supera el total (trigger `pagos_proveedor_sin_exceso`). Importes en guaraníes enteros.
 
-Sin `compras.pagar`, la creación, el listado y el detalle devuelven `CompraOperativa`: no incluyen `estado`,
+Sin `reportes.compras`, la creación, el listado y el detalle devuelven `CompraOperativa`: no incluyen `estado`,
 `pagado`, `saldo`, `vencida`, `vencimiento` del pago ni `pagos`. El filtro `estado` devuelve 403. Se conservan
 los importes de la compra, las anulaciones de stock y los vencimientos de los lotes de cada renglón.
 
@@ -387,12 +387,12 @@ los importes de la compra, las anulaciones de stock y los vencimientos de los lo
 | GET | `/compras` | `?desde&hasta&proveedor&estado=pendiente,parcial,pagada,anulada&sector` | `Compra[]` |
 | GET | `/compras/:id` | — | `Compra` con `pagos` (si puede verlos) |
 | POST | `/compras` | `PedidoCompra`: `{ proveedorId?, comprobante?, diaCompra?, vencimiento?, nota?, items: [{ productoId? \| detalle?, cantidad, precioUnitario, lote?, vencimiento?, depositoId? }] }`. La venta directa entra en `depositoId` (uno de `depositosVenta`; si no viene, Venta frente o el único que la recibe; otro da 400; la materia prima no lleva `depositoId`); el renglón devuelve `depositoVenta` (su nombre). El mismo producto puede ir en dos renglones si entra en depósitos de venta distintos (repartir entre frente y comedor) o, la materia prima, con lotes distintos; al mismo depósito y lote da 400 «… está dos veces para Venta comedor: juntá las cantidades…». La materia prima de Chipería (`ProductoCompra.loteMP`) exige `vencimiento` (no anterior a la compra ni a hoy) y crea su lote de materia prima (`LoteMP.compraId`) con el lote, la cantidad y el proveedor del renglón. Sin `proveedorId` queda el proveedor fijo «Sin nombre» (`prov-sin-nombre`, no se lista ni se edita). Se guarda siempre pendiente: con `pago` da 400 | `Compra` |
-| POST | `/compras/:id/pagos` | `{ partes: [{ medio, importe, banco?, chequeNumero? }], diaPago?, nota?, desdeCaja? }` (pago híbrido: varias partes de distintos medios en un mismo registro; el cheque lleva banco; `desdeCaja`: las partes en efectivo salen de la caja abierta). Forma corta de un solo medio: `{ importe \| total: true, medio, banco?, chequeNumero? }` · supervisor y admin | `Compra` (cada parte es un `PagoProveedor` con el mismo `registro`) |
+| POST | `/compras/:id/pagos` | Solo `compras.pagar` (Administración). `{ partes: [{ medio, importe, banco? }], diaPago?, nota? }` o `{ importe \| total: true, medio, banco? }`. No se permiten retiros (`desdeCaja: true` → 400) | `Compra` (cada parte es un `PagoProveedor` con el mismo `registro`) |
 | POST | `/compras/:id/anular` | `{ motivo }` · supervisor y admin | `Compra` (`409 compra_con_pagos`; `409 lote_mp_usado` si una amasada ya usó su lote de materia prima; si no, ese lote se borra con la compra). Sale lo mismo que entró: un movimiento `compra` negativo por cada entrada, del mismo depósito y lote |
-| POST | `/pagos-proveedor/:id/anular` | `{ motivo }` · supervisor y admin. Ya anulado (también si llegan dos pedidos a la vez): 409 `pago_anulado`, sin otra línea de auditoría | `Compra` |
+| POST | `/pagos-proveedor/:id/anular` | `{ motivo }` · solo Administración. Ya anulado (también si llegan dos pedidos a la vez): 409 `pago_anulado`, sin otra línea de auditoría | `Compra` |
 | GET | `/reportes/compras` | `?desde&hasta` (por defecto, el mes actual) · supervisor y admin | `ReporteCompras` |
 
-Medios de pago: `efectivo`, `transferencia`, `tarjeta`, `qr`, `cheque`. Avisos nuevos en `/alertas` (supervisor y
+Pagos nuevos: `transferencia` de la empresa o `efectivo` de Administración. No se mide el saldo de Administración ni se modifica una caja. Los medios históricos siguen visibles. Avisos en `/alertas` (supervisor y
 admin): `compra_por_vencer` (vence en 3 días o menos) y `compra_vencida`.
 
 ## Puntos de venta (cajas) · todos ven, solo Dev crea y cambia
@@ -417,11 +417,11 @@ otra caja del comedor abierta; con pagos parciales en su cajón, no cierra.
 
 ## Caja, ventas y facturas (M11–M13) · cajero, caja comedor (y admin, que no vende)
 
-Hay dos cajas (`Caja.punto`): `frente` (la del cajero) y `comedor` (la de Caja Comedor), y como mucho una abierta de
-cada una. Cada caja usa la suya; el administrador elige con `?punto=frente|comedor` en las rutas de `/caja` (sin
-decirlo, la del frente). Un cajero no toca movimientos de la otra caja (`403`). Los pagos a proveedores e
-I/E «desde la caja» usan la del frente. Sin caja abierta no se vende. Al cerrar se cuenta el efectivo: esperado = fondo
-inicial + ventas en efectivo + ingresos − retiros; la diferencia queda guardada. Una caja cerrada no se toca (trigger
+Cada punto (`Caja.punto`) tiene como máximo una apertura vigente. El vendedor opera los puntos que tiene asignados;
+el administrador elige con `?punto=<id>`. Sin caja abierta no se vende. Los pagos a proveedores, sueldos y demás
+gastos no salen de las cajas. Administración puede consultar los importes esperados por medio de pago, incluso
+si cerró el vendedor sin contar. Solo el efectivo suma el fondo inicial al cobro neto. Los movimientos históricos
+se conservan en el desglose de su caja. Una caja cerrada no se toca (trigger
 `CAJA_CERRADA`). Cada producto tiene un precio por caja: `precioVenta` (caja del frente) y `precioComedor` (caja del comedor; migración 0030).
 Sin precio en una caja, esa caja no lo vende; cualquier tipo con precio se vende, también la materia
 prima como la leche. También lleva `iva` (0, 5 o 10). Toda venta descuenta del depósito «Venta frente», o de «Venta comedor» en la caja del comedor (la materia prima, de
@@ -430,12 +430,11 @@ prima como la leche. También lleva `iva` (0, 5 o 10). Toda venta descuenta del 
 caja, ve las ventas, anula cualquiera (`ventas.anular`, solo él) y factura, pero no vende. Las cajas anulan solo su
 última venta durante 5 minutos (`ventas.anular_propia`); en el frente, como máximo hasta la venta siguiente. El supervisor no entra. Cuánto dinero debería haber en una caja lo sabe solo administración (`caja.arquear`): el vendedor la recibe sin importes, no la arquea y la cierra marcando la hora. Nadie carga ingresos ni retiros a mano en la caja.
 
-Revisión 2026-11-30: un retiro en efectivo no puede pasar el efectivo esperado (`400` «En la caja hay Gs. …», I9);
-anular un movimiento pide `motivo` (queda en `MovimientoCaja.motivoAnulacion`) y un arqueo o cierre sin `contado`
+Anular un movimiento histórico pide `motivo` (queda en `MovimientoCaja.motivoAnulacion`) y un arqueo o cierre de Administración sin `contado`
 responde `400` «Cargá cuánto efectivo contaste.» (I10); un descuento o una venta de Gs. 0 piden `motivoDescuento` y el
 descuento no puede pasar el total (I12). `Caja.cantidadVentas` cuenta las ventas cobradas (sin anuladas ni de Gs. 0, que
-van en `ventasSinCobro`), igual que «Ventas del día» en `/ie` y `ventas.cantidad` del reporte detallado (M7). La caja del
-comedor no se cierra con mesas abiertas o con pagos parciales (`409 mesas_abiertas`).
+van en `ventasSinCobro`), igual que `ventas.cantidad` del reporte detallado. Una caja del comedor no se cierra con pagos
+parciales de esa caja sin resolver. Las mesas abiertas sin pagos pueden pasar a otra caja del comedor abierta.
 
 | Método | Ruta | Cuerpo / consulta | Respuesta |
 |---|---|---|---|
@@ -498,21 +497,22 @@ Ver: `mesas.operar` (caja comedor) o el administrador; cargar y cobrar: solo `me
 
 ## Ingresos y egresos, gastos fijos y sueldos (M14) · admin (el supervisor ve solo pagos a proveedores)
 
-Las ventas entran solas como ingreso y los pagos a proveedores como egreso. El resto se carga a mano. Los sueldos son
-gastos fijos mensuales (`esSueldo`), con importe que solo el administrador define; al pagarlos quedan como egreso del
-mes. Con `desdeCaja`, el movimiento también entra o sale de la caja abierta.
+El resultado y sus series por día, categoría y medio solo incluyen ventas netas de todas las cajas menos pagos a proveedores.
+Se excluyen anulaciones y fondos iniciales. Los registros manuales, gastos fijos y sueldos se consultan por separado,
+sin afectar los totales ni las cajas (`desdeCaja: true` → 400). Los pagos de sueldos se atribuyen a la fecha del pago;
+los pendientes se calculan por mes hasta la fecha de corte, nunca antes del alta. Sin cierres arqueados, `diferenciasCaja` es `null`.
 
 | Método | Ruta | Cuerpo / consulta | Respuesta |
 |---|---|---|---|
 | GET | `/ie` | `?desde&hasta` | `ResumenIE` (supervisor: `soloProveedores`) |
 | GET | `/ie/categorias` | — | `{ ingreso: string[], egreso: string[] }` |
-| POST | `/ie` | `{ tipo, dia?, concepto, categoria, importe, medio?, desdeCaja? }` · admin | movimiento |
+| POST | `/ie` | `{ tipo, dia?, concepto, categoria, importe, medio? }` · admin | movimiento |
 | POST | `/ie/:id/anular` | `{ motivo }` · admin | movimiento |
 | GET | `/gastos-fijos` | `?periodo=AAAA-MM` · admin | `GastoFijoMes[]` (con pagado o no ese mes) |
 | POST | `/gastos-fijos` | `{ nombre, categoria?, importe, diaDelMes, esSueldo? }` · admin | `GastoFijo` |
 | PATCH | `/gastos-fijos/:id` | `{ nombre?, categoria?, importe?, diaDelMes?, activo? }` · admin | `GastoFijo` |
-| POST | `/gastos-fijos/:id/pagar` | `{ periodo, importe?, medio, dia?, desdeCaja? }` · admin | movimiento (`409 ya_pagado`) |
-| GET | `/reportes/detallado` | `?desde&hasta` · admin | `ReporteDetallado` (ventas, cajas, I/E, sueldos, gastos fijos, compras) |
+| POST | `/gastos-fijos/:id/pagar` | `{ periodo, importe?, medio, dia? }` · admin | movimiento (`409 ya_pagado`) |
+| GET | `/reportes/detallado` | `?desde&hasta` · admin · hasta 10 años | `ReporteDetallado` (ventas, cajas, I/E, sueldos, gastos fijos, compras) |
 
 Avisos nuevos en `/alertas`: `caja_sin_cerrar` (caja abierta de un día anterior) y `gasto_fijo_pendiente` (vencido sin pagar, admin).
 Con `?sector` (la vista de un sector, también para el administrador) `/alertas` trae solo los avisos de ese sector: sin
@@ -564,7 +564,7 @@ El Excel (H03, I03) se arma en el navegador con `write-excel-file` a partir de e
 | GET | `/copias` | | `Copia[]` (la más nueva primero, hasta 500) |
 | POST | `/copias` | | `Copia` (copia manual ahora) |
 | GET | `/copias/:clave` | | el JSON de la copia, como descarga |
-| GET | `/auditoria` | `?tabla&desde&hasta` | `Auditoria[]` (la más nueva primero, hasta 500) |
+| GET | `/auditoria` | `?tabla&desde&hasta&pagina` | `PaginaAuditoria` (`registros`, `total`, `paginas`: 50 por página). Sin `pagina`, `Auditoria[]` hasta 500 por compatibilidad. |
 
 - `/config`: `correoReportes` acepta hasta 5 correos separados por coma (se guardan en minúsculas y sin
   repetir); `urlPublica` tiene que ser `http(s)://`, sin usuario ni contraseña, y se guarda sin `?…`, `#…` ni la

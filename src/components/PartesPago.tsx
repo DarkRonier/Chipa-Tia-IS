@@ -8,7 +8,7 @@
 //   varias, la primera parte cobra sola lo que falta («el resto»), así el cajero solo escribe las otras.
 import { useId } from 'react'
 import { gs, leerImporte, miles } from '../shared/dinero'
-import { BANCOS_SUGERIDOS, MEDIO_CON_BANCO, MEDIOS_PAGO, NOMBRE_MEDIO_PAGO, type MedioPago, type PartePago } from '../shared/tipos'
+import { BANCOS_SUGERIDOS, MEDIO_CON_BANCO, MEDIOS_PAGO, MEDIOS_PROVEEDOR, NOMBRE_MEDIO_PAGO, type MedioPago, type PartePago } from '../shared/tipos'
 import BotonIcono from './BotonIcono'
 import { Icono } from './Iconos'
 
@@ -66,8 +66,8 @@ export default function PartesPago({ partes, onChange, objetivo, modo }: {
   const varias = partes.length > 1
   const cambiar = (i: number, cambio: Partial<ParteForm>) => onChange(partes.map((p, j) => (j === i ? { ...p, ...cambio } : p)))
   const agregar = () => {
-    // La nueva parte arranca en 0 (Mati, 2026-11-21): el importe de cada cheque se escribe a mano.
-    const medio = partes.some((p) => p.medio === 'efectivo') ? 'cheque' : 'efectivo'
+    const alternativo = modo === 'compra' ? 'transferencia' : 'cheque'
+    const medio = partes.some((p) => p.medio === 'efectivo') ? alternativo : 'efectivo'
     onChange([...partes, parteNueva(medio)])
   }
 
@@ -83,7 +83,7 @@ export default function PartesPago({ partes, onChange, objetivo, modo }: {
             <label className="campo">
               <span>Medio de pago</span>
               <select value={p.medio} onChange={(e) => cambiar(i, { medio: e.target.value as MedioPago })}>
-                {MEDIOS_PAGO.map((m) => <option key={m} value={m}>{NOMBRE_MEDIO_PAGO[m]}</option>)}
+                {(modo === 'compra' ? MEDIOS_PROVEEDOR : MEDIOS_PAGO).map((m) => <option key={m} value={m}>{NOMBRE_MEDIO_PAGO[m]}</option>)}
               </select>
             </label>
             {modo === 'compra' && (

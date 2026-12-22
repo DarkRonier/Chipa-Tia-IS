@@ -252,6 +252,7 @@ function MenuDescarga({ cantidad, conFiltro, alPDF, alCSV }: { cantidad: number;
 // ---------- Tabla ----------
 
 function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres; alEditar: () => void }) {
+  const administra = usePuede()('catalogos.editar')
   const activar = useAccion((activo: boolean) => patch<Producto>(`/productos/${p.id}`, { activo }))
   // M12: desactivar pide confirmación (deja de aparecer en la caja y en compras); activar va directo.
   const [confirmando, setConfirmando] = useState(false)
@@ -280,13 +281,15 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
         <td className="acciones">
           <Acciones>
             <BotonIcono icono="editar" texto={`Editar ${p.nombre}`} palabra="Editar" onClick={alEditar} />
-            <BotonIcono
-              icono={p.activo ? 'desactivar' : 'activar'} texto={`${p.activo ? 'Desactivar' : 'Activar'} ${p.nombre}`} palabra={p.activo ? 'Desactivar' : 'Activar'}
-              tono={p.activo ? 'peligro' : 'positivo'} disabled={activar.enviando}
-              onClick={() => { activar.limpiarError(); if (p.activo) setConfirmando(true); else void activar.ejecutar(true) }}
-            />
+            {administra && (
+              <BotonIcono
+                icono={p.activo ? 'desactivar' : 'activar'} texto={`${p.activo ? 'Desactivar' : 'Activar'} ${p.nombre}`} palabra={p.activo ? 'Desactivar' : 'Activar'}
+                tono={p.activo ? 'peligro' : 'positivo'} disabled={activar.enviando}
+                onClick={() => { activar.limpiarError(); if (p.activo) setConfirmando(true); else void activar.ejecutar(true) }}
+              />
+            )}
           </Acciones>
-          {confirmando && (
+          {administra && confirmando && (
             <Modal titulo="Desactivar producto" alCerrar={() => { if (!activar.enviando) setConfirmando(false) }}>
               <p><strong>¿Desactivar «{p.nombre}»?</strong> Deja de aparecer en la caja y en compras.</p>
               <p className="suave chico">No se borra nada: lo vendido y su stock quedan, y lo podés volver a activar cuando quieras.</p>
@@ -552,10 +555,10 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
               </select>
             </label>
             <label className="check ancho">
-              <input type="checkbox" checked={d.sinStock} onChange={(e) => set({ sinStock: e.target.checked })} />
+              <input type="checkbox" checked={d.sinStock} disabled={!ponePrecio} onChange={(e) => set({ sinStock: e.target.checked })} />
               Sin stock: solo se registra lo que se vende (por ejemplo, el buffet por kilo)
             </label>
-            {!ponePrecio && <p className="pista-campo ancho">Los precios y el IVA los define el administrador.</p>}
+            {!ponePrecio && <p className="pista-campo ancho">Solo el administrador cambia los precios, el IVA y la opción «Sin stock».</p>}
             <p className="pista-campo ancho">
               {d.sinStock
                 ? 'No se lleva cuánto hay: en Depósitos aparece solo lo vendido.'

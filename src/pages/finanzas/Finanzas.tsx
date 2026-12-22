@@ -11,8 +11,8 @@ import { RangoFechas, SelectorFecha, SelectorMes } from '../../components/Fecha'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { Icono } from '../../components/Iconos'
 import Volver from '../../components/Volver'
-import { gs, leerImporte, miles } from '../../shared/dinero'
-import { diaLegible, diaPY, inicioDeMes } from '../../shared/hora'
+import { cifra, gs, leerImporte, miles } from '../../shared/dinero'
+import { diaLegible, diaPY, fechaHoraPY, inicioDeMes } from '../../shared/hora'
 import {
   MEDIOS_PAGO, NOMBRE_MEDIO_PAGO,
   type GastoFijo, type GastoFijoMes, type MedioPago, type ReporteDetallado, type ResumenIE,
@@ -81,10 +81,11 @@ function IngresosEgresos({ desde, hasta, completo }: { desde: string; hasta: str
     await descargarExcel(`ingresos-egresos-${d.desde}-a-${d.hasta}.xlsx`, [{
       nombre: 'Ingresos y egresos',
       arriba: [[negrita(`Ingresos y egresos · ${diaLegible(d.desde)} al ${diaLegible(d.hasta)}`)]],
-      encabezados: ['Fecha', 'Tipo', 'Concepto', 'Categoría', 'Medio', 'Importe', 'Origen', 'Anulado'],
+      encabezados: ['Fecha', 'Tipo', 'Concepto', 'Categoría', 'Medio', 'Importe', 'Origen', 'Anulado', 'Cuenta en el resultado'],
       filas: d.movimientos.map((m) => [
         celdaDia(m.dia), m.tipo === 'ingreso' ? 'Ingreso' : 'Egreso', m.concepto, m.categoria, m.medio ? NOMBRE_MEDIO_PAGO[m.medio] : '',
         m.tipo === 'ingreso' ? m.importe : -m.importe, ORIGEN[m.origen], m.anulado ? 'Sí' : '',
+        !m.anulado && (m.origen === 'venta' || m.origen === 'proveedor') ? 'Sí' : 'No',
       ]),
     }])
   }, 'lectura')
@@ -99,6 +100,7 @@ function IngresosEgresos({ desde, hasta, completo }: { desde: string; hasta: str
               <div className="cifra"><span className="suave chico">Egresos</span><strong>{gs(d.egresos)}</strong></div>
               {!d.soloProveedores && <div className="cifra"><span className="suave chico">Resultado</span><strong className={d.resultado < 0 ? 'diferencia-negativa' : ''}>{gs(d.resultado)}</strong></div>}
             </div>
+            {completo && <p className="suave chico">Resultado: ventas de todas las cajas menos pagos a proveedores. Los sueldos, gastos fijos y movimientos manuales se muestran aparte y no afectan este cálculo.</p>}
             {d.porCategoria.length > 0 && (
               <>
                 <h2>Por categoría</h2>
@@ -123,7 +125,7 @@ function IngresosEgresos({ desde, hasta, completo }: { desde: string; hasta: str
                 <tbody>
                   {d.movimientos.map((m) => {
                     const anulable = completo && !m.anulado && (m.origen === 'manual' || m.origen === 'gasto_fijo')
-                    const notas = [m.desdeCaja && 'de la caja', (m.origen === 'venta' || m.origen === 'proveedor') && 'automático', m.anulado && 'anulado'].filter(Boolean).join(' · ')
+                    const notas = [m.desdeCaja && 'de la caja', (m.origen === 'venta' || m.origen === 'proveedor') && 'automático', (m.origen === 'manual' || m.origen === 'gasto_fijo') && 'fuera del resultado', m.anulado && 'anulado'].filter(Boolean).join(' · ')
                     return (
                       <Fragment key={m.id}>
                         <tr className={`${m.anulado ? 'apagado' : ''}${anulando === m.id ? ' con-detalle' : ''}`}>
@@ -169,7 +171,7 @@ function IngresosEgresos({ desde, hasta, completo }: { desde: string; hasta: str
 
 function NuevoMovimiento() {
   const categorias = useConsulta<{ ingreso: string[]; egreso: string[] }>('/ie/categorias')
-  const vacio = { tipo: 'egreso' as 'ingreso' | 'egreso', dia: diaPY(), concepto: '', categoria: '', importe: 0, medio: 'efectivo' as MedioPago, desdeCaja: false }
+  const vacio = { tipo: 'egreso' as 'ingreso' | 'egreso', dia: diaPY(), concepto: '', categoria: '', importe: 0, medio: 'efectivo' as MedioPago }
   const [d, setD] = useState(vacio)
   const [ok, setOk] = useState(false)
   const guardar = useAccion(() => post('/ie', d), 'finanzas')
@@ -209,10 +211,6 @@ function NuevoMovimiento() {
             {MEDIOS_PAGO.map((m) => <option key={m} value={m}>{NOMBRE_MEDIO_PAGO[m]}</option>)}
           </select>
         </label>
-        <label className="check">
-          <input type="checkbox" checked={d.desdeCaja} onChange={(e) => setD({ ...d, desdeCaja: e.target.checked })} />
-          <span>{d.tipo === 'egreso' ? 'Sale de la caja abierta' : 'Entra a la caja abierta'}</span>
-        </label>
       </div>
       <Aviso>{guardar.error}</Aviso>
       {ok && <Aviso tipo="ok">Guardado.</Aviso>}
@@ -232,7 +230,7 @@ function GastosFijos() {
     <>
       <p className="suave">
         Los gastos que se repiten cada mes (alquiler, luz, internet) y los sueldos. Solo el administrador define y cambia
-        sus importes. Cada mes, al pagarlo, tocá el botón de pagar (el billete): queda como egreso en Ingresos y egresos.
+        sus importes. Cada mes, al pagarlo, tocá el botón de pagar (el billete): queda en Movimientos, separado de los pagos a proveedores.
       </p>
       <SelectorMes valor={periodo} elegir={setPeriodo} />
       <ConDatos consulta={c}>
@@ -272,10 +270,9 @@ function FilaGasto({ g }: { g: GastoFijoMes }) {
   const [editando, setEditando] = useState(false)
   const [importe, setImporte] = useState(g.importe)
   const [medio, setMedio] = useState<MedioPago>('transferencia')
-  const [desdeCaja, setDesdeCaja] = useState(false)
   const [pagando, setPagando] = useState(false)
   const guardar = useAccion((cambios: Partial<GastoFijo>) => patch<GastoFijo>(`/gastos-fijos/${g.id}`, cambios), 'finanzas')
-  const pagar = useAccion(() => post(`/gastos-fijos/${g.id}/pagar`, { periodo: g.periodo, medio, desdeCaja }), 'finanzas')
+  const pagar = useAccion(() => post(`/gastos-fijos/${g.id}/pagar`, { periodo: g.periodo, medio }), 'finanzas')
   const estado = g.pagado ? 'pagada' : g.vence < diaPY() ? 'vencida' : 'pendiente'
   const abierto = editando || pagando
   return (
@@ -320,7 +317,6 @@ function FilaGasto({ g }: { g: GastoFijoMes }) {
                     {MEDIOS_PAGO.map((m) => <option key={m} value={m}>{NOMBRE_MEDIO_PAGO[m]}</option>)}
                   </select>
                 </label>
-                <label className="check"><input type="checkbox" checked={desdeCaja} onChange={(e) => setDesdeCaja(e.target.checked)} /><span>Sale de la caja abierta</span></label>
                 <button type="button" className="btn-primario" disabled={pagar.enviando} onClick={() => void pagar.ejecutar().then((r) => r && setPagando(false))}>Marcar pagado {gs(g.importe)}</button>
                 <BotonIcono icono="cancelar" texto="Cancelar" palabra="Cancelar" onClick={() => setPagando(false)} />
               </div>
@@ -335,17 +331,68 @@ function FilaGasto({ g }: { g: GastoFijoMes }) {
 
 // ---------- Reporte detallado ----------
 
+/** Dos cierres con diferencias opuestas no equivalen a dos cajas que cuadraron. */
+function resumenCierres(cajas: ReporteDetallado['cajas']) {
+  let conArqueo = 0, sinArqueo = 0, faltantes = 0, sobrantes = 0
+  for (const c of cajas) {
+    if (c.abierta) continue
+    if (c.diferencia === null) {
+      sinArqueo++
+      continue
+    }
+    conArqueo++
+    if (c.diferencia < 0) faltantes -= c.diferencia
+    else sobrantes += c.diferencia
+  }
+  return { conArqueo, sinArqueo, faltantes, sobrantes }
+}
+
+function ResumenCierres({ reporte }: { reporte: ReporteDetallado }) {
+  const { conArqueo, sinArqueo, faltantes, sobrantes } = resumenCierres(reporte.cajas)
+  if (!conArqueo && !sinArqueo) return <p className="suave">Todavía no hay cierres en el período.</p>
+  return (
+    <p className="suave">
+      Cierres con arqueo: {conArqueo} de {conArqueo + sinArqueo}.
+      {reporte.diferenciasCaja !== null && ` Faltantes: ${gs(faltantes)} · Sobrantes: ${gs(sobrantes)} · Neto: ${gs(reporte.diferenciasCaja)}`}
+    </p>
+  )
+}
+
+/** Misma escala para las dos series; los importes siguen siendo legibles sin el color. */
+function FlujoDiario({ dias }: { dias: ResumenIE['porDia'] }) {
+  const maximo = dias.reduce((m, d) => Math.max(m, d.ingresos, d.egresos), 1)
+  if (!dias.length) return null
+  return (
+    <div className="flujo-diario" role="region" aria-label="Ventas y pagos por día" tabIndex={0}>
+      <table className="tabla">
+        <thead><tr><th>Día</th><th>Ventas de cajas</th><th>Pagos a proveedores</th></tr></thead>
+        <tbody>{dias.map((d) => (
+          <tr key={d.dia}>
+            <th scope="row">{diaLegible(d.dia)}</th>
+            <td>{gs(d.ingresos)}<span aria-hidden="true" style={{ width: `${100 * d.ingresos / maximo}%` }} /></td>
+            <td>{gs(d.egresos)}<span aria-hidden="true" style={{ width: `${100 * d.egresos / maximo}%` }} /></td>
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
+  )
+}
+
 function Reporte({ desde, hasta }: { desde: string; hasta: string }) {
   const r = useConsulta<ReporteDetallado>('/reportes/detallado', { desde, hasta })
   const exportar = useAccion(async () => {
     const d = await get<ReporteDetallado>('/reportes/detallado', { desde, hasta })
+    const cierres = resumenCierres(d.cajas)
     const arriba = [[negrita(`Reporte detallado · ${diaLegible(d.desde)} al ${diaLegible(d.hasta)}`)]]
     const hojas: Hoja[] = [
       {
         nombre: 'Resumen', arriba, encabezados: ['Concepto', 'Importe (Gs.)'],
         filas: [
           ['Ventas (cantidad)', d.ventas.cantidad], ['Ventas brutas', d.ventas.bruto], ['Descuentos', d.ventas.descuentos], ['Ventas netas', d.ventas.total],
-          ['Ticket promedio', d.ventas.ticketPromedio], ['Ventas anuladas', d.ventas.anuladas], ['Diferencias de caja', d.diferenciasCaja],
+          ['Ticket promedio', d.ventas.ticketPromedio], ['Ventas anuladas', d.ventas.anuladas], ['Sin cobro', d.ventas.sinCobro],
+          ['Cierres con arqueo', cierres.conArqueo], ['Cierres sin arqueo', cierres.sinArqueo],
+          ['Faltantes', cierres.conArqueo ? cierres.faltantes : null], ['Sobrantes', cierres.conArqueo ? cierres.sobrantes : null],
+          ['Diferencias de caja', d.diferenciasCaja ?? 'Sin arqueos'],
           ['Ingresos', d.ie.ingresos], ['Egresos', d.ie.egresos], ['Resultado', d.ie.resultado],
           ['Sueldos pagados', d.sueldos.pagados], ['Sueldos pendientes', d.sueldos.pendientes],
           ['Gastos fijos pagados', d.gastosFijos.pagados], ['Gastos fijos pendientes', d.gastosFijos.pendientes],
@@ -353,10 +400,14 @@ function Reporte({ desde, hasta }: { desde: string; hasta: string }) {
         ],
       },
       { nombre: 'Ventas por día', arriba, encabezados: ['Día', 'Ventas', 'Importe'], filas: d.ventas.porDia.map((x) => [celdaDia(x.dia), x.cantidad, x.importe]) },
-      { nombre: 'Por producto', arriba, encabezados: ['Producto', 'Cantidad', 'Importe'], filas: d.ventas.porProducto.map((x) => [x.nombre, x.cantidad, x.importe]) },
+      { nombre: 'Por producto', arriba, encabezados: ['Producto', 'Cantidad', 'Peso (kg)', 'Bruto (Gs.)'],
+        filas: d.ventas.porProducto.map((x) => [x.nombre, x.cantidad, x.pesoGramos === null ? null : x.pesoGramos / 1000, x.importe]) },
+      { nombre: 'Flujo diario', arriba, encabezados: ['Día', 'Ventas de cajas', 'Pagos a proveedores', 'Resultado'],
+        filas: d.ie.porDia.map((x) => [celdaDia(x.dia), x.ingresos, x.egresos, x.ingresos - x.egresos]) },
       {
-        nombre: 'Cajas', arriba, encabezados: ['Día', 'Abrió', 'Cerró', 'Fondo', 'Ventas', 'Esperado', 'Contado', 'Diferencia'],
-        filas: d.cajas.map((c) => [celdaDia(c.dia), c.abiertaPorNombre, c.cerradaPorNombre ?? 'Abierta', c.fondoInicial, c.totalVentas, c.esperadoEfectivo, c.contadoEfectivo, c.diferencia]),
+        nombre: 'Cajas', arriba, encabezados: ['Día', 'Caja', 'Apertura', 'Abrió', 'Cerró', 'Fondo', 'Ventas', ...MEDIOS_PAGO.map((m) => `Esperado: ${NOMBRE_MEDIO_PAGO[m]}`), 'Contado', 'Diferencia'],
+        filas: d.cajas.map((c) => [celdaDia(c.dia), c.puntoNombre, fechaHoraPY(c.abiertaEn), c.abiertaPorNombre, c.cerradaPorNombre ?? 'Abierta', c.fondoInicial, c.totalVentas,
+          ...MEDIOS_PAGO.map((m) => c.totales.find((t) => t.medio === m)?.esperado ?? 0), c.contadoEfectivo, c.diferencia]),
       },
       { nombre: 'Categorías I-E', arriba, encabezados: ['Tipo', 'Categoría', 'Importe'], filas: d.ie.porCategoria.map((k) => [k.tipo === 'ingreso' ? 'Ingreso' : 'Egreso', k.categoria, k.importe]) },
       {
@@ -380,23 +431,27 @@ function Reporte({ desde, hasta }: { desde: string; hasta: string }) {
               <div className="cifra"><span className="suave chico">Ticket promedio</span><strong>{gs(d.ventas.ticketPromedio)}</strong></div>
               <div className="cifra"><span className="suave chico">Anuladas · con factura</span><strong>{d.ventas.anuladas} · {d.ventas.facturas}</strong></div>
             </div>
+            {d.ventas.sinCobro > 0 && <p className="suave">Sin cobro: {d.ventas.sinCobro}. El promedio solo incluye ventas cobradas.</p>}
             {d.ventas.porMedio.length > 0 && <p className="suave">Por medio: {d.ventas.porMedio.map((m) => `${NOMBRE_MEDIO_PAGO[m.medio]} ${gs(m.importe)} (${m.cantidad})`).join(' · ')}</p>}
             {d.ventas.porProducto.length > 0 && (
               <div className="marco-desliza">
                 <table className="tabla tabla-caja">
-                  <thead><tr><th>Producto</th><th>Cantidad</th><th>Importe</th></tr></thead>
-                  <tbody>{d.ventas.porProducto.slice(0, 15).map((x) => <tr key={x.productoId}><td>{x.nombre}</td><td>{miles(x.cantidad)}</td><td>{miles(x.importe)}</td></tr>)}</tbody>
+                  <thead><tr><th>Producto</th><th>Cantidad</th><th>Peso (kg)</th><th>Bruto (Gs.)</th></tr></thead>
+                  <tbody>{d.ventas.porProducto.slice(0, 15).map((x) => (
+                    <tr key={x.productoId}><td>{x.nombre}</td><td>{cifra(x.cantidad)}</td>
+                      <td>{x.pesoGramos === null ? '—' : cifra(x.pesoGramos / 1000)}</td><td>{miles(x.importe)}</td></tr>
+                  ))}</tbody>
                 </table>
               </div>
             )}
             <h2>Cajas</h2>
             {d.cajas.length ? (
               <>
-                <p className="suave">Diferencias del período: {textoDiferencia(d.diferenciasCaja)}</p>
+                <ResumenCierres reporte={d} />
                 <div className="lista">
                   {d.cajas.map((c) => (
                     <details key={c.id} className="item">
-                      <summary>{diaLegible(c.dia)} · {c.abiertaPorNombre} · ventas {gs(c.totalVentas)} · {c.abierta ? 'abierta' : c.diferencia === null ? 'cerrada sin arqueo' : textoDiferencia(c.diferencia)}</summary>
+                      <summary>{c.puntoNombre} · {fechaHoraPY(c.abiertaEn)} · {c.abiertaPorNombre} · efectivo esperado {gs(c.esperadoEfectivo)} · ventas {gs(c.totalVentas)} · {c.abierta ? 'abierta' : c.diferencia === null ? 'cerrada sin arqueo' : textoDiferencia(c.diferencia)}</summary>
                       <TablaTotales caja={c} />
                     </details>
                   ))}
@@ -409,6 +464,8 @@ function Reporte({ desde, hasta }: { desde: string; hasta: string }) {
               <div className="cifra"><span className="suave chico">Egresos</span><strong>{gs(d.ie.egresos)}</strong></div>
               <div className="cifra"><span className="suave chico">Resultado</span><strong className={d.ie.resultado < 0 ? 'diferencia-negativa' : ''}>{gs(d.ie.resultado)}</strong></div>
             </div>
+            <p className="suave chico">Ventas de todas las cajas menos pagos a proveedores. No incluye fondos iniciales, sueldos ni otros movimientos.</p>
+            <FlujoDiario dias={d.ie.porDia} />
             <h2>Sueldos y gastos fijos</h2>
             <div className="cifras">
               <div className="cifra"><span className="suave chico">Sueldos pagados</span><strong>{gs(d.sueldos.pagados)}</strong></div>

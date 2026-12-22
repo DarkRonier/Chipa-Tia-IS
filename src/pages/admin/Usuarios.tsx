@@ -22,7 +22,7 @@ type NombreDeRol = (u: Pick<Usuario, 'rol' | 'sectores' | 'puntos'>) => string
 const AYUDA_ROL: Record<Rol, string> = {
   productor: 'Carga la producción, la limpieza y las máquinas de sus sectores, y compra en las categorías de su sector.',
   vendedor: 'Abre y cierra su caja, vende y factura. En una caja del comedor, también las mesas y el pesaje.',
-  supervisor: 'Ve todo; registra compras y pagos a proveedores, mermas y fallas. No vende ni carga producción.',
+  supervisor: 'Registra compras, mermas y fallas. Consulta pagos a proveedores, pero no los registra ni los anula.',
   admin: 'Todo menos vender y cargar producción.',
   dev: 'Todo lo del administrador, más crear cajas, mesas, máquinas, depósitos fríos y sucursales.',
 }
@@ -250,8 +250,8 @@ function FilaUsuario({ u, esYo, rolTexto }: { u: Usuario; esYo: boolean; rolText
     if (await restablecer.ejecutar(clave)) {
       setModo(null)
       setHecho(u.rol === 'admin' || u.rol === 'dev'
-        ? `Contraseña cambiada. ${u.usuario} entra con «${clave}» y al entrar la tiene que cambiar.`
-        : `Contraseña cambiada. ${u.usuario} entra con «${clave}».`)
+        ? `Contraseña actualizada. ${u.usuario} deberá cambiarla al volver a entrar.`
+        : `Contraseña actualizada para ${u.usuario}.`)
       setClave('')
     }
   }
@@ -310,10 +310,11 @@ function FilaUsuario({ u, esYo, rolTexto }: { u: Usuario; esYo: boolean; rolText
           <label className="campo ancho">
             <span>Contraseña nueva para {u.usuario}</span>
             <input
+              type="password"
               value={clave}
               onChange={(e) => setClave(e.target.value)}
               autoFocus
-              autoComplete="off"
+              autoComplete="new-password"
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
@@ -397,9 +398,12 @@ function NuevoUsuario({ rolTexto, yo }: { rolTexto: NombreDeRol; yo: Rol }) {
         <label className="campo">
           <span>Contraseña inicial (mín. {CLAVE_MINIMA})</span>
           <input
+            type="password"
             value={clave}
             onChange={(e) => setClave(e.target.value)}
-            autoComplete="off"
+            autoComplete="new-password"
+            minLength={CLAVE_MINIMA}
+            required
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}

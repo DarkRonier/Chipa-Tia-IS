@@ -17,12 +17,12 @@ const TITULO: Record<TipoAlerta, string> = {
 
 /** Pantalla donde se resuelve cada aviso: la del sector o, para el administrador y el supervisor, la suya. */
 function destino(a: Alerta, admin: boolean): string {
-  if (a.tipo === 'compra_por_vencer' || a.tipo === 'compra_vencida') return '/compras?ver=pendientes'
+  if (a.tipo === 'compra_por_vencer' || a.tipo === 'compra_vencida') return a.enlace
   if (a.tipo === 'caja_sin_cerrar' || a.tipo === 'gasto_fijo_pendiente') return a.enlace
   if (!admin) return `/sector${a.enlace}`
   // La máquina puede ser de otro sector que el elegido arriba: el enlace lo lleva para cambiarlo.
   if (a.tipo === 'incidencia_maquina' || a.tipo === 'temperatura_fuera_de_rango') return `/sector${a.enlace}${a.sector ? `&sector=${a.sector}` : ''}`
-  if (a.tipo === 'limpieza_atrasada') return '/admin/controles'
+  if (a.tipo === 'limpieza_atrasada') return a.sector ? `/admin/controles?sector=${a.sector}` : '/admin/controles'
   return `/sector${a.enlace}`
 }
 
@@ -35,7 +35,7 @@ export default function Avisos({ sector, nombreSector, tipos }: { sector?: Secto
   return (
     <section className="avisos" aria-label="Avisos">
       {lista.map((a) => (
-        <Link key={`${a.tipo}-${a.texto}`} to={destino(a, admin)} className={`aviso-item ${a.tipo === 'incidencia_maquina' || a.tipo === 'temperatura_fuera_de_rango' || a.tipo === 'compra_vencida' ? 'grave' : ''}`}>
+        <Link key={`${a.enlace}-${a.tipo}-${a.texto}`} to={destino(a, admin)} className={`aviso-item ${a.tipo === 'incidencia_maquina' || a.tipo === 'temperatura_fuera_de_rango' || a.tipo === 'compra_vencida' ? 'grave' : ''}`}>
           <strong>{TITULO[a.tipo]}{admin && a.sector && nombreSector ? ` · ${nombreSector(a.sector)}` : ''}</strong>
           <span>{a.texto}</span>
         </Link>

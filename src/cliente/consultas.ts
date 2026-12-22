@@ -13,6 +13,7 @@ const cambios = {
   inventario: ['/stock', '/producciones', '/lotes-mp', '/lotes-chipa', '/movimientos', '/envios', '/alertas', '/ventas/productos', '/reportes'],
   compra: ['/compras', '/proveedores', '/stock', '/lotes-mp', '/movimientos', '/ie', '/caja', '/alertas', '/reportes'],
   finanzas: ['/ie', '/gastos-fijos', '/caja', '/alertas', '/reportes'],
+  resumen: ['/reportes', '/limpiezas', '/alertas'],
   limpieza: ['/limpiezas', '/limpieza', '/alertas', '/reportes'],
   maquinas: ['/maquinas', '/lecturas', '/incidencias', '/alertas', '/reportes'],
   lectura: [],
@@ -48,6 +49,7 @@ export function consultar<T>(clave: string): Promise<T> {
 
 export interface EstadoConsulta<T> {
   datos: T | undefined
+  actualizadoEn: string | undefined
   error: string | null
   cargando: boolean
   recargar: () => void
@@ -56,7 +58,7 @@ export interface EstadoConsulta<T> {
 /** GET a la API. Con `ruta` null no pide nada (por ejemplo, mientras falta elegir un filtro). */
 export function useConsulta<T>(ruta: string | null, consulta?: Consulta): EstadoConsulta<T> {
   const clave = ruta === null ? null : conConsulta(ruta, consulta)
-  const [estado, setEstado] = useState<{ clave: string | null; datos?: T; error: string | null }>({ clave: null, error: null })
+  const [estado, setEstado] = useState<{ clave: string | null; datos?: T; actualizadoEn?: string; error: string | null }>({ clave: null, error: null })
   const [v, setV] = useState(0)
   const recargar = useCallback(() => {
     if (clave !== null) lecturas.delete(clave)
@@ -71,13 +73,14 @@ export function useConsulta<T>(ruta: string | null, consulta?: Consulta): Estado
     }
     oyentes.add(avisar)
     consultar<T>(clave)
-      .then((datos) => vigente && setEstado({ clave, datos, error: null }))
-      .catch((e: unknown) => vigente && setEstado((s) => ({ clave, datos: s.clave === clave ? s.datos : undefined, error: mensajeDe(e) })))
+      .then((datos) => vigente && setEstado({ clave, datos, actualizadoEn: new Date().toISOString(), error: null }))
+      .catch((e: unknown) => vigente && setEstado((s) => ({ ...(s.clave === clave ? s : { clave }), error: mensajeDe(e) })))
     return () => { vigente = false; oyentes.delete(avisar) }
   }, [clave, v])
   const vigente = estado.clave === clave
   return {
     datos: vigente ? estado.datos : undefined,
+    actualizadoEn: vigente ? estado.actualizadoEn : undefined,
     error: vigente ? estado.error : null,
     cargando: clave !== null && (!vigente || (estado.datos === undefined && estado.error === null)),
     recargar,

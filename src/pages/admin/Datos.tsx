@@ -6,8 +6,9 @@ import { mensajeDe, useAccion, useConsulta } from '../../cliente/consultas'
 import { celdaDeValor, descargarExcel, descargarTexto, negrita, type Hoja } from '../../cliente/excel'
 import { RangoFechas } from '../../components/Fecha'
 import { Aviso, ConDatos } from '../../components/Estado'
+import Paginacion from '../../components/Paginacion'
 import { diaPY, fechaHoraPY, sumarDias } from '../../shared/hora'
-import type { Auditoria, Configuracion, Copia, Exportacion } from '../../shared/tipos'
+import type { PaginaAuditoria, Configuracion, Copia, Exportacion } from '../../shared/tipos'
 import '../../styles/reportes.css'
 import BotonIcono from '../../components/BotonIcono'
 import { useSectores } from '../../cliente/catalogo'
@@ -271,10 +272,10 @@ function RegistroDeCambios() {
   const [desde, setDesde] = useState(() => sumarDias(hoy, -30))
   const [hasta, setHasta] = useState(hoy)
   const rangoMal = !!desde && !!hasta && desde > hasta
-  const consulta = useConsulta<Auditoria[]>(rangoMal ? null : '/auditoria', { tabla, desde, hasta })
+  const [pagina, setPagina] = useState(1)
+  useEffect(() => setPagina(1), [tabla, desde, hasta])
+  const consulta = useConsulta<PaginaAuditoria>(rangoMal ? null : '/auditoria', { tabla, desde, hasta, pagina })
   const sectores = useSectores()
-  const [cuantos, setCuantos] = useState(30)
-  useEffect(() => setCuantos(30), [tabla, desde, hasta])
 
   return (
     <section className="rep-seccion">
@@ -290,10 +291,12 @@ function RegistroDeCambios() {
       </div>
       {rangoMal ? <Aviso>La fecha desde no puede ser posterior a la fecha hasta.</Aviso> : (
         <ConDatos consulta={consulta}>
-          {(lista) => lista.length === 0 ? <p className="suave">No hay cambios con esos filtros.</p> : (
+          {({ registros, total, paginas }) => total === 0 ? <p className="suave">No hay cambios con esos filtros.</p> : (
             <>
+              <p className="suave chico">{total} {total === 1 ? 'cambio' : 'cambios'} · Página {pagina} de {paginas}</p>
+              <Paginacion actual={pagina} paginas={paginas} ir={setPagina} />
               <div className="rep-auditoria">
-                {lista.slice(0, cuantos).map((a) => {
+                {registros.map((a) => {
                   const { titulo, detalle } = describirCambio(a, sectores.nombre)
                   return (
                     <article key={a.id} className="rep-cambio">
@@ -304,11 +307,7 @@ function RegistroDeCambios() {
                   )
                 })}
               </div>
-              {lista.length > cuantos && (
-                <button type="button" className="btn-secundario" onClick={() => setCuantos((n) => n + 50)}>
-                  Ver más ({lista.length - cuantos} {lista.length - cuantos === 1 ? 'queda' : 'quedan'})
-                </button>
-              )}
+              <Paginacion actual={pagina} paginas={paginas} ir={setPagina} />
             </>
           )}
         </ConDatos>

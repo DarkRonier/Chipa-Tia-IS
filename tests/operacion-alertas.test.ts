@@ -62,6 +62,22 @@ describe('operación', () => {
       .toEqual([{ accion: 'crear' }, { accion: 'resolver' }])
   })
 
+  it('una tarea marcada «No se hizo» exige control individual y conserva la marca', async () => {
+    const p = await nuevaPrueba()
+    const cocina = await p.entrar('cocina')
+    const supervisor = await p.entrar('supervisor')
+    const planilla = await planillaCocina(p, cocina)
+    planilla.marcas[0].marca = '-'
+    const alta = await p.pedir<Limpieza>(cocina, 'POST', '/limpiezas', planilla)
+    expect(alta.status).toBe(200)
+    const ruta = `/limpiezas/${alta.body.id}/control`
+    expect((await p.pedir(supervisor, 'POST', `${ruta}?enGrupo=1`)).status).toBe(409)
+    expect((await p.pedir(supervisor, 'GET', '/limpiezas?sinControlar=1')).body).toMatchObject([{ id: alta.body.id }])
+    const revisada = await p.pedir<Limpieza>(supervisor, 'POST', ruta)
+    expect(revisada.body.controladoPor).toBe('usr-supervisor')
+    expect(revisada.body.marcas).toContainEqual(expect.objectContaining({ marca: '-' }))
+  })
+
   it('la planilla exige todas las tareas y conserva el control y la anulación en el historial', async () => {
     const p = await nuevaPrueba()
     const cocina = await p.entrar('cocina')
@@ -76,7 +92,7 @@ describe('operación', () => {
     expect(await pendientes()).toMatchObject([{ id: hecha.body.id }])
 
     expect((await p.pedir(cocina, 'POST', `${ruta}/control`)).status).toBe(403)
-    const control = await p.pedir<Limpieza>(supervisor, 'POST', `${ruta}/control`)
+    const control = await p.pedir<Limpieza>(supervisor, 'POST', `${ruta}/control?enGrupo=1`)
     expect(control.body.controladoPor).toBe('usr-supervisor')
     const repetido = await p.pedir(supervisor, 'POST', `${ruta}/control`)
     expect(repetido).toMatchObject({ status: 409, body: { error: { codigo: 'ya_controlada' } } })

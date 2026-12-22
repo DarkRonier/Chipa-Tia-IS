@@ -10,7 +10,7 @@
 //   producción de todos los sectores. Reporta fallas o incidencias de máquinas (no carga estado ni temperatura) y
 //   da el visto bueno de la limpieza. No carga producción ni mueve stock, pero registra mermas y vencimientos en
 //   cualquier depósito (`stock.merma`, Mati 10/12). Gestiona proveedores, registra compras de
-//   cualquier categoría, marca pagos y ve los reportes simples de compras y pagos. Ve, crea y edita productos.
+//   cualquier categoría y consulta saldos y pagos sin poder registrarlos ni anularlos. Ve, crea y edita productos.
 // - Vendedor (antes Cajero y Caja Comedor): abre y cierra la caja (sin ver cuánto dinero debería haber: arquear es de
 //   administración, `caja.arquear`; Mati, 20/12), registra ventas e imprime facturas, en las
 //   cajas que tiene permitidas (frente, comedor o las dos). Caja y nada más: nunca entra a las pantallas de
@@ -91,7 +91,9 @@ export type Permiso =
   // Compras y proveedores (M10)
   /** Cargar compras. Los sectores, cualquier producto de las categorías habilitadas para ellos (Catálogos). */
   | 'compras.registrar'
-  /** Marcar compras como pagadas (pagos parciales o totales), anular compras y pagos, ver saldos. */
+  /** Anular una compra sin pagos y revertir su ingreso a stock. */
+  | 'compras.anular'
+  /** Registrar o anular pagos a proveedores desde Administración. */
   | 'compras.pagar'
   /** Alta y edición de proveedores. */
   | 'proveedores.gestionar'
@@ -129,7 +131,7 @@ export const PERMISOS: readonly Permiso[] = [
   'lotes.ver', 'lotes.bloquear', 'trazabilidad.ver',
   'reportes.ver', 'reportes.correo',
   'catalogos.editar', 'productos.editar', 'usuarios.gestionar', 'datos.gestionar',
-  'compras.registrar', 'compras.pagar', 'proveedores.gestionar', 'reportes.compras',
+  'compras.registrar', 'compras.anular', 'compras.pagar', 'proveedores.gestionar', 'reportes.compras',
   'caja.operar', 'caja.arquear', 'ventas.registrar', 'ventas.anular', 'ventas.anular_propia', 'mesas.operar', 'facturas.generar', 'facturas.configurar',
   'ie.egresos_proveedores', 'ie.completo', 'reportes.detallados',
 ]
@@ -170,10 +172,10 @@ const TABLA: Record<Exclude<Rol, 'vendedor' | 'productor'>, readonly Permiso[]> 
     'limpieza.ver', 'limpieza.controlar',
     'lotes.ver', 'trazabilidad.ver',
     'reportes.ver',
-    'compras.registrar', 'compras.pagar', 'proveedores.gestionar', 'reportes.compras', 'ie.egresos_proveedores',
+    'compras.registrar', 'compras.anular', 'proveedores.gestionar', 'reportes.compras', 'ie.egresos_proveedores',
     // Mati, 2026-11-30: el supervisor también entra a Productos; como registra compras de cualquier categoría,
-    // puede dar de alta la materia prima nueva y corregir productos. El precio de venta y el IVA, y las categorías, siguen
-    // siendo solo del administrador (catalogos.editar).
+    // puede dar de alta la materia prima y corregir los datos básicos. Activación, «Sin stock»,
+    // precios, IVA y categorías son de administración (catalogos.editar).
     'productos.editar',
   ],
 }
