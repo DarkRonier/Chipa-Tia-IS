@@ -43,6 +43,16 @@
   padding: 0.75rem 0.75rem 0.6rem;
 }
 
+/* Finanzas: importes por día con barras a una misma escala. */
+.flujo-diario { max-height: 22rem; overflow: auto; font-variant-numeric: tabular-nums; }
+.flujo-diario table { width: 100%; table-layout: fixed; min-width: 21rem; }
+.flujo-diario thead th { position: sticky; top: 0; background: var(--superficie); }
+.flujo-diario th:first-child { width: 6rem; white-space: nowrap; text-align: left; }
+.flujo-diario .tabla td, .flujo-diario .tabla th:not(:first-child) { text-align: right; overflow-wrap: anywhere; }
+.flujo-diario .tabla tbody th { background: transparent; font-weight: 500; }
+.flujo-diario td span { display: block; height: 0.35rem; margin: 0.25rem 0 0 auto; background: var(--serie-cocina); border-radius: 2px; }
+.flujo-diario td:last-child span { background: var(--serie-chipitas); }
+
 /* Leyenda: una marca por sector (forma + color) y su total */
 .graf-leyenda { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; list-style: none; margin: 0 0 0.5rem; padding: 0; font-size: 0.85rem; }
 .graf-leyenda li { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--texto); }

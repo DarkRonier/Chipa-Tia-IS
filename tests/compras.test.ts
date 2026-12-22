@@ -60,7 +60,8 @@ it('la compra se ve igual en producción antes y después del pago, sin filtrar 
   expect((await p.pedir(cocina, 'POST', `${ruta}/pagos`, pago)).status).toBe(403)
   expect((await p.pedir(admin, 'GET', ruta)).body).toMatchObject({ estado: 'pendiente', saldo: 10_000, pagos: [] })
 
-  const parcial = await p.pedir(supervisor, 'POST', `${ruta}/pagos`, pago)
+  expect((await p.pedir(supervisor, 'POST', `${ruta}/pagos`, pago)).status).toBe(403)
+  const parcial = await p.pedir(admin, 'POST', `${ruta}/pagos`, pago)
   expect(parcial.body).toMatchObject({ estado: 'parcial', pagado: 4000, saldo: 6000 })
   expect((await p.pedir(cocina, 'GET', ruta)).body).toEqual(compra)
   expect((await p.pedir(cocina, 'GET', lista)).body).toEqual([compra])
@@ -99,26 +100,32 @@ it('una compra repartida entre comedor y frente se anula una sola vez sin tocar 
   expect((await p.pedir(supervisor, 'GET', '/proveedores')).body).toMatchObject([{ id: proveedorId, saldo: 10_000 }])
 })
 
-it('al completar un pago híbrido dos veces en simultáneo se descuenta de caja solo el efectivo y una sola vez', async () => {
+it('administración registra efectivo y transferencias sin retirar dinero de caja ni duplicar el pago concurrente', async () => {
   const p = await nuevaPrueba()
   const supervisor = await p.entrar('supervisor')
   const admin = await p.entrar('admin')
   const compra = await p.pedir(supervisor, 'POST', '/compras', { items: [{ detalle: 'Flete', precioUnitario: 50_000 }] })
   expect(compra.status).toBe(200)
   const ruta = `/compras/${compra.body.id}`
-  const anticipo = { desdeCaja: true, partes: [
+  const anticipo = { partes: [
     { medio: 'efectivo', importe: 10_000 }, { medio: 'transferencia', importe: 20_000 },
   ] }
-  expect((await p.pedir(supervisor, 'POST', `${ruta}/pagos`, anticipo)).body.error.codigo).toBe('caja_cerrada')
   expect((await p.pedir(admin, 'POST', '/caja/abrir', { fondoInicial: 100_000 })).status).toBe(200)
-  const parcial = await p.pedir(supervisor, 'POST', `${ruta}/pagos`, anticipo)
+  expect((await p.pedir(admin, 'POST', `${ruta}/pagos`, { ...anticipo, desdeCaja: true })).status).toBe(400)
+  for (const medio of ['tarjeta', 'qr', 'cheque']) {
+    const parte = { medio, importe: 5000, banco: 'Banco' }
+    expect((await p.pedir(admin, 'POST', `${ruta}/pagos`, parte)).status).toBe(400)
+    expect((await p.pedir(admin, 'POST', `${ruta}/pagos`, { partes: [anticipo.partes[0], parte] })).status).toBe(400)
+  }
+  expect((await p.pedir(admin, 'GET', ruta)).body).toMatchObject({ saldo: 50_000, pagos: [] })
+  const parcial = await p.pedir(admin, 'POST', `${ruta}/pagos`, anticipo)
   expect(parcial.body).toMatchObject({ estado: 'parcial', saldo: 20_000, pagado: 30_000, pagos: anticipo.partes })
   expect(parcial.body.pagos[0].registro).toMatch(/\S/)
   expect(parcial.body.pagos[0].registro).toBe(parcial.body.pagos[1].registro)
-  expect((await p.pedir(admin, 'GET', '/caja')).body.esperadoEfectivo).toBe(90_000)
+  expect((await p.pedir(admin, 'GET', '/caja')).body.esperadoEfectivo).toBe(100_000)
 
-  const pagos = await aLaVez(p, () => p.pedir(supervisor, 'POST', `${ruta}/pagos`, {
-    total: true, medio: 'efectivo', desdeCaja: true,
+  const pagos = await aLaVez(p, () => p.pedir(admin, 'POST', `${ruta}/pagos`, {
+    total: true, medio: 'efectivo',
   }))
   expect(pagos.map((r) => r.status).sort()).toEqual([200, 409])
   expect(pagos.find((r) => r.status === 409)?.body.error.codigo).toBe('pago_excede_saldo')
@@ -126,11 +133,11 @@ it('al completar un pago híbrido dos veces en simultáneo se descuenta de caja 
   expect(detalle).toMatchObject({ estado: 'pagada', pagado: 50_000, saldo: 0 })
   expect(detalle.pagos).toHaveLength(3)
   const caja = (await p.pedir(admin, 'GET', '/caja')).body
-  expect(caja.esperadoEfectivo).toBe(70_000)
-  expect(caja.movimientos).toHaveLength(2)
+  expect(caja.esperadoEfectivo).toBe(100_000)
+  expect(caja.movimientos).toHaveLength(0)
 })
 
-it('revertir el pago repone la caja y la deuda, pero no permite anular la compra si ya se usó la harina', async () => {
+it('solo administración revierte el pago; repone la deuda sin tocar la caja ni la harina ya usada', async () => {
   const p = await nuevaPrueba()
   const admin = await p.entrar('admin')
   const supervisor = await p.entrar('supervisor')
@@ -144,15 +151,16 @@ it('revertir el pago repone la caja y la deuda, pero no permite anular la compra
   expect(compra.status).toBe(200)
   const ruta = `/compras/${compra.body.id}`
   expect((await p.pedir(admin, 'POST', '/caja/abrir', { fondoInicial: 100_000 })).status).toBe(200)
-  const pago = await p.pedir(supervisor, 'POST', `${ruta}/pagos`, { medio: 'efectivo', importe: 30_000, desdeCaja: true })
+  const pago = await p.pedir(admin, 'POST', `${ruta}/pagos`, { medio: 'efectivo', importe: 30_000 })
   expect(pago.status).toBe(200)
-  expect((await p.pedir(admin, 'GET', '/caja')).body.esperadoEfectivo).toBe(70_000)
+  expect((await p.pedir(admin, 'GET', '/caja')).body.esperadoEfectivo).toBe(100_000)
   const anular = () => p.pedir(supervisor, 'POST', `${ruta}/anular`, { motivo: 'Factura equivocada' })
   expect((await anular()).body.error.codigo).toBe('compra_con_pagos')
   const reversa = `/pagos-proveedor/${pago.body.pagos[0].id}/anular`
-  const anulaciones = await aLaVez(p, () => p.pedir(supervisor, 'POST', reversa, { motivo: 'Pago mal cargado' }))
+  expect((await p.pedir(supervisor, 'POST', reversa, { motivo: 'Pago mal cargado' })).status).toBe(403)
+  const anulaciones = await aLaVez(p, () => p.pedir(admin, 'POST', reversa, { motivo: 'Pago mal cargado' }))
   expect(anulaciones.map((r) => r.status).sort()).toEqual([200, 409])
-  expect((await p.pedir(admin, 'GET', '/caja')).body).toMatchObject({ esperadoEfectivo: 100_000, movimientos: [{ anulado: true }] })
+  expect((await p.pedir(admin, 'GET', '/caja')).body).toMatchObject({ esperadoEfectivo: 100_000, movimientos: [] })
 
   const produccion = await p.pedir(cocina, 'POST', '/producciones', {
     turno: 'dia', materiaPrima: [{ productoId, cantidad: 2.5 }],

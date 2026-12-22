@@ -7,7 +7,7 @@ import type { Alerta } from '../../shared/alertas'
 import { diaPY } from '../../shared/hora'
 import type { Limpieza, Marca, SectorId } from '../../shared/tipos'
 import { aDataUrl, fotoDelPedido, guardarArchivo, leerArchivo } from '../almacen'
-import { sentenciaAuditoria } from '../auditoria'
+import { sentenciaAuditoria, sentenciaAuditoriaSi } from '../auditoria'
 import { ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, ValorSQL } from '../entorno'
 import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
@@ -278,14 +278,17 @@ rutasLimpieza.post('/limpiezas/:id/control', requiere('limpieza.controlar', 'Sol
   if (antes.controladoPor) {
     throw conflicto('ya_controlada', `Esta limpieza ya la controló ${antes.controladoPorNombre ?? 'otra persona'}.`)
   }
+  if (c.req.query('enGrupo') === '1' && antes.marcas.some((m) => m.marca === '-')) {
+    throw conflicto('requiere_revision', 'Hay tareas sin hacer. Revisá esta planilla individualmente.')
+  }
   const { fecha } = ahora()
-  const [r] = await db.batch([
-    sentencia(db, 'UPDATE limpiezas SET controlado_por = ?, controlado_en = ? WHERE id = ? AND controlado_por IS NULL', u.id, fecha, antes.id),
-    sentenciaAuditoria(db, {
+  const [, r] = await db.batch([
+    sentenciaAuditoriaSi(db, {
       tabla: 'limpiezas', registroId: antes.id, accion: 'controlar', usuarioId: u.id,
       antes: { controladoPor: null, controladoEn: null },
       despues: { controladoPor: u.id, controladoEn: fecha },
-    }),
+    }, 'SELECT 1 FROM limpiezas WHERE id = ? AND controlado_por IS NULL AND anulada_en IS NULL', antes.id),
+    sentencia(db, 'UPDATE limpiezas SET controlado_por = ?, controlado_en = ? WHERE id = ? AND controlado_por IS NULL AND anulada_en IS NULL', u.id, fecha, antes.id),
   ])
   if (r.meta.changes === 0) throw conflicto('ya_controlada', 'Esta limpieza ya la controló otra persona.')
   const [despues] = await leerLimpiezas(db, { ids: [antes.id] })

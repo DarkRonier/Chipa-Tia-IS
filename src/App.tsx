@@ -94,7 +94,7 @@ export default function App() {
         {ruta('compras', 'compras.registrar', <Compras />)}
         {ruta('compras/nueva', 'compras.registrar', <NuevaCompra />)}
         {ruta('proveedores', 'proveedores.gestionar', <PaginaProveedores />)}
-        {ruta('proveedores/:id', ['proveedores.gestionar', 'compras.pagar'], <PaginaCuentaProveedor />)}
+        {ruta('proveedores/:id', ['proveedores.gestionar', 'reportes.compras'], <PaginaCuentaProveedor />)}
         {ruta('caja', 'caja.operar', <Caja />)}
         {ruta('mesas', ['caja.operar', 'mesas.operar'], <Caja enMesas />)}
         {(p('ie.completo') || p('ie.egresos_proveedores')) && <Route path="finanzas" element={<Finanzas />} />}

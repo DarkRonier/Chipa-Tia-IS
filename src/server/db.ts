@@ -37,6 +37,18 @@ export const marcadores = (n: number) => Array.from({ length: n }, () => '?').jo
 
 export const aBool = (v: unknown) => v === 1 || v === true || v === '1'
 
+/** Indexa el detalle una vez para no recorrer todas las filas por cada cabecera. */
+export function agruparPorId<T>(filas: T[], clave: (fila: T) => string) {
+  const grupos = new Map<string, T[]>()
+  for (const fila of filas) {
+    const id = clave(fila)
+    const grupo = grupos.get(id)
+    if (grupo) grupo.push(fila)
+    else grupos.set(id, [fila])
+  }
+  return grupos
+}
+
 /**
  * Corre `consulta` una sola vez para una lista de ids, sin importar su largo (Workers Free permite
  * 50 consultas a D1 por pedido, y D1 acepta hasta 100 parámetros por consulta). La lista viaja como

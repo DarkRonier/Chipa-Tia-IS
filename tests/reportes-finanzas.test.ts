@@ -1,9 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import { CRON_COPIA, CRON_RESUMENES, tareasProgramadas } from '../src/server/programado'
-import { diaPY } from '../src/shared/hora'
+import { diaPY, sumarDias } from '../src/shared/hora'
 import type {
   AreaLimpieza, Caja, Compra, GastoFijo, GastoFijoMes, Lectura, Limpieza, Produccion, Producto,
-  Reporte, ReporteDetallado, ResumenIE, Venta,
+  Reporte, ReporteCompras, ReporteDetallado, ResumenIE, Venta,
 } from '../src/shared/tipos'
 import { JPEG_1PX, nuevaPrueba, ok } from './ayuda'
 
@@ -44,12 +44,18 @@ it('supervisión ve cantidades netas sin montos ni salidas por reversas en el re
     { tipo: 'produccion', cantidad: 1.5, unidad: 'kg', materiaPrima: true },
   ])
   expect(reporte.stock.find((s) => s.productoId === harina.id)).toMatchObject({ total: 3.5, unidad: 'kg' })
+  const movimientos = ok(await pedir(supervisor, 'GET', '/movimientos?pagina=1'))
+  // El historial incluye la entrada y la reversa de los 5 kg duplicados; el reporte de consumo no.
+  expect(movimientos.porUnidad).toEqual(expect.arrayContaining([
+    expect.objectContaining({ unidad: 'kg', entraron: 10, salieron: 6.5 }), expect.objectContaining({ unidad: 'unidades' }),
+  ]))
+  expect(movimientos.registros).toContainEqual(expect.objectContaining({ productoId: harina.id, unidad: 'kg' }))
   expect(JSON.stringify(reporte)).not.toMatch(/"(ventas|ie|importe|monto|precio\w*|costo\w*)":/i)
   expect((await pedir(supervisor, 'GET', '/reportes/detallado')).status).toBe(403)
   expect((await pedir(cocina, 'GET', '/reportes')).status).toBe(403)
 })
 
-it('anular un sueldo pagado desde caja repone el efectivo y deja el mes pendiente en Finanzas', async () => {
+it('sueldos y movimientos manuales no afectan cajas ni los totales de ventas y proveedores', async () => {
   const { entrar, pedir } = await nuevaPrueba()
   const admin = await entrar('admin')
   const cajero = await entrar('cajero')
@@ -59,25 +65,94 @@ it('anular un sueldo pagado desde caja repone el efectivo y deja el mes pendient
     nombre: 'Sueldo de Ana', importe: 2_500_000, diaDelMes: 1, esSueldo: true,
   }))
   const rutaPago = `/gastos-fijos/${sueldo.id}/pagar`
-  const pago = { periodo, medio: 'efectivo', desdeCaja: true }
+  const pago = { periodo, medio: 'efectivo' }
+  expect((await pedir(admin, 'POST', rutaPago, { ...pago, desdeCaja: true })).status).toBe(400)
+  for (const tipo of ['ingreso', 'egreso']) {
+    const mov = { tipo, categoria: 'Otros', concepto: 'Prueba', importe: 10_000, medio: 'efectivo' }
+    expect((await pedir(admin, 'POST', '/ie', { ...mov, desdeCaja: true })).status).toBe(400)
+    ok(await pedir(admin, 'POST', '/ie', mov))
+  }
   const [pagado] = ok(await pedir<GastoFijoMes[]>(admin, 'POST', rutaPago, pago))
   expect(pagado).toMatchObject({ id: sueldo.id, pagado: true, importePagado: 2_500_000 })
   expect((await pedir(admin, 'POST', rutaPago, pago)).status).toBe(409)
 
   const caja = ok(await pedir<Caja>(admin, 'GET', '/caja'))
-  expect(caja.esperadoEfectivo).toBe(500_000)
-  expect(caja.movimientos).toMatchObject([{ tipo: 'retiro', origen: 'ie', importe: 2_500_000 }])
+  expect(caja.esperadoEfectivo).toBe(3_000_000)
+  expect(caja.movimientos).toEqual([])
   const ie = ok(await pedir<ResumenIE>(admin, 'GET', '/ie'))
-  expect(ie.egresos).toBe(2_500_000)
-  expect(ie.porCategoria).toMatchObject([{ tipo: 'egreso', categoria: 'Sueldos', importe: 2_500_000 }])
+  expect(ie).toMatchObject({ ingresos: 0, egresos: 0, resultado: 0, porCategoria: [], porMedio: [] })
+  expect(ie.movimientos).toHaveLength(3)
+  expect(ie.movimientos).toContainEqual(expect.objectContaining({ origen: 'gasto_fijo', importe: 2_500_000, desdeCaja: false }))
+  const reporte = ok(await pedir<ReporteDetallado>(admin, 'GET', '/reportes/detallado'))
+  expect(reporte.sueldos.pagados).toBe(2_500_000)
+  expect(reporte.ie).toMatchObject({ ingresos: 0, egresos: 0, resultado: 0 })
 
   ok(await pedir(admin, 'POST', `/ie/${pagado.movimientoId}/anular`, { motivo: 'Pago equivocado' }))
   const actual = ok(await pedir<Caja>(admin, 'GET', '/caja'))
   expect(actual.esperadoEfectivo).toBe(3_000_000)
-  expect(actual.movimientos).toMatchObject([{ anulado: true }])
+  expect(actual.movimientos).toEqual([])
   const detalle = ok(await pedir<ReporteDetallado>(admin, 'GET', '/reportes/detallado'))
   expect(detalle.sueldos).toMatchObject({ pagados: 0, pendientes: 2_500_000 })
   expect(detalle.ie.egresos).toBe(0)
+})
+
+it('ventas, ingresos y caja coinciden después de 2.000 comprobantes', async () => {
+  const { entrar, pedir, d1 } = await nuevaPrueba()
+  const admin = await entrar('admin')
+  const cajero = await entrar('cajero')
+  const productoId = 'prod-chiperia-01'
+  ok(await pedir(admin, 'PATCH', `/productos/${productoId}`, { precioVenta: 3000 }))
+  ok(await pedir(cajero, 'POST', '/caja/abrir', { fondoInicial: 0 }))
+  ok(await pedir(cajero, 'POST', '/ventas', { items: [{ productoId, cantidad: 1 }], medio: 'efectivo' }))
+  d1.db.run(`WITH RECURSIVE n(i) AS (VALUES(2) UNION ALL SELECT i+1 FROM n WHERE i<2001)
+    INSERT INTO ventas (id, numero, caja_id, subtotal, descuento, total, medio, usuario_id, fecha, dia)
+    SELECT 'v-'||i, i, caja_id, subtotal, descuento, total, medio, usuario_id, fecha, dia FROM ventas,n WHERE numero=1`)
+  d1.db.run(`INSERT INTO venta_pagos (id, venta_id, orden, medio, importe, signo)
+    SELECT 'vp-'||numero, id, 0, 'efectivo', total, 1 FROM ventas WHERE numero>1`)
+  d1.db.run(`INSERT INTO venta_items (id, venta_id, orden, producto_id, nombre, cantidad, precio_unitario, subtotal, iva)
+    SELECT 'vi-'||v.numero, v.id, 0, t.producto_id, t.nombre, t.cantidad, t.precio_unitario, t.subtotal, t.iva
+      FROM ventas v CROSS JOIN venta_items t WHERE v.numero>1 AND t.venta_id=(SELECT id FROM ventas WHERE numero=1)`)
+  const r = ok(await pedir<ReporteDetallado>(admin, 'GET', '/reportes/detallado'))
+  expect(r.ventas).toMatchObject({ cantidad: 2001, total: 6_003_000, porProducto: [{ productoId, cantidad: 2001 }] })
+  expect(r.cajas[0].totalVentas).toBe(r.ventas.total)
+  expect(r.ie.ingresos).toBe(r.ventas.total)
+  expect(ok(await pedir<Venta[]>(admin, 'GET', `/ventas?desde=${diaPY()}`))).toHaveLength(2001)
+  expect(ok(await pedir<Venta[]>(cajero, 'GET', '/ventas'))).toHaveLength(5)
+})
+
+it('una deuda vieja se incluye en pendientes y vencimientos aunque haya más de 500 compras', async () => {
+  const { entrar, pedir, d1 } = await nuevaPrueba()
+  const supervisor = await entrar('supervisor')
+  const ayer = sumarDias(diaPY(), -1)
+  const compra = ok(await pedir<Compra>(supervisor, 'POST', '/compras', {
+    diaCompra: ayer, vencimiento: ayer, items: [{ detalle: 'Flete', precioUnitario: 1000 }],
+  }))
+  d1.db.run(`WITH RECURSIVE n(i) AS (VALUES(2) UNION ALL SELECT i+1 FROM n WHERE i<501)
+    INSERT INTO compras (id, proveedor_id, sector, comprobante, dia_compra, total, nota, usuario_id, fecha, dia)
+    SELECT 'c-'||i, proveedor_id, sector, 'QA-'||i, dia, total, nota, usuario_id, fecha, dia FROM compras,n WHERE id=?`, [compra.id])
+  const r = ok(await pedir<ReporteCompras>(supervisor, 'GET', `/reportes/compras?desde=${ayer}`))
+  expect(r).toMatchObject({ cantidadCompras: 501, totalComprado: 501_000, pendientePeriodo: 501_000,
+    deudaTotal: 501_000, deudaVencida: 1000, porVencer: [{ id: compra.id }] })
+  expect(ok(await pedir<Compra[]>(supervisor, 'GET', '/compras?estado=pendiente,parcial'))).toHaveLength(501)
+  const avisos = ok(await pedir(supervisor, 'GET', '/alertas'))
+  expect(avisos).toContainEqual(expect.objectContaining({ tipo: 'compra_vencida', enlace: `/compras?ver=pendientes&compra=${compra.id}` }))
+})
+
+it('el sueldo se informa desde su alta y no aparece pagado antes de su fecha', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-15T15:00:00Z') })
+  const { entrar, pedir } = await nuevaPrueba()
+  const admin = await entrar('admin')
+  const sueldo = ok(await pedir<GastoFijo>(admin, 'POST', '/gastos-fijos', {
+    nombre: 'Sueldo nuevo', importe: 150_000, diaDelMes: 15, esSueldo: true,
+  }))
+  vi.setSystemTime(new Date('2026-12-21T15:00:00Z'))
+  ok(await pedir(admin, 'POST', `/gastos-fijos/${sueldo.id}/pagar`, { periodo: '2026-12' }))
+  const corte = async (dia: string) => ok(await pedir<ReporteDetallado>(admin, 'GET', `/reportes/detallado?desde=${dia}&hasta=${dia}`)).sueldos
+  expect(await corte('2026-11-30')).toMatchObject({ pendientes: 0, pagados: 0 })
+  expect(await corte('2026-12-14')).toMatchObject({ pendientes: 0, pagados: 0 })
+  expect(await corte('2026-12-20')).toMatchObject({ pendientes: 150_000, pagados: 0 })
+  expect(await corte('2026-12-21')).toMatchObject({ pendientes: 0, pagados: 150_000 })
+  expect(await corte('2026-12-22')).toMatchObject({ pendientes: 0, pagados: 0 })
 })
 
 it('cada cron de un lunes día 1 usa menos de 50 consultas y conserva las fotos antiguas', async () => {

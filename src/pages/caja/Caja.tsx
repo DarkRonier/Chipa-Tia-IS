@@ -72,7 +72,7 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
   const pestana: Pestana = pestanas.some(([p]) => p === pedida) ? (pedida as Pestana) : pestanas[0][0]
   const ir = (p: Pestana, pu: PuntoCaja = punto) => {
     setCerrada(null)
-    setParams(pu !== puntos[0] ? { ver: p, punto: pu } : { ver: p }, { replace: true })
+    setParams(pu && (pu !== puntos[0] || p === 'ventas') ? { ver: p, punto: pu } : { ver: p }, { replace: true })
   }
   // El administrador mira las mesas y los precios del kilo aunque la caja del comedor esté cerrada
   // (M10, ronda 2); la caja del comedor necesita la caja abierta para operarlas.
@@ -80,16 +80,16 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
   // El administrador ve en «Ventas» todas las ventas de todas las cajas, con filtros (Mati, 2026-12-18); no depende de una caja.
   const todasLasVentas = pestana === 'ventas' && puede('reportes.detallados')
   const necesitaCaja = (pestana === 'mesas' && !mesasSinCaja) || pestana === 'vender' || (pestana === 'ventas' && !todasLasVentas) || pestana === 'caja'
-  // La caja del comedor la abre otro usuario: el aviso «está cerrada» se vuelve a pedir al entrar a Mesas, cada 15 s y al
-  // volver a la pestaña del navegador (ronda 3). El tablero hace lo mismo con las mesas (TableroMesas).
+  // Otro usuario puede abrir o cerrar la caja mientras Administración mira Ventas o Mesas.
+  const supervisaCaja = pestana === 'caja' && puede('caja.arquear')
   const recargarCaja = caja.recargar
-  const anterior = useRef({ punto, mesasSinCaja })
+  const anterior = useRef({ punto, pestana })
   useEffect(() => {
     // Si cambió el punto la consulta ya se vuelve a pedir por su nueva URL.
-    if (mesasSinCaja && !anterior.current.mesasSinCaja && anterior.current.punto === punto) recargarCaja()
-    anterior.current = { punto, mesasSinCaja }
-  }, [punto, mesasSinCaja, recargarCaja])
-  useRefresco(recargarCaja, SEGUNDOS_REFRESCO_MESAS * 1000, mesasSinCaja)
+    if ((mesasSinCaja || supervisaCaja) && anterior.current.pestana !== pestana && anterior.current.punto === punto) recargarCaja()
+    anterior.current = { punto, pestana }
+  }, [punto, pestana, mesasSinCaja, supervisaCaja, recargarCaja])
+  useRefresco(recargarCaja, SEGUNDOS_REFRESCO_MESAS * 1000, mesasSinCaja || supervisaCaja)
   if (enMesas && !operaMesas) return <Navigate to="/caja" replace />
   if (!enMesas && operaMesas && pedida === 'mesas') return <Navigate to={`/mesas?punto=${encodeURIComponent(punto)}`} replace />
   return (
@@ -132,7 +132,7 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
               {pestana === 'mesas' && <TableroMesas key={punto} soloCobrar={!!c.deOtroDia} punto={punto} />}
               {pestana === 'vender' && !c.deOtroDia && <Vender key={punto} operaMesas={operaMesas} punto={punto} alCajaDeOtroDia={recargarCaja} />}
               {pestana === 'ventas' && <VentasDeLaCaja cajaId={c.id} punto={punto} />}
-              {pestana === 'caja' && (conImportes(c) ? <EstadoCaja caja={c} alCerrar={setCerrada} /> : (
+              {pestana === 'caja' && (conImportes(c) ? <EstadoCaja key={c.id} caja={c} alCerrar={setCerrada} /> : (
                 <div className="tarjeta">
                   <p>Abierta por {c.abiertaPorNombre} el {fechaHoraPY(c.abiertaEn)}.</p>
                   <button type="button" className="btn-primario" onClick={() => setCerrando(true)}>Cerrar caja</button>
@@ -154,7 +154,7 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
           <TableroMesas />
         </>
       )}
-      {todasLasVentas && <TodasLasVentas />}
+      {todasLasVentas && <TodasLasVentas alElegirCaja={(id) => ir('ventas', id)} />}
       {pestana === 'factura' && <ConfigurarFactura />}
       {pestana === 'historial' && <Historial />}
     </>
@@ -235,18 +235,20 @@ const deCaja = (ruta: string, punto: PuntoCaja) => `${ruta}?punto=${encodeURICom
 
 function AbrirCaja({ punto }: { punto: PuntoCaja }) {
   const puntos = usePuntos()
+  const puede = usePuede()
+  const vende = puede('ventas.registrar')
   const comedor = tipoDePunto(punto) === 'comedor'
   const [fondo, setFondo] = useState(0)
   const abrir = useAccion(() => post<TipoCaja | CajaSinImportes>(deCaja('/caja/abrir', punto), { fondoInicial: fondo }), 'caja')
   return (
     <div className="tarjeta abrir-caja">
       <p>
-        La caja {puntos.nombre(punto)} está cerrada. Para empezar a vender, abrila con el efectivo que hay para dar cambio.
-        {comedor && ' Lo que se vende acá sale del depósito Venta comedor, al precio comedor.'}
+        La caja {puntos.nombre(punto)} está cerrada. {vende ? 'Para empezar a vender, abrila con el efectivo que hay para dar cambio.' : 'Para habilitarla al vendedor, indicá el fondo para dar cambio.'}
+        {vende && comedor && ' Lo que se vende acá sale del depósito Venta comedor, al precio comedor.'}
       </p>
       <CampoImporte etiqueta="Fondo inicial en efectivo (Gs.)" valor={fondo} onChange={setFondo} autoFocus />
       <Aviso>{abrir.error}</Aviso>
-      <button type="button" className="btn-primario" disabled={abrir.enviando} onClick={() => void abrir.ejecutar()}>Abrir caja</button>
+      <button type="button" className="btn-primario" disabled={abrir.enviando} onClick={() => void abrir.ejecutar()}>{vende ? 'Abrir caja' : `Abrir ${puntos.nombre(punto)}`}</button>
     </div>
   )
 }
@@ -705,15 +707,18 @@ function VentasDeLaCaja({ cajaId, punto }: { cajaId: string; punto: PuntoCaja })
  * de días (por defecto, hoy) y las descarga en PDF tal como están filtradas. Desde acá también reimprime la factura y
  * anula una venta (con motivo).
  */
-function TodasLasVentas() {
+function TodasLasVentas({ alElegirCaja }: { alElegirCaja: (id: PuntoCaja) => void }) {
   const hoy = diaPY()
   const [desde, setDesde] = useState(hoy)
   const [hasta, setHasta] = useState(hoy)
   const [usuario, setUsuario] = useState('')
-  const [cajaDe, setCajaDe] = useState('')
+  const [params] = useSearchParams()
+  const cajaDe = params.get('punto') ?? ''
   const usuarios = useConsulta<Usuario[]>('/usuarios')
   const puntos = usePuntos()
-  const ventas = useConsulta<Venta[]>('/ventas', { desde, hasta, usuario: usuario || undefined, cajaDe: cajaDe || undefined })
+  const rangoMal = desde > hasta
+  const ventas = useConsulta<Venta[]>(rangoMal ? null : '/ventas', { desde, hasta, usuario: usuario || undefined, cajaDe: cajaDe || undefined })
+  useRefresco(ventas.recargar, 60_000, !rangoMal && hasta >= hoy)
   const factura = useFactura()
   const [anulando, setAnulando] = useState<string | null>(null)
   const [motivo, setMotivo] = useState('')
@@ -721,13 +726,14 @@ function TodasLasVentas() {
   const vendedores = (usuarios.datos ?? []).filter((x) => x.rol === 'vendedor')
   const lista = ventas.datos ?? []
   const validas = lista.filter((v) => !v.anulada)
+  const sinCobro = validas.filter((v) => v.total === 0).length
   const total = validas.reduce((n, v) => n + v.total, 0)
   const anuladas = lista.length - validas.length
   const nombreUsuario = vendedores.find((x) => x.id === usuario)?.nombre
   const periodo = desde === hasta ? diaLegible(desde) : `${diaLegible(desde)} al ${diaLegible(hasta)}`
   const detalle = [periodo, cajaDe && `Caja ${puntos.nombre(cajaDe)}`, nombreUsuario].filter(Boolean).join(' · ')
   const archivo = nombreArchivoReporte(desde, hasta, ['Ventas', cajaDe && puntos.nombre(cajaDe), nombreUsuario].filter(Boolean).join(' '))
-  const rangoMal = desde > hasta
+
   return (
     <>
       <EncabezadoImpresion titulo="Ventas" detalle={detalle} />
@@ -742,20 +748,23 @@ function TodasLasVentas() {
         </label>
         <label className="campo">
           <span>Caja</span>
-          <select value={cajaDe} onChange={(e) => setCajaDe(e.target.value)}>
+          <select value={cajaDe} onChange={(e) => alElegirCaja(e.target.value)}>
             <option value="">Todas</option>
             {puntos.lista.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
           </select>
         </label>
-        <BotonPDF archivo={archivo} />
+        <button type="button" className="btn-secundario btn-accion" disabled={rangoMal} onClick={ventas.recargar}>Actualizar</button>
+        {ventas.actualizadoEn && !ventas.error && <span className="suave chico">Actualizado a las {fechaHoraPY(ventas.actualizadoEn).slice(11)}</span>}
+        {!rangoMal && <BotonPDF archivo={archivo} />}
       </div>
       {rangoMal && <Aviso>La fecha desde no puede ser posterior a la fecha hasta.</Aviso>}
       <Aviso>{factura.error ?? anular.error}</Aviso>
-      <ConDatos consulta={ventas}>
+      {!rangoMal && <ConDatos consulta={ventas}>
         {() => (
           <>
             <div className="cifras">
-              <div className="cifra"><span className="suave chico">Ventas</span><strong>{validas.length}</strong></div>
+              <div className="cifra"><span className="suave chico">Ventas cobradas</span><strong>{validas.length - sinCobro}</strong></div>
+              {sinCobro > 0 && <div className="cifra"><span className="suave chico">Sin cobro</span><strong>{sinCobro}</strong></div>}
               <div className="cifra"><span className="suave chico">Total vendido</span><strong>{gs(total)}</strong></div>
               {anuladas > 0 && <div className="cifra"><span className="suave chico">Anuladas (no suman)</span><strong>{anuladas}</strong></div>}
             </div>
@@ -777,7 +786,7 @@ function TodasLasVentas() {
                           {v.clienteNombre && <div className="suave chico">{v.clienteNombre}</div>}
                         </td>
                         <td data-etiqueta="Fecha">{fechaHoraPY(v.fecha).slice(0, 16)}</td>
-                        <td data-etiqueta="Caja">{v.puntoNombre}</td>
+                        <td data-etiqueta="Caja">{v.puntoNombre}{v.cajaCerrada && <div className="suave chico">Caja cerrada</div>}</td>
                         <td data-etiqueta="Vendedor">{v.usuarioNombre}</td>
                         <td data-etiqueta="Detalle" className="texto-largo">
                           {v.items.map(textoItem).join(', ')}
@@ -789,13 +798,15 @@ function TodasLasVentas() {
                           {!v.anulada && (
                             <Acciones>
                               <BotonIcono icono="imprimir" texto={v.factura ? 'Reimprimir factura' : 'Imprimir factura'} disabled={factura.enviando} onClick={() => void factura.imprimir(`/ventas/${v.id}/factura`)} />
-                              <BotonIcono icono="anular" texto={`Anular la venta N° ${v.numero}`} palabra="Anular" tono="peligro" presionado={anulando === v.id}
-                                onClick={() => { setAnulando(anulando === v.id ? null : v.id); setMotivo('') }} />
+                              {!v.cajaCerrada && (
+                                <BotonIcono icono="anular" texto={`Anular la venta N° ${v.numero}`} palabra="Anular" tono="peligro" presionado={anulando === v.id}
+                                  onClick={() => { setAnulando(anulando === v.id ? null : v.id); setMotivo('') }} />
+                              )}
                             </Acciones>
                           )}
                         </td>
                       </tr>
-                      {anulando === v.id && (
+                      {!v.cajaCerrada && !v.anulada && anulando === v.id && (
                         <tr className="fila-detalle no-imprimir">
                           <td colSpan={8}>
                             <div className="filtros anular">
@@ -815,7 +826,7 @@ function TodasLasVentas() {
             ) : <p className="suave">No hay ventas con esos filtros.</p>}
           </>
         )}
-      </ConDatos>
+      </ConDatos>}
       {factura.vista}
     </>
   )
@@ -824,15 +835,16 @@ function TodasLasVentas() {
 // ---------- Caja: movimientos, arqueo y cierre (M13) ----------
 
 export function TablaTotales({ caja }: { caja: TipoCaja }) {
+  const historicos = caja.totales.some((t) => t.ingresos || t.retiros)
   return (
     <div className="marco-desliza">
       <table className="tabla tabla-caja">
-        <thead><tr><th>Medio</th><th>Ventas</th><th>Ingresos</th><th>Retiros</th><th>Esperado</th></tr></thead>
+        <thead><tr><th>Medio</th><th>Ventas</th>{historicos && <><th>Ingresos</th><th>Retiros</th></>}<th>Esperado (Gs.)</th></tr></thead>
         <tbody>
           {caja.totales.map((t) => (
             <tr key={t.medio}>
               <td>{NOMBRE_MEDIO_PAGO[t.medio]}{t.medio === 'efectivo' && <span className="suave chico"> (con fondo {miles(caja.fondoInicial)})</span>}</td>
-              <td>{miles(t.ventas)}</td><td>{miles(t.ingresos)}</td><td>{miles(t.retiros)}</td><td><strong>{miles(t.esperado)}</strong></td>
+              <td>{miles(t.ventas)}</td>{historicos && <><td>{miles(t.ingresos)}</td><td>{miles(t.retiros)}</td></>}<td><strong>{miles(t.esperado)}</strong></td>
             </tr>
           ))}
         </tbody>
@@ -992,8 +1004,8 @@ function ResumenCierre({ caja, alAbrirOtra }: { caja: TipoCaja | CajaSinImportes
         <div className="cifras">
           <div className="cifra"><span className="suave chico">Ventas</span><strong>{gs(caja.totalVentas)} ({caja.cantidadVentas})</strong></div>
           <div className="cifra"><span className="suave chico">Efectivo esperado</span><strong>{gs(caja.esperadoEfectivo)}</strong></div>
-          <div className="cifra"><span className="suave chico">Contado</span><strong>{gs(caja.contadoEfectivo ?? 0)}</strong></div>
-          <div className="cifra"><span className="suave chico">Diferencia</span><strong className={claseDiferencia(caja.diferencia ?? 0)}>{textoDiferencia(caja.diferencia ?? 0)}</strong></div>
+          <div className="cifra"><span className="suave chico">Contado</span><strong>{caja.contadoEfectivo === null ? 'Sin arqueo' : gs(caja.contadoEfectivo)}</strong></div>
+          {caja.diferencia !== null && <div className="cifra"><span className="suave chico">Diferencia</span><strong className={claseDiferencia(caja.diferencia)}>{textoDiferencia(caja.diferencia)}</strong></div>}
         </div>
         {!!caja.ventasSinCobro && <p className="suave chico">Además, {caja.ventasSinCobro} {caja.ventasSinCobro === 1 ? 'venta' : 'ventas'} sin cobro (Gs. 0, con motivo).</p>}
         <TablaTotales caja={caja} />

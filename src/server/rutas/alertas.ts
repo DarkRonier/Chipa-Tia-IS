@@ -28,7 +28,7 @@ export async function todasLasAlertas(db: BaseD1, sector: SectorId | null, quien
   const [caja, fijos, compras, limpieza, incidencias, temperaturas] = await Promise.all([
     ve('caja.operar') ? alertasCaja(db, quien) : nada,
     ve('ie.completo') ? alertasGastosFijos(db) : nada,
-    ve('compras.pagar') ? alertasCompras(db) : nada,
+    ve('reportes.compras') ? alertasCompras(db) : nada,
     ve('limpieza.ver') ? alertasLimpieza(db, sector) : nada,
     ve('maquinas.ver') ? alertasIncidencias(db, sector) : nada,
     ve('maquinas.ver') ? alertasTemperatura(db, sector) : nada,

@@ -4,7 +4,7 @@
 import { SECTORES_CON_LOTES } from '../../shared/permisos'
 import { useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { post } from '../../cliente/api'
+import { conConsulta, post } from '../../cliente/api'
 import { useSectores } from '../../cliente/catalogo'
 import { mensajeDe, useAccion, useConsulta } from '../../cliente/consultas'
 import { usePuede } from '../../cliente/sesion'
@@ -393,7 +393,7 @@ function VistaReporte({ r, sector, nombre, actualizando }: {
                 )),
               ])}
             </Tabla>
-            <p className="chico"><Link className="btn-discreto" to="/admin/controles">Ver las limpiezas y dar el visto bueno</Link></p>
+            <p className="chico"><Link className="btn-discreto" to={conConsulta('/admin/controles', { desde: r.desde, hasta: r.hasta, sector })}>Ver las limpiezas y dar el visto bueno</Link></p>
           </>
         )}
       </Seccion>

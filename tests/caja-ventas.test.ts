@@ -42,12 +42,43 @@ describe('caja, ventas y facturación', () => {
     expect((await pedir<Caja>(admin, 'GET', `/cajas/${abierta.body.id}`)).body).toMatchObject({
       esperadoEfectivo: 53_000, contadoEfectivo: null, diferencia: null, arqueos: [],
     })
+    const detalle = (await pedir<ReporteDetallado>(admin, 'GET', '/reportes/detallado')).body
+    expect(detalle.diferenciasCaja).toBeNull()
+    expect(detalle.cajas[0].totales).toMatchObject([{ medio: 'efectivo', esperado: 53_000 }])
+    expect((await pedir<Venta[]>(admin, 'GET', '/ventas')).body[0]).toMatchObject({ cajaCerrada: true })
 
     await pedir(frente, 'POST', '/caja/abrir', { fondoInicial: 10_000 })
     expect((await pedir<Venta>(frente, 'POST', '/ventas', unaChipa)).body.dia).toBe('2026-12-21')
     expect((await pedir(admin, 'POST', '/caja/cerrar?punto=frente', {})).status).toBe(400)
     const contado = await pedir<Caja>(admin, 'POST', '/caja/cerrar?punto=frente', { contado: 12_000 })
     expect(contado.body).toMatchObject({ abierta: false, esperadoEfectivo: 13_000, contadoEfectivo: 12_000, diferencia: -1000 })
+    const mixto = (await pedir<ReporteDetallado>(admin, 'GET', '/reportes/detallado')).body
+    expect(mixto.diferenciasCaja).toBe(-1000)
+    expect(mixto.cajas.map((c) => c.diferencia)).toEqual([-1000, null])
+  })
+
+  it('al cerrar sin contar conserva el desglose de los cinco medios y solo suma el fondo al efectivo', async () => {
+    const { pedir, admin, frente } = await cajas()
+    const apertura = await pedir<CajaSinImportes>(frente, 'POST', '/caja/abrir', { fondoInicial: 10_000 })
+    const pagos = [
+      { medio: 'efectivo', importe: 1000 }, { medio: 'transferencia', importe: 2000 },
+      { medio: 'tarjeta', importe: 3000 }, { medio: 'qr', importe: 4000 },
+      { medio: 'cheque', importe: 5000, banco: 'Banco de prueba', chequeNumero: '123' },
+    ]
+    const venta = await pedir<Venta>(frente, 'POST', '/ventas', { items: [{ productoId: CHIPA, cantidad: 5 }], pagos })
+    expect(venta.body.total).toBe(15_000)
+    const cierre = await pedir<CajaSinImportes>(frente, 'POST', '/caja/cerrar', {})
+    expect(cierre.body).toMatchObject({ id: apertura.body.id, abierta: false })
+    expect(cierre.body).not.toHaveProperty('totales')
+    const detalle = (await pedir<ReporteDetallado>(admin, 'GET', '/reportes/detallado')).body
+    const [caja] = detalle.cajas
+    expect(caja).toMatchObject({ id: apertura.body.id, esperadoEfectivo: 11_000, diferencia: null, contadoEfectivo: null })
+    expect(caja.totales).toMatchObject(pagos.map(({ medio, importe }) => ({
+      medio, ventas: importe, esperado: medio === 'efectivo' ? 11_000 : importe,
+    })))
+    expect(detalle.ie).toMatchObject({ ingresos: 15_000, egresos: 0, resultado: 15_000 })
+    expect(detalle.ie.porMedio).toMatchObject(pagos.map(({ medio, importe }) => ({ medio, ingresos: importe, egresos: 0 })))
+    expect(detalle.ventas).toMatchObject({ cantidad: 1, ticketPromedio: 15_000 })
   })
 
   it('cada punto cobra su precio y consume primero los lotes más viejos de su depósito', async () => {

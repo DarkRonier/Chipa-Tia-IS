@@ -65,7 +65,7 @@ export function menuDe(quien: Quien, conLotes: boolean, sectores: { id: SectorId
     ])
     agregar('Ventas y compras', [
       p('caja.operar') && { a: '/caja', texto: 'Caja', icono: 'caja' },
-      p('compras.pagar') && { a: '/compras', texto: 'Compras', icono: 'compras' },
+      p('compras.registrar') && { a: '/compras', texto: 'Compras', icono: 'compras' },
       p('proveedores.gestionar') && { a: '/proveedores', texto: 'Proveedores', icono: 'proveedores' },
       p('ie.completo')
         ? { a: '/finanzas', texto: 'Finanzas', icono: 'dinero' }

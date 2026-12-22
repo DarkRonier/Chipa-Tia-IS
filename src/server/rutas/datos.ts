@@ -13,7 +13,7 @@ import { invalido, noEncontrado } from '../errores'
 import { requiere } from '../sesion'
 
 const soloAdmin = requiere('datos.gestionar', 'Solo el administrador puede hacer esto.')
-import { cuerpo, diaOpcional } from '../validar'
+import { cuerpo, diaOpcional, entero } from '../validar'
 
 export const rutasDatos = new Hono<Entorno>()
 
@@ -245,7 +245,17 @@ interface FilaAuditoria {
   despues: string | null
 }
 
-const MAX_AUDITORIA = 500
+/** Primer instante del día paraguayo. No asumir un desfase fijo para las fechas históricas. */
+function inicioUtc(dia: string) {
+  let desde = Date.parse(`${dia}T00:00:00.000Z`)
+  let hasta = desde + 24 * 60 * 60 * 1000
+  while (desde < hasta) {
+    const medio = Math.floor((desde + hasta) / 2)
+    if (diaPY(new Date(medio)) < dia) desde = medio + 1
+    else hasta = medio
+  }
+  return new Date(desde).toISOString()
+}
 
 rutasDatos.get('/auditoria', soloAdmin, async (c) => {
   const q = c.req.query()
@@ -259,14 +269,16 @@ rutasDatos.get('/auditoria', soloAdmin, async (c) => {
     partes.push('a.tabla = ?')
     params.push(tabla)
   }
-  // La auditoría guarda solo la fecha UTC: se trae un margen y se filtra por el día de Paraguay.
+  const pagina = q.pagina === undefined ? null : entero(Number(q.pagina), 'La página', { min: 1 })
+  const limite = 50
+  // El filtro tiene que aplicarse antes del recuento y de LIMIT, incluso en los extremos del día.
   if (desde) {
     partes.push('a.fecha >= ?')
-    params.push(`${sumarDias(desde, -1)}T00:00:00.000Z`)
+    params.push(inicioUtc(desde))
   }
   if (hasta) {
     partes.push('a.fecha < ?')
-    params.push(`${sumarDias(hasta, 2)}T00:00:00.000Z`)
+    params.push(inicioUtc(sumarDias(hasta, 1)))
   }
   const where = partes.length ? `WHERE ${partes.join(' AND ')}` : ''
   const filas = await todas<FilaAuditoria>(
@@ -274,23 +286,22 @@ rutasDatos.get('/auditoria', soloAdmin, async (c) => {
     `SELECT a.id, a.tabla, a.registro_id, a.accion, a.usuario_id, u.nombre AS usuario_nombre, a.fecha, a.antes, a.despues
        FROM auditoria a LEFT JOIN usuarios u ON u.id = a.usuario_id
        ${where}
-      ORDER BY a.fecha DESC, a.id
-      LIMIT ?`,
-    ...params, MAX_AUDITORIA + 200,
+      ORDER BY a.fecha DESC, a.id LIMIT ? OFFSET ?`,
+    ...params, pagina ? limite : 500, pagina ? (pagina - 1) * limite : 0,
   )
-  const lista = filas
-    .filter((f) => (!desde || diaPY(f.fecha) >= desde) && (!hasta || diaPY(f.fecha) <= hasta))
-    .slice(0, MAX_AUDITORIA)
-    .map<Auditoria>((f) => ({
-      id: f.id,
-      tabla: f.tabla,
-      registroId: f.registro_id,
-      accion: f.accion,
-      usuarioId: f.usuario_id,
-      usuarioNombre: f.usuario_nombre ?? f.usuario_id,
-      fecha: f.fecha,
-      antes: f.antes,
-      despues: f.despues,
-    }))
-  return c.json<Auditoria[]>(lista)
+  const lista = filas.map<Auditoria>((f) => ({
+    id: f.id,
+    tabla: f.tabla,
+    registroId: f.registro_id,
+    accion: f.accion,
+    usuarioId: f.usuario_id,
+    usuarioNombre: f.usuario_nombre ?? f.usuario_id,
+    fecha: f.fecha,
+    antes: f.antes,
+    despues: f.despues,
+  }))
+  if (!pagina) return c.json<Auditoria[]>(lista)
+  const conteo = await una<{ total: number }>(c.env.DB, `SELECT COUNT(*) AS total FROM auditoria a ${where}`, ...params)
+  const total = conteo?.total ?? 0
+  return c.json({ total, paginas: Math.ceil(total / limite), registros: lista })
 })
