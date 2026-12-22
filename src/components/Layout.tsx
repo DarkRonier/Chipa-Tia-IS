@@ -313,11 +313,16 @@ export default function Layout() {
  * Elegir el sector dentro de una pantalla (administrador y supervisor): Producción, Stock, Salidas, Máquinas…
  * Para un operador no muestra nada, porque solo ve su sector. Con `todos`, suma la opción «Todos los sectores».
  */
-export function SelectorSector({ todos }: { todos?: { activo: boolean; cambiar: (v: boolean) => void } }) {
+export function SelectorSector({ todos, filtro }: {
+  todos?: { activo: boolean; cambiar: (v: boolean) => void }
+  filtro?: { id: SectorId | undefined; elegir: (id: SectorId) => void }
+}) {
   const usuario = useUsuario()
   const sectores = useSectores()
-  const actual = useSector()
-  const elegir = useElegirSector()
+  const activoGlobal = useSector()
+  const elegirGlobal = useElegirSector()
+  const actual = filtro ? filtro.id : activoGlobal
+  const elegir = filtro?.elegir ?? elegirGlobal
   // El productor con varios sectores también elige, entre los suyos.
   const lista = usuario.rol === 'productor' ? sectores.lista.filter((s) => usuario.sectores.includes(s.id)) : sectores.lista
   const elige = veTodosLosSectores(usuario) || (usuario.rol === 'productor' && lista.length > 1)

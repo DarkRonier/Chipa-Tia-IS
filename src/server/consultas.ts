@@ -276,6 +276,7 @@ interface FilaMovimiento {
   sector: SectorId
   producto_id: string
   producto_nombre: string
+  unidad: string
   lote: string | null
   tipo: TipoMovimiento
   cantidad: number
@@ -318,6 +319,7 @@ const aMovimiento = (f: FilaMovimiento): Movimiento => ({
   sector: f.sector,
   productoId: f.producto_id,
   productoNombre: f.producto_nombre,
+  unidad: f.unidad,
   lote: f.lote,
   tipo: f.tipo,
   cantidad: f.cantidad,
@@ -366,18 +368,19 @@ function condicionesMovimientos(filtro: FiltroMovimientos) {
 export async function paginaMovimientos(db: BaseD1, filtro: FiltroMovimientos, pagina: number): Promise<PaginaMovimientos> {
   const limite = 50
   const w = condicionesMovimientos(filtro)
-  const totales = await una<{ total: number; salieron: number; entraron: number }>(db, `SELECT COUNT(*) AS total,
-    COALESCE(SUM(CASE WHEN m.tipo <> 'transferencia' AND m.cantidad < 0 THEN -m.cantidad ELSE 0 END), 0) AS salieron,
-    COALESCE(SUM(CASE WHEN m.tipo <> 'transferencia' AND m.cantidad > 0 THEN m.cantidad ELSE 0 END), 0) AS entraron
-    ${TABLAS_MOVIMIENTOS} ${w.where}`, ...w.params)
+  const totales = await todas<{ unidad: string; total: number; salieron: number; entraron: number }>(db, `SELECT p.unidad, COUNT(*) AS total,
+    SUM(CASE WHEN m.tipo <> 'transferencia' AND m.cantidad < 0 THEN -m.cantidad ELSE 0 END) AS salieron,
+    SUM(CASE WHEN m.tipo <> 'transferencia' AND m.cantidad > 0 THEN m.cantidad ELSE 0 END) AS entraron
+    ${TABLAS_MOVIMIENTOS} ${w.where} GROUP BY p.unidad ORDER BY p.unidad`, ...w.params)
   const registros = await leerMovimientos(db, { ...filtro, limite, offset: (pagina - 1) * limite })
-  const { total, salieron, entraron } = totales ?? { total: 0, salieron: 0, entraron: 0 }
-  return { registros, total, salieron, entraron, paginas: Math.ceil(total / limite) }
+  const total = totales.reduce((s, grupo) => s + grupo.total, 0)
+  const porUnidad = totales.map(({ unidad, salieron, entraron }) => ({ unidad, salieron, entraron }))
+  return { registros, total, porUnidad, paginas: Math.ceil(total / limite) }
 }
 
 /** Movimientos del libro de stock con nombres de producto, sucursal y usuario. El más nuevo primero. */
 export async function leerMovimientos(db: BaseD1, filtro: FiltroMovimientos = {}): Promise<Movimiento[]> {
-  const columnas = `SELECT m.id, m.sector, m.producto_id, p.nombre AS producto_nombre, m.lote, m.tipo, m.cantidad, m.deposito_id, d.nombre AS deposito_nombre, m.motivo,
+  const columnas = `SELECT m.id, m.sector, m.producto_id, p.nombre AS producto_nombre, p.unidad, m.lote, m.tipo, m.cantidad, m.deposito_id, d.nombre AS deposito_nombre, m.motivo,
       m.sucursal_id, s.nombre AS sucursal_nombre, m.envio_id, m.produccion_id, m.usuario_id, u.nombre AS usuario_nombre,
       m.fecha, m.dia
     ${TABLAS_MOVIMIENTOS}`

@@ -5,7 +5,8 @@ import { Link } from 'react-router-dom'
 import { useSectores } from '../../cliente/catalogo'
 import Avisos from '../../components/Avisos'
 import { maquinasConAvisoDeTemperatura, type Alerta } from '../../shared/alertas'
-import { useConsulta } from '../../cliente/consultas'
+import { invalidar, useConsulta, useRefresco } from '../../cliente/consultas'
+import { useDiaPY } from '../../cliente/useDiaPY'
 import { usePuede } from '../../cliente/sesion'
 import type { Permiso } from '../../shared/permisos'
 import { Aviso, Cargando, ConDatos } from '../../components/Estado'
@@ -24,7 +25,7 @@ const hora = (iso: string) => fechaHoraPY(iso).slice(11)
 
 const ATAJOS: [string, NombreIcono, string, Permiso][] = [
   ['/admin/reportes', 'reportes', 'Reportes', 'reportes.ver'],
-  ['/compras', 'compras', 'Compras', 'compras.pagar'],
+  ['/compras', 'compras', 'Compras', 'compras.registrar'],
   ['/proveedores', 'compras', 'Proveedores', 'proveedores.gestionar'],
   ['/admin/registros', 'registros', 'Producción', 'produccion.ver'],
   ['/depositos', 'ajustes', 'Depósitos', 'stock.ver'],
@@ -35,11 +36,13 @@ const ATAJOS: [string, NombreIcono, string, Permiso][] = [
 ]
 
 export default function Resumen() {
-  const hoy = diaPY()
+  const hoy = useDiaPY()
   const reporte = useConsulta<Reporte>('/reportes', { desde: hoy, hasta: hoy })
   const pendientes = useConsulta<Limpieza[]>('/limpiezas', { sinControlar: true })
   // Los mismos avisos que muestra <Avisos> (misma consulta): para no repetir abajo una temperatura que ya está arriba.
   const avisos = useConsulta<Alerta[]>('/alertas', {})
+  const actualizar = () => invalidar('resumen')
+  useRefresco(actualizar, 60_000)
   const sectores = useSectores()
   const puede = usePuede()
 
@@ -47,7 +50,13 @@ export default function Resumen() {
     <div className="rep-pagina">
       <IrAlEnlacePendiente />
       <h1>Resumen</h1>
-      <p className="suave rep-rango">Hoy, {DIAS[diaDeSemana(hoy)].toLowerCase()} {diaLegible(hoy)} · todos los sectores</p>
+      <div className="fila-acciones">
+        <p className="suave rep-rango">
+          Hoy, {DIAS[diaDeSemana(hoy)].toLowerCase()} {diaLegible(hoy)} · todos los sectores
+          {reporte.actualizadoEn && !reporte.error && ` · Actualizado a las ${hora(reporte.actualizadoEn)}`}
+        </p>
+        <button type="button" className="btn-secundario btn-accion no-imprimir" onClick={actualizar}>Actualizar</button>
+      </div>
       <ConDatos consulta={reporte}>
         {(r) => (
           <>
@@ -61,8 +70,9 @@ export default function Resumen() {
             </div>
 
             <h2>Para revisar</h2>
+            <Aviso>{avisos.error}</Aviso>
             <Avisos nombreSector={sectores.nombre} />
-            <Alertas r={r} pendientes={pendientes} nombre={sectores.nombre} conAviso={maquinasConAvisoDeTemperatura(avisos.datos)} hayAvisos={(avisos.datos?.length ?? 0) > 0} />
+            <Alertas r={r} pendientes={pendientes} nombre={sectores.nombre} conAviso={maquinasConAvisoDeTemperatura(avisos.datos)} hayAvisos={!!avisos.error || avisos.datos?.length !== 0} />
 
             <h2>Producción de hoy por sector</h2>
             <table className="tabla rep-tabla" aria-label="Producción de hoy por sector">
@@ -154,7 +164,7 @@ function Alertas({ r, pendientes, nombre, conAviso, hayAvisos }: {
       {items}
       {pendientes.error && <Aviso>{pendientes.error}</Aviso>}
       {!pendientes.error && lista === undefined && <Cargando texto="Buscando limpiezas sin controlar…" />}
-      {items.length === 0 && lista !== undefined && !hayAvisos && (
+      {!pendientes.error && items.length === 0 && lista !== undefined && !hayAvisos && (
         <p className="ok" role="status">Todo en orden: sin temperaturas fuera de rango, máquinas con fallas ni limpiezas por controlar.</p>
       )}
     </div>

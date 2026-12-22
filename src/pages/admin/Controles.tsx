@@ -9,9 +9,9 @@ import { invalidar, useAccion, useConsulta } from '../../cliente/consultas'
 import { usePuede } from '../../cliente/sesion'
 import { RangoFechas } from '../../components/Fecha'
 import { Aviso, ConDatos } from '../../components/Estado'
-import { SelectorSector, useSectorActivo } from '../../components/Layout'
-import { diaPY, fechaHoraPY, inicioDeMes, sumarDias } from '../../shared/hora'
-import type { Lectura, Limpieza, SectorId } from '../../shared/tipos'
+import { SelectorSector } from '../../components/Layout'
+import { diaPY, esDiaValido, fechaHoraPY, inicioDeMes, sumarDias } from '../../shared/hora'
+import { SECTOR_IDS, type Lectura, type Limpieza, type SectorId } from '../../shared/tipos'
 import { TarjetaLimpieza } from '../sector/Limpieza'
 import { TablaLecturas } from '../sector/Maquinas'
 import '../../styles/controles.css'
@@ -35,22 +35,23 @@ export type FiltroControles = {
 }
 
 export default function Controles() {
-  const sector = useSectorActivo()
   const sectores = useSectores()
   const [params, setParams] = useSearchParams()
   const vista: Vista = params.get('ver') === 'temperaturas' ? 'temperaturas' : 'limpieza'
   const hoy = diaPY()
-  // Abre con todos los sectores, para que coincida con el conteo del Resumen. El Resumen puede pedir
-  // una fecha desde más vieja (?desde=AAAA-MM-DD) cuando hay limpiezas sin controlar de antes.
-  const [todos, setTodos] = useState(true)
-  const [desde, setDesde] = useState(() => {
-    const semana = rango('semana', hoy)[0]
-    const pedido = params.get('desde')
-    return pedido && /^\d{4}-\d{2}-\d{2}$/.test(pedido) && pedido < semana ? pedido : semana
-  })
-  const [hasta, setHasta] = useState(hoy)
-  const rangoMal = !!desde && !!hasta && desde > hasta
-  const filtro: FiltroControles = { sector: todos ? undefined : sector.id, desde, hasta }
+  // Reportes manda el rango exacto. Resumen solo manda el pendiente más viejo: ampliar los 7 días si hace falta.
+  const pedido = params.get('desde')
+  const fin = params.get('hasta')
+  const semana = rango('semana', hoy)[0]
+  const desde = esDiaValido(pedido) && (esDiaValido(fin) || pedido < semana) ? pedido : semana
+  const hasta = esDiaValido(fin) ? fin : hoy
+  const sector = SECTOR_IDS.find((id) => id === params.get('sector'))
+  const rangoMal = desde > hasta
+  const filtro: FiltroControles = { sector, desde, hasta }
+  const fijar = (cambio: Partial<FiltroControles> & { ver?: Vista }) => {
+    const { sector: id, desde: d, hasta: h, ver } = { ...filtro, ver: vista, ...cambio }
+    setParams({ desde: d, hasta: h, ...(id && { sector: id }), ...(ver === 'temperaturas' && { ver }) }, { replace: true })
+  }
 
   const elegido = (['hoy', 'semana', 'mes'] as Rango[]).find((r) => {
     const [d, h] = rango(r, hoy)
@@ -64,7 +65,7 @@ export default function Controles() {
         {([['limpieza', 'Limpieza'], ['temperaturas', 'Temperaturas y máquinas']] as [Vista, string][]).map(([v, t]) => (
           <button
             key={v} type="button" aria-pressed={vista === v} className={vista === v ? 'activo' : ''}
-            onClick={() => setParams(v === 'limpieza' ? {} : { ver: v }, { replace: true })}
+            onClick={() => fijar({ ver: v })}
           >
             {t}
           </button>
@@ -74,7 +75,10 @@ export default function Controles() {
       <div className="tarjeta ctl-filtros ctl-cuatro">
         <div className="campo ctl-ancho">
           <span>Sector</span>
-          <SelectorSector todos={{ activo: todos, cambiar: setTodos }} />
+          <SelectorSector
+            todos={{ activo: !sector, cambiar: (todos) => { if (todos) fijar({ sector: undefined }) } }}
+            filtro={{ id: sector, elegir: (id) => fijar({ sector: id }) }}
+          />
         </div>
         <div className="campo ctl-ancho">
           <span>Período</span>
@@ -84,8 +88,7 @@ export default function Controles() {
                 key={r} type="button" aria-pressed={elegido === r} className={elegido === r ? 'activo' : ''}
                 onClick={() => {
                   const [d, h] = rango(r, hoy)
-                  setDesde(d)
-                  setHasta(h)
+                  fijar({ desde: d, hasta: h })
                 }}
               >
                 {t}
@@ -93,7 +96,7 @@ export default function Controles() {
             ))}
           </div>
         </div>
-        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} />
+        <RangoFechas desde={desde} hasta={hasta} obligatorio setDesde={(d) => fijar({ desde: d })} setHasta={(h) => fijar({ hasta: h })} />
       </div>
 
       {rangoMal ? (
@@ -101,7 +104,7 @@ export default function Controles() {
       ) : vista === 'limpieza' ? (
         <ControlLimpiezas filtro={filtro} nombreSector={sectores.nombre} />
       ) : (
-        <ControlTemperaturas filtro={filtro} nombreSector={todos ? sectores.nombre : undefined} />
+        <ControlTemperaturas filtro={filtro} nombreSector={sector ? undefined : sectores.nombre} />
       )}
     </>
   )
@@ -123,6 +126,8 @@ function ControlLimpiezas({ filtro, nombreSector }: { filtro: FiltroControles; n
       {(todas) => {
         // Las anuladas no esperan visto bueno.
         const pendientes = todas.filter((l) => !l.controladoPor && !l.anuladaEn)
+        const completas = pendientes.filter((l) => !l.marcas.some((m) => m.marca === '-'))
+        const individuales = pendientes.length - completas.length
         const lista = soloPendientes ? pendientes : todas
         return (
           <>
@@ -135,9 +140,13 @@ function ControlLimpiezas({ filtro, nombreSector }: { filtro: FiltroControles; n
               </button>
             </div>
             <Aviso tipo="ok">{hecho}</Aviso>
-            {controla && soloPendientes && pendientes.length > 1 && (
+            {controla && soloPendientes && individuales > 0 && (
+              <p className="suave chico">Para revisar una por una: {plural(individuales, 'planilla', 'planillas')} con tareas sin hacer.</p>
+            )}
+            {controla && soloPendientes && completas.length > 1 && (
               <ControlarTodas
-                lista={pendientes}
+                key={completas.map((l) => l.id).join(',')}
+                lista={completas}
                 alTerminar={(n) => setHecho(n === 1 ? 'Controlaste 1 limpieza.' : `Controlaste ${n} limpiezas.`)}
               />
             )}
@@ -195,7 +204,7 @@ function BotonControlar({ l, alControlar }: { l: Limpieza; alControlar: (l: Limp
   )
 }
 
-/** Visto bueno a todas las limpiezas pendientes de la lista, con confirmación en la misma pantalla. */
+/** Visto bueno solo a las planillas completas, con confirmación en la misma pantalla. */
 function ControlarTodas({ lista, alTerminar }: { lista: Limpieza[]; alTerminar: (n: number) => void }) {
   const [confirmar, setConfirmar] = useState(false)
   const controlar = useAccion(async (ids: string[]) => {
@@ -203,7 +212,7 @@ function ControlarTodas({ lista, alTerminar }: { lista: Limpieza[]; alTerminar: 
     try {
       for (const id of ids) {
         try {
-          await post<Limpieza>(`/limpiezas/${id}/control`)
+          await post<Limpieza>(`/limpiezas/${id}/control?enGrupo=1`)
           n++
         } catch (e) {
           // Si otra persona la controló mientras tanto, se sigue con las demás.
@@ -222,14 +231,14 @@ function ControlarTodas({ lista, alTerminar }: { lista: Limpieza[]; alTerminar: 
   if (!confirmar) {
     return (
       <div className="fila-acciones">
-        <BotonIcono icono="checkTodo" texto={`Controlar las ${n} de la lista`} palabra="Controlar todas" tono="positivo" onClick={() => setConfirmar(true)} />
+        <BotonIcono icono="checkTodo" texto={`Controlar las ${n} completas`} palabra="Controlar completas" tono="positivo" onClick={() => setConfirmar(true)} />
       </div>
     )
   }
   return (
     <div className="tarjeta ctl-confirmar">
       <p>
-        ¿Das el visto bueno a las <strong>{n} limpiezas</strong> sin controlar de la lista?
+        ¿Das el visto bueno a las <strong>{n} planillas completas</strong>? Las que tienen tareas sin hacer quedan pendientes.
       </p>
       <Aviso>{controlar.error}</Aviso>
       <div className="fila-acciones">

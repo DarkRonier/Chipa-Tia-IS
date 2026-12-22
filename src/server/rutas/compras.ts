@@ -6,9 +6,8 @@
 //   (E01) con el código del lote del proveedor (PPP-AAMMDD-N, uno por factura; ver lotesProveedor.ts), listo para elegir en la producción. El administrador y el supervisor compran
 //   cualquier producto y pueden agregar renglones de texto libre (flete, servicio…), que no tocan el stock. Un sector
 //   compra los productos cuya categoría el administrador habilitó para ese sector (solo cuenta la categoría).
-// - Pagos: parciales o totales, con un medio o con varias partes de distintos medios (pago híbrido: cheque de un
-//   banco + cheque de otro + efectivo, cada parte con su banco y número de cheque). Solo el administrador y el supervisor los marcan; nunca superan el saldo (trigger
-//   `pagos_proveedor_sin_exceso`). La compra queda pendiente, con pago parcial o pagada según lo pagado.
+// - Administración registra y anula pagos en efectivo o por transferencia, sin movimientos de caja.
+//   El supervisor consulta el saldo. El trigger pagos_proveedor_sin_exceso protege los pagos simultáneos.
 // - Anular: una compra sin pagos (y con sus lotes de materia prima sin usar) se anula y su stock se descuenta; un pago se anula y vuelve a quedar como saldo.
 import { Hono } from 'hono'
 import type { Alerta } from '../../shared/alertas'
@@ -16,17 +15,17 @@ import { gs } from '../../shared/dinero'
 import { diaLegible, sumarDias } from '../../shared/hora'
 import { puede } from '../../shared/permisos'
 import {
-  DEPOSITO, MEDIOS_PAGO, NOMBRE_MEDIO_PAGO, describirParte,
+  DEPOSITO, MEDIOS_PAGO, MEDIOS_PROVEEDOR, NOMBRE_MEDIO_PAGO, describirParte,
   type Compra, type CompraItem, type CuentaProveedor, type DepositoCompra, type EstadoCompra, type MedioPago, type PagoProveedor, type PartePago, type ProductoCompra,
   type CompraOperativa, type CompraVisible, type Proveedor, type ReporteCompras, type SectorId, type TipoProducto,
 } from '../../shared/tipos'
 import { sentenciaAuditoria, sentenciaAuditoriaSi } from '../auditoria'
-import { ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
+import { agruparPorId, ahora, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1, UsuarioSesion, ValorSQL } from '../entorno'
 import { conflicto, esStockInsuficiente, invalido, noEncontrado, prohibido } from '../errores'
 import { esSector, requiere } from '../sesion'
 import { CODIGO_VARIOS, esLoteProveedorRepetido, loteProveedorRepetido, nuevoLoteProveedor, SIN_PROVEEDOR } from '../lotesProveedor'
-import { cajaAbierta, cajaCerradaError, esCajaCerrada, partesPago, sentenciaMovimientoCaja, sentenciasAnularMovimientoCaja } from './caja'
+import { partesPago, sentenciasAnularMovimientoCaja } from './caja'
 import { booleano, cuerpo, dia, diaOpcional, texto, textoOpcional } from '../validar'
 
 export const rutasCompras = new Hono<Entorno>()
@@ -34,8 +33,7 @@ export const rutasCompras = new Hono<Entorno>()
 const MAX_RENGLONES = 100
 const MAX_PRECIO = 1_000_000_000
 const MAX_CANTIDAD = 1_000_000
-const MAX_COMPRAS = 500
-const SOLO_PAGOS = 'Los pagos a proveedores los marcan el supervisor o el administrador.'
+const SOLO_PAGOS = 'Solo Administración puede registrar y anular pagos a proveedores.'
 
 const vacio = (v: unknown) => v === undefined || v === null || v === ''
 const igualNombre = (a: string, b: string) => a.localeCompare(b, 'es', { sensitivity: 'base' }) === 0
@@ -120,7 +118,7 @@ rutasCompras.get('/proveedores', async (c) => {
   const todos = gestiona && ['1', 'true'].includes(c.req.query('todos') ?? '')
   const filas = await todas<FilaProveedor>(db(c), `${SQL_PROVEEDOR} WHERE p.id <> ? ${todos ? '' : 'AND p.activo = 1'}`, SIN_PROVEEDOR)
   filas.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
-  return c.json<Proveedor[]>(filas.map((f) => aProveedor(f, puede(u, 'compras.pagar'))))
+  return c.json<Proveedor[]>(filas.map((f) => aProveedor(f, puede(u, 'reportes.compras'))))
 })
 
 /** Código del lote del proveedor: 3 letras de la A a la Z (sin Ñ ni acentos). VAR es de las compras sin proveedor. */
@@ -197,7 +195,7 @@ rutasCompras.patch('/proveedores/:id', requiere('proveedores.gestionar', 'Los pr
 })
 
 // Historial de saldos de un proveedor: cada compra suma y cada pago resta.
-rutasCompras.get('/proveedores/:id/cuenta', requiere('compras.pagar', SOLO_PAGOS), async (c) => {
+rutasCompras.get('/proveedores/:id/cuenta', requiere('reportes.compras'), async (c) => {
   const base = db(c)
   const proveedor = aProveedor(await leerProveedor(base, c.req.param('id')), true)
   const [compras, pagos] = await Promise.all([
@@ -452,7 +450,7 @@ function aCompra(f: FilaCompra, items: FilaItem[], hoy: string): Compra {
     anuladaEn: f.anulada_en,
     anuladaPorNombre: f.anulada_por_nombre,
     motivoAnulacion: f.motivo_anulacion,
-    items: items.filter((i) => i.compra_id === f.id).map((i): CompraItem => ({
+    items: items.map((i): CompraItem => ({
       id: i.id, productoId: i.producto_id, productoNombre: i.producto_nombre, sector: i.sector, detalle: i.detalle,
       cantidad: i.cantidad, precioUnitario: i.precio_unitario, subtotal: i.subtotal, lote: i.lote, vencimiento: i.vencimiento,
       depositoVenta: i.deposito_venta ?? null,
@@ -466,6 +464,7 @@ export interface FiltroCompras {
   sector?: SectorId | null
   desde?: string | null
   hasta?: string | null
+  venceHasta?: string
   proveedor?: string | null
   estados?: EstadoCompra[]
 }
@@ -485,11 +484,11 @@ export async function leerCompras(base: BaseD1, filtro: FiltroCompras = {}): Pro
   si(!!filtro.sector, 'c.sector = ?', filtro.sector ?? null)
   si(!!filtro.desde, 'c.dia_compra >= ?', filtro.desde ?? null)
   si(!!filtro.hasta, 'c.dia_compra <= ?', filtro.hasta ?? null)
+  si(!!filtro.venceHasta, 'c.vencimiento <= ?', filtro.venceHasta ?? null)
   si(!!filtro.proveedor, 'c.proveedor_id = ?', filtro.proveedor ?? null)
   const where = partes.length ? `WHERE ${partes.join(' AND ')}` : ''
-  let filas = await todas<FilaCompra>(base, `${SQL_COMPRA} ${where} ORDER BY c.dia_compra DESC, c.fecha DESC LIMIT ?`, ...params, MAX_COMPRAS * 4)
+  let filas = await todas<FilaCompra>(base, `${SQL_COMPRA} ${where} ORDER BY c.dia_compra DESC, c.fecha DESC, c.id`, ...params)
   if (filtro.estados?.length) filas = filas.filter((f) => filtro.estados!.includes(estadoDe(f)))
-  filas = filas.slice(0, MAX_COMPRAS)
   const items = await todasPorTrozos<FilaItem>(
     base, filas.map((f) => f.id),
     (m) => `SELECT i.id, i.compra_id, i.producto_id, p.nombre AS producto_nombre, p.sector, i.detalle, i.cantidad, i.precio_unitario,
@@ -499,7 +498,8 @@ export async function leerCompras(base: BaseD1, filtro: FiltroCompras = {}): Pro
   )
   await ponerDepositoVenta(base, items)
   const hoy = ahora().dia
-  return filas.map((f) => aCompra(f, items, hoy))
+  const detalle = agruparPorId(items, (i) => i.compra_id)
+  return filas.map((f) => aCompra(f, detalle.get(f.id) ?? [], hoy))
 }
 
 async function leerPagos(base: BaseD1, where: string, ...params: ValorSQL[]): Promise<PagoProveedor[]> {
@@ -516,11 +516,11 @@ function sinPagos(c: Compra): CompraOperativa {
   }
 }
 
-/** Detalle de una compra. Un sector solo ve las que cargó; los pagos, solo quien los marca. */
+/** Detalle de una compra. Un sector solo ve las que cargó; los pagos requieren acceso a reportes de compras. */
 async function compraVisible(base: BaseD1, u: UsuarioSesion, id: string): Promise<CompraVisible> {
   const [compra] = await leerCompras(base, { ids: [id] })
   if (!compra || (u.sector && compra.sector !== u.sector)) throw noEncontrado('No se encontró esa compra.')
-  if (!puede(u, 'compras.pagar')) return sinPagos(compra)
+  if (!puede(u, 'reportes.compras')) return sinPagos(compra)
   compra.pagos = await leerPagos(base, 'WHERE g.compra_id = ?', id)
   return compra
 }
@@ -534,7 +534,7 @@ rutasCompras.get('/compras', requiere('compras.registrar'), async (c) => {
   const hasta = diaOpcional(q.hasta, 'La fecha hasta')
   if (desde && hasta && desde > hasta) throw invalido('La fecha desde no puede ser posterior a la fecha hasta.')
   const estados = (q.estado ?? '').split(',').map((e) => e.trim()).filter(Boolean)
-  const conPagos = puede(u, 'compras.pagar')
+  const conPagos = puede(u, 'reportes.compras')
   if (estados.length && !conPagos) throw prohibido('No podés filtrar compras por estado de pago.')
   if (!estados.every((e) => (ESTADOS as string[]).includes(e))) throw invalido('El estado no es válido.')
   let sector: SectorId | null = null
@@ -702,36 +702,18 @@ async function proveedorActivo(base: BaseD1, v: unknown) {
   return p
 }
 
-/**
- * El pago y, si sale de la caja abierta (`desdeCaja`), su retiro en la caja: un solo registro que suma en los dos
- * módulos. Si el pago supera el saldo, el trigger frena todo el batch.
- */
-async function sentenciasPago(base: BaseD1, p: {
-  compraId: string; proveedorId: string; proveedorNombre: string; diaPago: string; partes: PartePago[]; nota: string
-  usuarioId: string; fecha: string; dia: string; desdeCaja: boolean
-}): Promise<SentenciaD1[]> {
-  // «Sale de la caja» vale para las partes en efectivo (un cheque o una transferencia no salen del cajón).
-  const desdeCaja = p.desdeCaja && p.partes.some((x) => x.medio === 'efectivo')
-  const caja = desdeCaja ? await cajaAbierta(base) : null
-  if (desdeCaja && !caja) throw conflicto('caja_cerrada', 'La caja está cerrada: no puede salir el pago de ella. Desmarcá «sale de la caja» o pedí que la abran.')
+/** Todas las partes comparten registro y se guardan juntas; ninguna afecta la caja de ventas. */
+function sentenciasPago(base: BaseD1, p: {
+  compraId: string; proveedorId: string; diaPago: string; partes: PartePago[]; nota: string
+  usuarioId: string; fecha: string; dia: string
+}): SentenciaD1[] {
   const registro = nuevoId()
-  return p.partes.flatMap((x) => {
-    const id = nuevoId()
-    const cajaMovId = caja && x.medio === 'efectivo' ? nuevoId() : null
-    return [
-      // El retiro de la caja va antes porque el pago lo referencia; si una parte no pasa, el batch no guarda ninguna.
-      ...(cajaMovId ? [sentenciaMovimientoCaja(base, {
-        id: cajaMovId, cajaId: caja!.id, tipo: 'retiro', medio: x.medio, importe: x.importe, concepto: `Pago a ${p.proveedorNombre}`,
-        origen: 'proveedor', origenId: id, usuarioId: p.usuarioId, fecha: p.fecha, dia: p.dia,
-      })] : []),
-      sentencia(
-        base,
-        `INSERT INTO pagos_proveedor (id, compra_id, proveedor_id, dia_pago, importe, medio, banco, cheque_numero, registro, nota, usuario_id, fecha, dia, caja_movimiento_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        id, p.compraId, p.proveedorId, p.diaPago, x.importe, x.medio, x.banco, x.chequeNumero, registro, p.nota, p.usuarioId, p.fecha, p.dia, cajaMovId,
-      ),
-    ]
-  })
+  return p.partes.map((x) => sentencia(
+    base,
+    `INSERT INTO pagos_proveedor (id, compra_id, proveedor_id, dia_pago, importe, medio, banco, cheque_numero, registro, nota, usuario_id, fecha, dia)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    nuevoId(), p.compraId, p.proveedorId, p.diaPago, x.importe, x.medio, x.banco, x.chequeNumero, registro, p.nota, p.usuarioId, p.fecha, p.dia,
+  ))
 }
 
 const esPagoExcedido = (e: unknown) => e instanceof Error && e.message.includes('PAGO_EXCEDE_SALDO')
@@ -754,7 +736,7 @@ rutasCompras.post('/compras', requiere('compras.registrar'), async (c) => {
   const total = renglones.reduce((s, r) => s + r.subtotal, 0)
   if (total <= 0) throw invalido('El total de la compra tiene que ser mayor que cero.')
 
-  // La compra se carga siempre pendiente; el pago lo marcan después el supervisor o el administrador (Pendientes de pago).
+  // La compra se carga siempre pendiente; el pago lo registra después Administración (Pendientes de pago).
   if (!vacio(b.pago)) throw invalido('La compra se carga sin pago. El pago se marca después, en Pendientes de pago.')
 
   const id = nuevoId()
@@ -787,7 +769,6 @@ rutasCompras.post('/compras', requiere('compras.registrar'), async (c) => {
   try {
     await base.batch(sentencias)
   } catch (e) {
-    if (esCajaCerrada(e)) throw cajaCerradaError()
     if (esLoteProveedorRepetido(e)) throw loteProveedorRepetido()
     throw e
   }
@@ -811,22 +792,25 @@ rutasCompras.post('/compras/:id/pagos', requiere('compras.pagar', SOLO_PAGOS), a
   if (compra.saldo <= 0) throw conflicto('compra_pagada', 'Esa compra ya está pagada.')
   const { fecha, dia: hoy } = ahora()
   // Pago híbrido: `partes` con varias partes de distintos medios. Forma corta (un solo medio): `importe` y `medio`;
-  // «Pagar todo» manda `total: true` en lugar del importe.
+  // Por compatibilidad, la forma corta acepta `total: true` en lugar del importe.
   const partes = b.partes !== undefined
     ? partesPago(b.partes)
     : partesPago([{ medio: medio(b.medio), importe: b.total === true ? compra.saldo : importe(b.importe, 'el importe', 1), banco: b.banco, chequeNumero: b.chequeNumero }])
+  if (b.desdeCaja) throw invalido('El pago a proveedores no puede salir de una caja de ventas.')
+  if (partes.some((x) => !MEDIOS_PROVEEDOR.includes(x.medio))) {
+    throw invalido('Para pagar a proveedores usá efectivo o transferencia de la empresa.')
+  }
   const monto = partes.reduce((s, x) => s + x.importe, 0)
   if (monto > compra.saldo) {
     throw invalido(`Estás pagando ${guaranies(monto - compra.saldo)} de más: la deuda es de ${guaranies(compra.saldo)}.`)
   }
   const diaPago = diaHastaHoy(b.diaPago, 'La fecha del pago', hoy)
   try {
-    await base.batch(await sentenciasPago(base, {
-      compraId: compra.id, proveedorId: compra.proveedorId, proveedorNombre: compra.proveedorNombre, diaPago, partes,
-      nota: textoOpcional(b.nota, 'La nota', 300) ?? '', usuarioId: u.id, fecha, dia: hoy, desdeCaja: b.desdeCaja === true,
+    await base.batch(sentenciasPago(base, {
+      compraId: compra.id, proveedorId: compra.proveedorId, diaPago, partes,
+      nota: textoOpcional(b.nota, 'La nota', 300) ?? '', usuarioId: u.id, fecha, dia: hoy,
     }))
   } catch (e) {
-    if (esCajaCerrada(e)) throw cajaCerradaError()
     if (esPagoExcedido(e)) throw conflicto('pago_excede_saldo', 'Ese pago supera lo que falta pagar. Recargá la página: puede que otro pago se haya cargado recién.')
     throw e
   }
@@ -857,7 +841,7 @@ rutasCompras.post('/pagos-proveedor/:id/anular', requiere('compras.pagar', SOLO_
 
 // ---------- Anular una compra ----------
 
-rutasCompras.post('/compras/:id/anular', requiere('compras.pagar', 'Las compras las anulan el supervisor o el administrador.'), async (c) => {
+rutasCompras.post('/compras/:id/anular', requiere('compras.anular', 'Las compras las anulan el supervisor o el administrador.'), async (c) => {
   const u = c.get('usuario')
   const base = db(c)
   const b = await cuerpo(c)
@@ -898,13 +882,13 @@ rutasCompras.post('/compras/:id/anular', requiere('compras.pagar', 'Las compras 
 /** Días antes del vencimiento en que empieza el aviso. */
 export const DIAS_AVISO_VENCIMIENTO = 3
 
-/** Compras con saldo que vencen dentro de los próximos días o ya vencieron (para quien marca pagos). */
+/** Compras con saldo que vencen dentro de los próximos días o ya vencieron (para quienes consultan saldos). */
 export async function alertasCompras(base: BaseD1): Promise<Alerta[]> {
   const hoy = ahora().dia
-  const filas = await todas<{ proveedor: string; comprobante: string; vencimiento: string; saldo: number }>(
+  const filas = await todas<{ id: string; proveedor: string; comprobante: string; vencimiento: string; saldo: number }>(
     base,
     `SELECT * FROM (
-       SELECT p.nombre AS proveedor, c.comprobante, c.vencimiento, ${SQL_SALDO_COMPRA} AS saldo
+       SELECT c.id, p.nombre AS proveedor, c.comprobante, c.vencimiento, ${SQL_SALDO_COMPRA} AS saldo
          FROM compras c JOIN proveedores p ON p.id = c.proveedor_id
         WHERE c.anulada_en IS NULL AND c.vencimiento IS NOT NULL AND c.vencimiento <= ?
      ) WHERE saldo > 0 ORDER BY vencimiento, proveedor`,
@@ -917,7 +901,7 @@ export async function alertasCompras(base: BaseD1): Promise<Alerta[]> {
       tipo: vencida ? 'compra_vencida' as const : 'compra_por_vencer' as const,
       sector: null,
       texto: `Compra a ${f.proveedor}${f.comprobante ? ` (${f.comprobante})` : ''} ${cuando}: faltan ${guaranies(f.saldo)}.`,
-      enlace: '/compras',
+      enlace: `/compras?ver=pendientes&compra=${encodeURIComponent(f.id)}`,
     }
   })
 }
@@ -926,7 +910,13 @@ export async function alertasCompras(base: BaseD1): Promise<Alerta[]> {
 
 export async function reporteCompras(base: BaseD1, desde: string, hasta: string): Promise<ReporteCompras> {
   const hoy = ahora().dia
-  const compras = (await leerCompras(base, { desde, hasta })).filter((x) => x.estado !== 'anulada')
+  // Las sumas no dependen de la cantidad de comprobantes que se muestren en la lista.
+  const compras = await todas<{ proveedorId: string; proveedorNombre: string; cantidad: number; total: number; saldo: number }>(
+    base, `SELECT c.proveedor_id AS proveedorId, p.nombre AS proveedorNombre, COUNT(*) AS cantidad,
+                  SUM(c.total) AS total, SUM(${SQL_SALDO_COMPRA}) AS saldo
+             FROM compras c JOIN proveedores p ON p.id = c.proveedor_id
+            WHERE c.anulada_en IS NULL AND c.dia_compra BETWEEN ? AND ? GROUP BY c.proveedor_id, p.nombre`, desde, hasta,
+  )
   const pagos = (await leerPagos(base, 'WHERE g.dia_pago >= ? AND g.dia_pago <= ? AND g.anulado_en IS NULL AND c.anulada_en IS NULL', desde, hasta))
   const deudas = await todas<{ saldo: number; vencimiento: string | null }>(
     base, `SELECT ${SQL_SALDO_COMPRA} AS saldo, c.vencimiento FROM compras c WHERE c.anulada_en IS NULL`,
@@ -957,13 +947,12 @@ export async function reporteCompras(base: BaseD1, desde: string, hasta: string)
     .map((m) => ({ medio: m, importe: pagos.filter((g) => g.medio === m).reduce((s, g) => s + g.importe, 0) }))
     .filter((m) => m.importe > 0)
   const limite = sumarDias(hoy, 7)
-  const porVencer = (await leerCompras(base, { estados: ['pendiente', 'parcial'] }))
-    .filter((x) => x.vencimiento !== null && x.vencimiento <= limite)
+  const porVencer = (await leerCompras(base, { venceHasta: limite, estados: ['pendiente', 'parcial'] }))
     .sort((a, b) => a.vencimiento!.localeCompare(b.vencimiento!))
   return {
     desde,
     hasta,
-    cantidadCompras: compras.length,
+    cantidadCompras: compras.reduce((s, x) => s + x.cantidad, 0),
     totalComprado: compras.reduce((s, x) => s + x.total, 0),
     totalPagado: pagos.reduce((s, g) => s + g.importe, 0),
     pendientePeriodo: compras.reduce((s, x) => s + x.saldo, 0),

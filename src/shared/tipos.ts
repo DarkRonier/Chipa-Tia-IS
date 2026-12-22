@@ -384,8 +384,7 @@ export interface PaginaMovimientos {
   registros: Movimiento[]
   total: number
   paginas: number
-  salieron: number
-  entraron: number
+  porUnidad: { unidad: string; salieron: number; entraron: number }[]
 }
 
 export interface Movimiento {
@@ -393,6 +392,7 @@ export interface Movimiento {
   sector: SectorId
   productoId: string
   productoNombre: string
+  unidad: string
   lote: string | null
   tipo: TipoMovimiento
   cantidad: number
@@ -477,6 +477,12 @@ export interface Limpieza {
   anuladaEn: string | null
   anuladaPorNombre: string | null
   motivoAnulacion: string | null
+}
+
+export interface PaginaAuditoria {
+  total: number
+  paginas: number
+  registros: Auditoria[]
 }
 
 export interface Auditoria {
@@ -793,6 +799,8 @@ export const NOMBRE_IVA: Record<Iva, string> = { 10: 'IVA 10 %', 5: 'IVA 5 %', 0
 /** Medios de pago (pagos a proveedores, ventas y caja). */
 export type MedioPago = 'efectivo' | 'transferencia' | 'tarjeta' | 'qr' | 'cheque'
 export const MEDIOS_PAGO: MedioPago[] = ['efectivo', 'transferencia', 'tarjeta', 'qr', 'cheque']
+/** Solo para pagos nuevos. El historial conserva los medios originales. */
+export const MEDIOS_PROVEEDOR: readonly MedioPago[] = ['transferencia', 'efectivo']
 export const NOMBRE_MEDIO_PAGO: Record<MedioPago, string> = {
   efectivo: 'Efectivo',
   transferencia: 'Transferencia',
@@ -850,7 +858,7 @@ export interface Proveedor {
   telefono: string
   notas: string
   activo: boolean
-  /** Lo que se le debe (compras sin anular menos pagos sin anular). Solo para quien marca pagos; si no, null. */
+  /** Lo que se le debe (compras sin anular menos pagos sin anular). Solo para quien consulta saldos; si no, null. */
   saldo: number | null
 }
 
@@ -1178,6 +1186,7 @@ export interface Venta {
   id: string
   numero: number
   cajaId: string
+  cajaCerrada?: boolean
   clienteNombre: string
   clienteRuc: string
   clienteDireccion: string
@@ -1336,6 +1345,7 @@ export interface ResumenIE {
   ingresos: number
   egresos: number
   resultado: number
+  porDia: { dia: string; ingresos: number; egresos: number }[]
   porCategoria: { tipo: 'ingreso' | 'egreso'; categoria: string; importe: number }[]
   porMedio: { medio: MedioPago; ingresos: number; egresos: number }[]
   movimientos: MovimientoIE[]
@@ -1346,6 +1356,7 @@ export interface ReporteDetallado {
   hasta: string
   ventas: {
     cantidad: number
+    sinCobro: number
     bruto: number
     descuentos: number
     total: number
@@ -1353,11 +1364,11 @@ export interface ReporteDetallado {
     ticketPromedio: number
     porMedio: { medio: MedioPago; cantidad: number; importe: number }[]
     porDia: { dia: string; cantidad: number; importe: number }[]
-    porProducto: { productoId: string; nombre: string; cantidad: number; importe: number }[]
+    porProducto: { productoId: string; nombre: string; cantidad: number; pesoGramos: number | null; importe: number }[]
     facturas: number
   }
   cajas: Caja[]
-  diferenciasCaja: number
+  diferenciasCaja: number | null
   ie: Omit<ResumenIE, 'movimientos' | 'soloProveedores' | 'desde' | 'hasta'>
   sueldos: { pagados: number; pendientes: number; detalle: GastoFijoMes[] }
   gastosFijos: { pagados: number; pendientes: number }

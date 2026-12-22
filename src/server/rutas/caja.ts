@@ -25,7 +25,7 @@ import {
   type PuntoCaja, type PuntoVenta, type SectorId, type TipoPunto, type TalonarioId, type TotalesMedio, type UsoFactura, type UsosFactura, type Venta, type VentaItem,
 } from '../../shared/tipos'
 import { sentenciaAuditoria, sentenciaAuditoriaSi } from '../auditoria'
-import { ahora, ejecutar, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
+import { agruparPorId, ahora, ejecutar, nuevoId, sentencia, todas, todasPorTrozos, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1, UsuarioSesion, ValorSQL } from '../entorno'
 import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
 import { sqlMovimientoDelSector } from '../productosDelSector'
@@ -102,22 +102,9 @@ export function controlarCajaDelDia(caja: { dia: string }, para = 'vender hoy') 
 /** El punto de venta del pedido (?punto=<id>); ver `puntoDe`. */
 const puntoDelPedido = (c: Context<Entorno>) => puntoDe(c.env.DB, c.get('usuario'), c.req.query('punto'))
 
-/** La caja abierta de un punto (la del frente si no se dice), o null. Pagos a proveedores e I/E usan la del frente. */
-export async function cajaAbierta(db: BaseD1, punto: PuntoCaja = 'frente'): Promise<{ id: string; dia: string } | null> {
+/** Una apertura corresponde siempre a un punto de venta explícito. */
+export async function cajaAbierta(db: BaseD1, punto: PuntoCaja): Promise<{ id: string; dia: string } | null> {
   return una<{ id: string; dia: string }>(db, 'SELECT id, dia FROM cajas WHERE cerrada_en IS NULL AND punto = ? LIMIT 1', punto)
-}
-
-/** Movimiento de caja automático o manual (va en el mismo batch que lo que lo origina). */
-export function sentenciaMovimientoCaja(db: BaseD1, m: {
-  id: string; cajaId: string; tipo: 'ingreso' | 'retiro'; medio: MedioPago; importe: number; concepto: string
-  origen: 'manual' | 'ie' | 'proveedor'; origenId: string | null; usuarioId: string; fecha: string; dia: string
-}): SentenciaD1 {
-  return sentencia(
-    db,
-    `INSERT INTO caja_movimientos (id, caja_id, tipo, medio, importe, concepto, origen, origen_id, usuario_id, fecha, dia)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    m.id, m.cajaId, m.tipo, m.medio, m.importe, m.concepto, m.origen, m.origenId, m.usuarioId, m.fecha, m.dia,
-  )
 }
 
 /**
@@ -195,7 +182,7 @@ async function totalesDe(db: BaseD1, cajas: FilaCaja[]): Promise<Map<string, { t
 }
 
 export async function leerCajas(db: BaseD1, where = '', ...params: ValorSQL[]): Promise<Caja[]> {
-  const filas = await todas<FilaCaja>(db, `${SQL_CAJA} ${where} ORDER BY c.abierta_en DESC LIMIT 500`, ...params)
+  const filas = await todas<FilaCaja>(db, `${SQL_CAJA} ${where} ORDER BY c.abierta_en DESC, c.id`, ...params)
   const tot = await totalesDe(db, filas)
   return filas.map((f) => {
     const t = tot.get(f.id)!
@@ -734,6 +721,7 @@ interface FilaVenta {
   id: string
   numero: number
   caja_id: string
+  caja_cerrada: number
   cliente_nombre: string
   cliente_ruc: string
   cliente_direccion: string
@@ -754,7 +742,7 @@ interface FilaVenta {
   mesa: string | null
 }
 
-const SQL_VENTA = `SELECT v.id, v.numero, v.caja_id, v.cliente_nombre, v.cliente_ruc, v.cliente_direccion, v.subtotal, v.descuento, v.motivo_descuento, v.total, v.medio, v.recibido,
+const SQL_VENTA = `SELECT v.id, v.numero, v.caja_id, k.cerrada_en IS NOT NULL AS caja_cerrada, v.cliente_nombre, v.cliente_ruc, v.cliente_direccion, v.subtotal, v.descuento, v.motivo_descuento, v.total, v.medio, v.recibido,
     v.usuario_id, u.nombre AS usuario_nombre, k.punto, pv.nombre AS punto_nombre, v.fecha, v.dia, v.anulada_en, v.motivo_anulacion,
     (SELECT me.nombre FROM mesa_cuentas mc JOIN mesas me ON me.id = mc.mesa_id WHERE mc.venta_id = v.id) AS mesa
   FROM ventas v JOIN usuarios u ON u.id = v.usuario_id JOIN cajas k ON k.id = v.caja_id LEFT JOIN puntos_venta pv ON pv.id = k.punto`
@@ -762,7 +750,7 @@ const SQL_VENTA = `SELECT v.id, v.numero, v.caja_id, v.cliente_nombre, v.cliente
 export const numeroFactura = (prefijo: string, numero: number) => `${prefijo}-${String(numero).padStart(7, '0')}`
 
 export async function leerVentas(db: BaseD1, where = '', ...params: ValorSQL[]): Promise<Venta[]> {
-  const filas = await todas<FilaVenta>(db, `${SQL_VENTA} ${where} ORDER BY v.numero DESC LIMIT 2000`, ...params)
+  const filas = await todas<FilaVenta>(db, `${SQL_VENTA} ${where} ORDER BY v.numero DESC`, ...params)
   const ids = filas.map((f) => f.id)
   const [items, facturas, pagos] = await Promise.all([
     todasPorTrozos<{ venta_id: string; producto_id: string; nombre: string; cantidad: number; precio_unitario: number; subtotal: number; iva: Iva; codigo: string | null; peso_gramos: number | null; comensal: string }>(
@@ -774,12 +762,17 @@ export async function leerVentas(db: BaseD1, where = '', ...params: ValorSQL[]):
       db, ids, (m) => `SELECT venta_id, medio, importe * signo AS importe, banco, cheque_numero FROM venta_pagos WHERE venta_id IN (${m}) ORDER BY venta_id, orden`,
     ),
   ])
+  const porVenta = agruparPorId(items, (i) => i.venta_id)
+  const cobros = agruparPorId(pagos, (p) => p.venta_id)
+  const comprobantes = new Map(facturas.map((x) => [x.venta_id, x]))
   return filas.map((f) => {
-    const fac = facturas.find((x) => x.venta_id === f.id)
+    const fac = comprobantes.get(f.id)
+    const partes = cobros.get(f.id) ?? []
     return {
       id: f.id,
       numero: f.numero,
       cajaId: f.caja_id,
+      cajaCerrada: !!f.caja_cerrada,
       clienteNombre: f.cliente_nombre,
       clienteRuc: f.cliente_ruc,
       clienteDireccion: f.cliente_direccion,
@@ -788,12 +781,12 @@ export async function leerVentas(db: BaseD1, where = '', ...params: ValorSQL[]):
       motivoDescuento: f.motivo_descuento,
       total: f.total,
       medio: f.medio,
-      pagos: pagos.filter((x) => x.venta_id === f.id).map((x) => ({ medio: x.medio, importe: x.importe, banco: x.banco, chequeNumero: x.cheque_numero })),
+      pagos: partes.map((x) => ({ medio: x.medio, importe: x.importe, banco: x.banco, chequeNumero: x.cheque_numero })),
       recibido: f.recibido,
       // El efectivo neto es negativo cuando el cajón financió parte del vuelto.
       vuelto: f.recibido !== null
-        ? f.recibido - (pagos.some((x) => x.venta_id === f.id)
-          ? pagos.filter((x) => x.venta_id === f.id && x.medio === 'efectivo').reduce((s, x) => s + x.importe, 0)
+        ? f.recibido - (partes.length
+          ? partes.filter((x) => x.medio === 'efectivo').reduce((s, x) => s + x.importe, 0)
           : f.total)
         : null,
       usuarioId: f.usuario_id,
@@ -806,7 +799,7 @@ export async function leerVentas(db: BaseD1, where = '', ...params: ValorSQL[]):
       anuladaEn: f.anulada_en,
       motivoAnulacion: f.motivo_anulacion,
       mesa: f.mesa,
-      items: items.filter((i) => i.venta_id === f.id).map((i): VentaItem => ({
+      items: (porVenta.get(f.id) ?? []).map((i): VentaItem => ({
         productoId: i.producto_id, nombre: i.nombre, cantidad: i.cantidad, precioUnitario: i.precio_unitario, subtotal: i.subtotal, iva: i.iva, codigo: i.codigo ?? '',
         pesoGramos: i.peso_gramos, comensal: i.comensal,
       })),

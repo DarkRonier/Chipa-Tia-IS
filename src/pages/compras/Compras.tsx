@@ -40,13 +40,14 @@ export default function Compras() {
     return b ? resumenBorradorCompra(b) : null
   })
   const pestanas: [Pestana, string][] = [
-    ...(puede('compras.pagar') ? [['pendientes', 'Pendientes de pago'] as [Pestana, string]] : []),
+    ...(puede('reportes.compras') ? [['pendientes', 'Pendientes de pago'] as [Pestana, string]] : []),
     ['lista', 'Todas las compras'],
     ...(puede('reportes.compras') ? [['resumen', 'Resumen'] as [Pestana, string]] : []),
   ]
   const pedida = params.get('ver')
   const pestana = pestanas.find(([p]) => p === pedida)?.[0] ?? pestanas[0][0]
   const nueva = params.get('nueva')
+  const detalle = params.get('compra')
   // Se anuló una compra desde esta pantalla (evaluación ronda 4): el cartel de «Compra guardada» ya no vale.
   const anulada = params.get('anulada')
   // Viene de la cuenta de un proveedor: la lista arranca filtrada por él.
@@ -67,7 +68,7 @@ export default function Compras() {
       {nueva && !anulada && pestana !== 'resumen' && (
         <Aviso tipo="ok">
           Compra guardada: lo comprado ya suma al stock.
-          {pestana === 'pendientes' && ' Quedó pendiente de pago. Tocala para marcar el pago.'}
+          {pestana === 'pendientes' && ' Quedó pendiente de pago.'}
         </Aviso>
       )}
       {pestanas.length > 1 && <div className="segmentado" role="tablist">
@@ -81,6 +82,15 @@ export default function Compras() {
       {pestana === 'pendientes' && <ListaCompras soloPendientes abrir={nueva} proveedorInicial={proveedor} />}
       {pestana === 'lista' && <ListaCompras abrir={nueva} proveedorInicial={proveedor} />}
       {pestana === 'resumen' && <Resumen />}
+      {detalle && puede('reportes.compras') && (
+        <Modal titulo="Compra" ancho="grande" alCerrar={() => {
+          const q = new URLSearchParams(params)
+          q.delete('compra')
+          setParams(q, { replace: true })
+        }}>
+          <DetalleCompra key={detalle} id={detalle} conCabecera />
+        </Modal>
+      )}
     </>
   )
 }
@@ -279,7 +289,7 @@ export function NuevaCompra() {
     })
     if (r) {
       olvidarBorrador()
-      navegar(`/compras?ver=${puede('compras.pagar') ? 'pendientes' : 'lista'}&nueva=${r.id}`)
+      navegar(`/compras?ver=${puede('reportes.compras') ? 'pendientes' : 'lista'}&nueva=${r.id}`)
     }
   }
 
@@ -342,7 +352,7 @@ export function NuevaCompra() {
           <input value={comprobante} maxLength={60} onChange={(e) => setComprobante(e.target.value)} placeholder="001-001-0001234" />
         </label>
         <SelectorFecha titulo="Fecha de la compra" valor={diaCompra} hoy={hoy} maximo={vencimiento} elegir={setDiaCompra} obligatorio />
-        <SelectorFecha titulo={puede('compras.pagar') ? 'Vence el pago' : 'Vence la factura'} valor={vencimiento} hoy={hoy} minimo={diaCompra} elegir={setVencimiento} futuro opcional />
+        <SelectorFecha titulo={puede('reportes.compras') ? 'Vence el pago' : 'Vence la factura'} valor={vencimiento} hoy={hoy} minimo={diaCompra} elegir={setVencimiento} futuro opcional />
       </section>
       {puede('proveedores.gestionar') && !proveedores.cargando && !opcionesProveedor.length && (
         <p className="suave chico">Todavía no hay proveedores: la compra queda «Sin nombre», o crealos en <Link className="btn-discreto chico" to="/proveedores">Proveedores</Link>.</p>
@@ -484,7 +494,7 @@ export function NuevaCompra() {
 
 function ListaCompras({ soloPendientes = false, abrir = null, proveedorInicial = '' }: { soloPendientes?: boolean; abrir?: string | null; proveedorInicial?: string }) {
   const puede = usePuede()
-  const conPagos = puede('compras.pagar')
+  const conPagos = puede('reportes.compras')
   const hoy = diaPY()
   const sectores = useSectores()
   // Al volver de una carga, incluir también comprobantes de meses anteriores.
@@ -584,13 +594,16 @@ function ListaCompras({ soloPendientes = false, abrir = null, proveedorInicial =
   )
 }
 
-function DetalleCompra({ id }: { id: string }) {
+function DetalleCompra({ id, conCabecera = false }: { id: string; conCabecera?: boolean }) {
   const puede = usePuede()
   const c = useConsulta<CompraVisible>(`/compras/${id}`)
   return (
     <ConDatos consulta={c}>
       {(compra) => (
         <div className="detalle-compra">
+          {conCabecera && (
+            <p><strong>{compra.proveedorNombre}</strong> · {diaLegible(compra.diaCompra)}{compra.comprobante && ` · ${compra.comprobante}`} · {gs(compra.total)}</p>
+          )}
           <table className="tabla">
             <thead><tr><th>Detalle</th><th>Cant.</th><th>Precio</th><th>Subtotal</th></tr></thead>
             <tbody>
@@ -611,7 +624,7 @@ function DetalleCompra({ id }: { id: string }) {
           {compra.anuladaEn && (
             <Aviso>Anulada por {compra.anuladaPorNombre} el {fechaHoraPY(compra.anuladaEn)}: {compra.motivoAnulacion}</Aviso>
           )}
-          {puede('compras.pagar') && 'pagos' in compra && compra.pagos && <Pagos compra={compra} />}
+          {puede('reportes.compras') && 'pagos' in compra && compra.pagos && <Pagos compra={compra} />}
         </div>
       )}
     </ConDatos>
@@ -626,24 +639,21 @@ function agruparPagos(pagos: PagoProveedor[]): PagoProveedor[][] {
 }
 
 function Pagos({ compra }: { compra: Compra }) {
+  const puede = usePuede()
+  const puedePagar = puede('compras.pagar')
   const { pathname } = useLocation()
   const [, setParams] = useSearchParams()
   const hoy = diaPY()
-  const [partes, setPartes] = useState<ParteForm[]>(() => [parteNueva()])
+  const [partes, setPartes] = useState<ParteForm[]>(() => [parteNueva('transferencia')])
   const [diaPago, setDiaPago] = useState(hoy)
   const [nota, setNota] = useState('')
-  const [desdeCaja, setDesdeCaja] = useState(false)
   const [anulando, setAnulando] = useState<string | null>(null)
   const [motivo, setMotivo] = useState('')
-  const hayEfectivo = partes.some((x) => x.medio === 'efectivo')
-  const pagar = useAccion((todo: boolean) => {
-    const finales = importesFinales(partes, compra.saldo, 'compra')
-    // «Pagar todo» (un solo medio) manda `total: true`; si no, las partes, cada una con su medio e importe.
-    const cuerpo = todo ? { total: true, ...finales[0], importe: undefined } : { partes: finales }
-    return post<Compra>(`/compras/${compra.id}/pagos`, { ...cuerpo, diaPago, nota, desdeCaja: desdeCaja && hayEfectivo })
-  }, 'compra')
+  const importes = importesFinales(partes, compra.saldo, 'compra')
+  const monto = importes.reduce((s, x) => s + x.importe, 0)
+  const pagar = useAccion(() => post<Compra>(`/compras/${compra.id}/pagos`, { partes: importes, diaPago, nota }), 'compra')
   const problema = faltaEnPartes(partes, compra.saldo, 'compra')
-  const listo = () => { setPartes([parteNueva()]); setNota('') }
+  const listo = () => { setPartes([parteNueva('transferencia')]); setNota('') }
   const anular = useAccion((ruta: string) => post<Compra>(ruta, { motivo }), 'compra')
   const pagos = compra.pagos ?? []
 
@@ -686,7 +696,7 @@ function Pagos({ compra }: { compra: Compra }) {
                 </span>
                 {g.anulado
                   ? <span className="chico"> (anulado: {g.motivoAnulacion})</span>
-                  : anulando !== g.id && <BotonIcono icono="anular" texto={varias ? 'Anular esta parte del pago' : 'Anular este pago'} palabra="Anular" tono="peligro" onClick={() => { setAnulando(g.id); setMotivo('') }} />}
+                  : puedePagar && anulando !== g.id && <BotonIcono icono="anular" texto={varias ? 'Anular esta parte del pago' : 'Anular este pago'} palabra="Anular" tono="peligro" onClick={() => { setAnulando(g.id); setMotivo('') }} />}
                 {pedirMotivo(g.id, `/pagos-proveedor/${g.id}/anular`, varias ? 'Anular esta parte' : 'Anular este pago')}
               </li>
             )
@@ -705,36 +715,31 @@ function Pagos({ compra }: { compra: Compra }) {
         </ul>
       ) : <p className="suave chico">Todavía no tiene pagos.</p>}
       <p><strong>Pagado {gs(compra.pagado)}</strong> · Falta <strong>{gs(compra.saldo)}</strong></p>
-      {compra.estado !== 'anulada' && compra.saldo > 0 && (
+      {puedePagar && compra.estado !== 'anulada' && compra.saldo > 0 && (
         <div className="tarjeta">
           <PartesPago partes={partes} onChange={setPartes} objetivo={compra.saldo} modo="compra" />
           <div className="filtros pago-datos">
             <SelectorFecha titulo="Fecha del pago" valor={diaPago} hoy={hoy} elegir={setDiaPago} obligatorio />
             <label className="campo"><span>Nota (opcional)</span><input value={nota} maxLength={300} onChange={(e) => setNota(e.target.value)} /></label>
-            {hayEfectivo && (
-              <label className="check">
-                <input type="checkbox" checked={desdeCaja} onChange={(e) => setDesdeCaja(e.target.checked)} />
-                <span>{partes.length > 1 ? 'El efectivo sale de la caja abierta' : 'Sale de la caja abierta'}</span>
-              </label>
-            )}
+            <p className="suave chico">Usá una transferencia de la empresa o efectivo ya entregado a Administración. No se descuenta de la caja de ventas.</p>
           </div>
           {problema && partes.every((x) => x.importe > 0) && <p className="chico diferencia-negativa">{problema}</p>}
           <div className="fila-acciones">
             <button type="button" className="btn-primario" disabled={pagar.enviando || problema !== null}
-              onClick={() => void pagar.ejecutar(false).then((r) => r && listo())}>
-              {partes.length > 1 ? `Registrar pago de ${gs(importesFinales(partes, compra.saldo, 'compra').reduce((s, x) => s + x.importe, 0))}` : 'Registrar pago'}
+              onClick={() => void pagar.ejecutar().then((r) => r && listo())}>
+              {monto > 0 ? `Registrar pago de ${gs(monto)}` : 'Registrar pago'}
             </button>
-            {partes.length === 1 && (
-              <button type="button" className="btn-secundario" disabled={pagar.enviando || (partes[0].medio === 'cheque' && !partes[0].banco.trim())}
-                onClick={() => void pagar.ejecutar(true).then((r) => r && listo())}>
-                Pagar todo ({gs(compra.saldo)})
+            {partes.length === 1 && partes[0].importe === 0 && (
+              <button type="button" className="btn-secundario" disabled={pagar.enviando}
+                onClick={() => setPartes([{ ...partes[0], importe: compra.saldo }])}>
+                Completar saldo ({gs(compra.saldo)})
               </button>
             )}
           </div>
         </div>
       )}
       <Aviso>{pagar.error ?? anular.error}</Aviso>
-      {compra.estado !== 'anulada' && compra.pagado === 0 && (
+      {puede('compras.anular') && compra.estado !== 'anulada' && compra.pagado === 0 && (
         <>
           {anulando !== 'compra' && <div className="fila-acciones"><BotonIcono icono="anular" texto="Anular la compra" palabra="Anular la compra" tono="peligro" onClick={() => { setAnulando('compra'); setMotivo('') }} /></div>}
           {pedirMotivo('compra', `/compras/${compra.id}/anular`, 'Anular la compra y descontar el stock')}
@@ -784,7 +789,7 @@ function Proveedores() {
   const [ventana, setVentana] = useState<VentanaProveedor | null>(null)
   const [ok, setOk] = useState<string | null>(null)
   const [busca, setBusca] = useState('')
-  const conCuenta = puede('compras.pagar')
+  const conCuenta = puede('reportes.compras')
   const abrir = (v: VentanaProveedor) => { setOk(null); setVentana(v) }
   const listo = (texto: string) => { setVentana(null); setOk(texto) }
   return (
@@ -944,7 +949,7 @@ export function PaginaCuentaProveedor() {
             </div>
             {k.saldo > 0 && (
               <div className="prov-pagar">
-                <Link to={`/compras?ver=pendientes&proveedor=${id}`} className="btn-primario btn-accion">Pagar sus compras pendientes</Link>
+                <Link to={`/compras?ver=pendientes&proveedor=${id}`} className="btn-primario btn-accion">Ver compras pendientes</Link>
               </div>
             )}
             <h2>Movimientos</h2>
@@ -976,7 +981,7 @@ export function PaginaCuentaProveedor() {
           </>
         )}
       </ConDatos>
-      {compra && <Modal titulo="Compra" ancho="grande" alCerrar={() => setCompra(null)}><DetalleCompra id={compra} /></Modal>}
+      {compra && <Modal titulo="Compra" ancho="grande" alCerrar={() => setCompra(null)}><DetalleCompra id={compra} conCabecera /></Modal>}
     </>
   )
 }
@@ -1028,7 +1033,10 @@ function Resumen() {
                 <h2>Por vencer o vencidas</h2>
                 <ul className="lista-pagos">
                   {d.porVencer.map((c) => (
-                    <li key={c.id}>{diaLegible(c.vencimiento!)} · {c.proveedorNombre}{c.comprobante && ` (${c.comprobante})`} · falta <strong>{gs(c.saldo)}</strong> <EtiquetaEstado c={c} /></li>
+                    <li key={c.id}>
+                      <Link to={`/compras?ver=resumen&compra=${encodeURIComponent(c.id)}`}>{diaLegible(c.vencimiento!)} · {c.proveedorNombre}{c.comprobante && ` (${c.comprobante})`}</Link>
+                      {' · '}falta <strong>{gs(c.saldo)}</strong> <EtiquetaEstado c={c} />
+                    </li>
                   ))}
                 </ul>
               </>

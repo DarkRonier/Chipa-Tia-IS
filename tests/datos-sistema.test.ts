@@ -5,6 +5,25 @@ import { cargarHistorialDemo } from '../src/demo/historial'
 import type { Copia, Exportacion } from '../src/shared/tipos'
 import { nuevaPrueba } from './ayuda'
 
+it('el registro pagina más de 500 cambios después de filtrar por el día de Paraguay', async () => {
+  const { entrar, pedir, d1 } = await nuevaPrueba()
+  const admin = await entrar('admin')
+  const supervisor = await entrar('supervisor')
+  d1.db.run(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<803)
+    INSERT INTO auditoria (id, tabla, registro_id, accion, usuario_id, fecha)
+    SELECT 'audit-'||i, 'muestra', 'r', 'crear', 'usr-admin',
+      CASE WHEN i=1 THEN '2026-12-21T02:59:59.999Z' WHEN i=2 THEN '2026-12-21T03:00:00.000Z'
+           WHEN i<=502 THEN '2026-12-22T02:59:59.999Z' ELSE '2026-12-22T03:00:00.000Z' END FROM n`)
+  const ruta = '/auditoria?tabla=muestra&desde=2026-12-21&hasta=2026-12-21&pagina='
+  expect((await pedir(supervisor, 'GET', ruta + '1')).status).toBe(403)
+  expect((await pedir(admin, 'GET', ruta + '0')).status).toBe(400)
+  const ultima = await pedir(admin, 'GET', ruta + '11')
+  expect(ultima.body).toMatchObject({ total: 501, paginas: 11, registros: [{ id: 'audit-2' }] })
+  const primera = await pedir(admin, 'GET', ruta + '1')
+  expect(primera.body.registros).toHaveLength(50)
+  expect(primera.body.registros.every((f: { fecha: string }) => f.fecha === '2026-12-22T02:59:59.999Z')).toBe(true)
+})
+
 it('la exportación y el respaldo descargado contienen datos de negocio sin credenciales ni fotos', async () => {
   const { entrar, pedir, sql } = await nuevaPrueba()
   const admin = await entrar('admin')

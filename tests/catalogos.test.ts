@@ -40,6 +40,11 @@ describe('catálogos', () => {
     const producto = { sector: 'cocina', nombre: 'Cocido frío' }
     const conPrecio = await p.pedir(supervisor, 'POST', '/productos', { ...producto, precioVenta: 5000 })
     expect(conPrecio.status).toBe(403)
+    expect((await p.pedir(supervisor, 'POST', '/productos', { ...producto, iva: 5 })).status).toBe(403)
+    expect((await p.pedir(supervisor, 'POST', '/productos', { ...producto, iva: 0 })).status).toBe(403)
+    const insumo = { sector: 'cocina', tipo: 'materia_prima', nombre: 'Té negro', iva: 10 }
+    expect(ok(await p.pedir<Producto>(supervisor, 'POST', '/productos', insumo)).iva).toBe(10)
+    expect(ok(await p.pedir<Producto>(admin, 'POST', '/productos', { ...producto, nombre: 'Té frío', iva: 5 })).iva).toBe(5)
     const alta = await p.pedir<Producto>(supervisor, 'POST', '/productos', producto)
     expect(alta.body).toMatchObject({ ...producto, categoriaId: 'cat-otros', precioVenta: null, precioComedor: null, iva: 10 })
 
@@ -62,6 +67,25 @@ describe('catálogos', () => {
     expect(repetido).toMatchObject({ status: 409, body: { error: { codigo: 'codigo_producto_repetido' } } })
     await expect(p.sql('UPDATE productos SET codigo = ? WHERE id = ?', '00AB12', 'prod-chiperia-01'))
       .rejects.toThrow(/CODIGO_PRODUCTO_REPETIDO/)
+  })
+
+  it('solo administración puede activar, desactivar y cambiar el control de stock de un producto', async () => {
+    const { entrar, pedir } = await nuevaPrueba()
+    const supervisor = await entrar('supervisor')
+    const admin = await entrar('admin')
+    const datos = { sector: 'cocina', nombre: 'Ensalada por kilo' }
+    expect((await pedir(supervisor, 'POST', '/productos', { ...datos, sinStock: true })).status).toBe(403)
+    const p = ok(await pedir<Producto>(supervisor, 'POST', '/productos', { ...datos, sinStock: false }))
+    const ruta = `/productos/${p.id}`
+    expect((await pedir(supervisor, 'PATCH', ruta, { activo: false })).status).toBe(403)
+    expect((await pedir(supervisor, 'PATCH', ruta, { sinStock: true })).status).toBe(403)
+    ok(await pedir(admin, 'PATCH', ruta, { activo: false, sinStock: true }))
+    expect((await pedir(supervisor, 'PATCH', ruta, { activo: true })).status).toBe(403)
+    expect((await pedir(supervisor, 'PATCH', ruta, { sinStock: false })).status).toBe(403)
+    expect(ok(await pedir<Producto>(supervisor, 'PATCH', ruta, { codigo: 'ENS-KG' })))
+      .toMatchObject({ codigo: 'ENS-KG', activo: false, sinStock: true })
+    expect(ok(await pedir<Producto>(admin, 'PATCH', ruta, { activo: true, sinStock: false })))
+      .toMatchObject({ activo: true, sinStock: false })
   })
 
   it('dev da de alta y baja máquinas; administración ajusta el rango y solo puede reutilizar números libres', async () => {

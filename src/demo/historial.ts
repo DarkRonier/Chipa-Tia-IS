@@ -275,8 +275,8 @@ export async function cargarHistorialDemo(d1: D1SqlJs): Promise<void> {
     proveedorId: null, items: [{ productoId: deCompra.get('Carne fileteada'), cantidad: 15, precioUnitario: 38_000 }],
   })
   // La harina ya se pagó; el queso, la mitad; las bebidas siguen pendientes.
-  if (compraHarina) await el(sumarDias(inicio, 5), 11, () => pedir(t.supervisor, 'POST', `/compras/${compraHarina.id}/pagos`, { total: true, medio: 'transferencia', diaPago: sumarDias(inicio, 5) }))
-  if (compraQueso) await el(sumarDias(inicio, 10), 11, () => pedir(t.supervisor, 'POST', `/compras/${compraQueso.id}/pagos`, { importe: 1_920_000, medio: 'efectivo', diaPago: sumarDias(inicio, 10) }))
+  if (compraHarina) await el(sumarDias(inicio, 5), 11, () => pedir(t.admin, 'POST', `/compras/${compraHarina.id}/pagos`, { total: true, medio: 'transferencia', diaPago: sumarDias(inicio, 5) }))
+  if (compraQueso) await el(sumarDias(inicio, 10), 11, () => pedir(t.admin, 'POST', `/compras/${compraQueso.id}/pagos`, { importe: 1_920_000, medio: 'efectivo', diaPago: sumarDias(inicio, 10) }))
   // Una leche comprada sin proveedor (VAR) y un queso que salió malo: el administrador lo bloquea (E07).
   await compra(t.supervisor, sumarDias(hoy, -2), 6.5, {
     proveedorId: null, items: [{ productoId: deCompra.get('Leche entera 1 L'), cantidad: 24, precioUnitario: 6_500 }],

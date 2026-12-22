@@ -73,7 +73,7 @@ export function TablaMovimientos({ movimientos }: { movimientos: Movimiento[] })
                 </>
               )}
             </td>
-            <td className={`num stk-cant ${m.cantidad < 0 ? 'stk-resta' : 'stk-suma'}`}>{conSigno(m.cantidad)}</td>
+            <td className={`num stk-cant ${m.cantidad < 0 ? 'stk-resta' : 'stk-suma'}`}>{conSigno(m.cantidad)} {m.unidad}</td>
           </tr>
         ))}
       </tbody>
@@ -180,14 +180,18 @@ function Pantalla({ hoy }: { hoy: string }) {
         <p className="error" role="alert">La fecha desde no puede ser posterior a la fecha hasta.</p>
       ) : (
         <ConDatos consulta={movimientos}>
-          {({ registros, total, paginas, salieron, entraron }) => {
+          {({ registros, total, paginas, porUnidad }) => {
             if (total === 0) return <p className="suave">{hayFiltros ? 'No hay movimientos con esos filtros.' : 'Todavía no hay salidas registradas.'}</p>
             return (
               <>
                 <p className="suave stk-resumen" role="status">
                   {total === 1 ? '1 movimiento' : `${cifra(total)} movimientos`}
-                  {salieron > 0 && <> · salieron <strong>{cifra(salieron)}</strong></>}
-                  {entraron > 0 && <> · entraron <strong>{cifra(entraron)}</strong></>}
+                  {porUnidad.map(({ unidad, salieron, entraron }) => (
+                    <span key={unidad}>
+                      {salieron > 0 && <> · salieron <strong>{cifra(salieron)} {unidad}</strong></>}
+                      {entraron > 0 && <> · entraron <strong>{cifra(entraron)} {unidad}</strong></>}
+                    </span>
+                  ))}
                 </p>
                 <Paginacion actual={pagina} paginas={paginas} ir={setPagina} />
                 <TablaMovimientos movimientos={registros} />
