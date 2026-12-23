@@ -89,7 +89,7 @@ function controlarProductos(items: ItemPedido[], productos: Map<string, FilaProd
     if (!p) throw invalido('Uno de los productos no existe. Recargá la página y probá de nuevo.')
     if (p.sector !== sector) throw invalido(`${p.nombre} no es un producto de este sector.`)
     if (!p.activo && !yaEstaban.has(p.id)) throw invalido(`${p.nombre} está desactivado y no se puede cargar.`)
-    if (p.tipo !== 'elaborado' && !yaEstaban.has(p.id)) throw invalido(`${p.nombre} no se produce: es de compra.`)
+    if (p.tipo === 'insumo_interno' || (p.tipo !== 'elaborado' && !yaEstaban.has(p.id))) throw invalido(`${p.nombre} no se produce: es de compra.`)
   }
 }
 

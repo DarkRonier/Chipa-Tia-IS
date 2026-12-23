@@ -16,6 +16,7 @@ export interface PedidoReporte {
   hasta: string
   /** null = todos los sectores. */
   sector: SectorId | null
+  incluirCompras?: boolean
 }
 
 /** Filtro de período y sector sobre una tabla con columnas `dia` y `sector`. */
@@ -36,7 +37,7 @@ export async function armarReporte(db: BaseD1, p: PedidoReporte): Promise<Report
   const soloSector = p.sector ? 'WHERE m.sector = ?' : ''
   const conLotes = !p.sector || SECTORES_CON_LOTES.includes(p.sector)
 
-  const [produccion, cargas, stock, envios, salidas, limpiezas, lotesChipa, lecturas, incidencias] = await Promise.all([
+  const [produccion, cargas, stock, envios, salidas, limpiezas, lotesChipa, lecturas, incidencias, productosAComprar] = await Promise.all([
     todas<{ sector: SectorId; producto_id: string; nombre: string; cocinado: number; guardado: number }>(
       db,
       `SELECT p.sector, i.producto_id, pr.nombre, SUM(i.cocinado) AS cocinado, SUM(i.guardado) AS guardado
@@ -114,6 +115,18 @@ export async function armarReporte(db: BaseD1, p: PedidoReporte): Promise<Report
     leerLecturas(db, { sector: p.sector, desde: p.desde, hasta: p.hasta, paraReporte: true }),
     // I3: las fallas e incidencias que reporta el supervisor (o el sector): las del período y las de antes sin resolver.
     leerIncidencias(db, { sector: p.sector, hasta: p.hasta }).then((xs) => xs.filter((i) => i.dia >= p.desde || !i.resueltaEn)),
+    // Saldo histórico de todo el libro, no el stock actual ni solo los movimientos del día.
+    p.incluirCompras ? todas<NonNullable<Reporte['productosAComprar']>[number]>(db,
+      `SELECT pr.id AS productoId, pr.nombre AS productoNombre, pr.unidad, pr.cantidad_alerta AS cantidadAlerta,
+              ROUND(COALESCE(SUM(m.cantidad), 0), 3) AS saldo
+         FROM productos pr
+         LEFT JOIN movimientos m ON m.producto_id = pr.id AND m.dia <= ?
+        WHERE pr.activo = 1 AND pr.sin_stock = 0 AND pr.cantidad_alerta > 0 ${p.sector ? 'AND pr.sector = ?' : ''}
+        GROUP BY pr.id
+       HAVING saldo < pr.cantidad_alerta
+        ORDER BY pr.nombre, pr.id`,
+      p.hasta, ...(p.sector ? [p.sector] : []),
+    ) : undefined,
   ])
 
   const fueraDeRango = lecturas.filter((l) => l.fueraDeRango)
@@ -127,6 +140,7 @@ export async function armarReporte(db: BaseD1, p: PedidoReporte): Promise<Report
       sector: f.sector, productoId: f.producto_id, productoNombre: f.nombre, cocinado: f.cocinado, guardado: f.guardado,
     })),
     stock: juntarStock(stock),
+    productosAComprar,
     depositos: await leerDepositos(db, true),
     envios: envios.map((f) => ({
       sucursalId: f.sucursal_id, sucursalNombre: f.sucursal_nombre, productoNombre: f.producto_nombre, sector: f.sector, cantidad: f.cantidad,

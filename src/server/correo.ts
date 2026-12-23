@@ -99,6 +99,11 @@ export function htmlResumen(o: {
     .map((i) => `<tr>${celdaCifra(cifras[i])}${celdaCifra(cifras[i + 1])}</tr>`).join('')}</table>`)
 
   // Alertas primero: es lo que hay que mirar.
+  if (r.productosAComprar?.length) {
+    partes.push(titulo('Comprar los siguientes productos', true))
+    partes.push(tabla([['Producto', 'left'], ['Saldo al cierre', 'right'], ['Alerta', 'right']],
+      r.productosAComprar.map((p) => [esc(p.productoNombre), esc(cantidadConUnidad(p.saldo, p.unidad)), esc(cantidadConUnidad(p.cantidadAlerta, p.unidad))])))
+  }
   if (o.alertas?.length) {
     partes.push(titulo('Avisos', true))
     partes.push(tabla([['Sector', 'left'], ['Aviso', 'left']],
@@ -204,7 +209,7 @@ export async function prepararResumen(env: Env, periodo: PeriodoResumen, hoy: st
   const { desde, hasta } = periodo === 'hoy' ? { desde: hoy, hasta: hoy } : rangoResumen(periodo, hoy)
   const [config, reporte, sectores, alertas] = await Promise.all([
     leerConfiguracion(env.DB),
-    armarReporte(env.DB, { desde, hasta, sector: null }),
+    armarReporte(env.DB, { desde, hasta, sector: null, incluirCompras: periodo === 'diario' }),
     todas<{ id: string; nombre: string }>(env.DB, 'SELECT id, nombre FROM sectores ORDER BY orden'),
     alertasYa ?? todasLasAlertas(env.DB, null),
   ])

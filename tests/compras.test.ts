@@ -2,6 +2,28 @@ import { expect, it } from 'vitest'
 import type { ProductoCompra, StockFila } from '../src/shared/tipos'
 import { aLaVez, nuevaPrueba } from './ayuda'
 
+it('los cuatro sectores reciben cualquier categoría por defecto, sin habilitar a los vendedores', async () => {
+  const p = await nuevaPrueba()
+  const admin = await p.entrar('admin')
+  const sectores = ['chiperia', 'chipitas', 'panaderia', 'cocina']
+  const categorias = await p.pedir<{ sectores: string[] }[]>(admin, 'GET', '/categorias')
+  expect(categorias.body.length).toBeGreaterThan(0)
+  for (const c of categorias.body) expect([...c.sectores].sort()).toEqual([...sectores].sort())
+  const nueva = await p.pedir(admin, 'POST', '/categorias', { nombre: 'Artículos de proveedor' })
+  expect(nueva.body.sectores).toEqual(expect.arrayContaining(sectores))
+  const producto = await p.pedir(admin, 'POST', '/productos', {
+    nombre: 'Galleta de prueba', sector: 'chiperia', tipo: 'reventa', categoriaId: nueva.body.id,
+  })
+  expect(producto.status).toBe(200)
+  for (const usuario of ['chiperia', 'sticks', 'panaderia', 'cocina']) {
+    const token = await p.entrar(usuario)
+    const items = [{ productoId: producto.body.id, cantidad: 1, precioUnitario: 2000 }]
+    expect((await p.pedir(token, 'GET', '/compras/productos')).body).toContainEqual(expect.objectContaining({ id: producto.body.id }))
+    expect((await p.pedir(token, 'POST', '/compras', { items })).status).toBe(200)
+  }
+  expect((await p.pedir(await p.entrar('cajero'), 'GET', '/compras/productos')).status).toBe(403)
+})
+
 async function conBebida() {
   const p = await nuevaPrueba()
   const admin = await p.entrar('admin')

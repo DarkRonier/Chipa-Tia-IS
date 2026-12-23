@@ -462,6 +462,7 @@ export interface FilaProductoVenta {
   sector: SectorId
   sector_nombre: string
   precio_venta: number | null
+  precio_mayorista: number | null
   iva: Iva
   activo: number
   con_lotes: number
@@ -487,7 +488,7 @@ const depositoDeVenta = (tipo: TipoPunto) =>
 // comedor (todas las cajas del comedor cobran lo mismo); sin precio, ese tipo de caja no lo vende. Acá `precio_venta` es
 // siempre el precio de la caja que pregunta. Las del frente no venden lo que se cobra por kilo (es del comedor).
 const columnaPrecio = (tipo: TipoPunto) => (tipo === 'comedor' ? 'p.precio_comedor' : 'p.precio_venta')
-const sqlProductoVenta = (tipo: TipoPunto) => `SELECT p.id, p.codigo, p.nombre, p.sector, s.nombre AS sector_nombre, ${columnaPrecio(tipo)} AS precio_venta, p.iva, p.activo, s.con_lotes, p.sin_stock, p.por_kilo,
+const sqlProductoVenta = (tipo: TipoPunto) => `SELECT p.id, p.codigo, p.nombre, p.sector, s.nombre AS sector_nombre, ${columnaPrecio(tipo)} AS precio_venta, p.precio_mayorista, p.iva, p.activo, s.con_lotes, p.sin_stock, p.por_kilo,
     ${depositoDeVenta(tipo)} AS deposito_id,
     ${tipo === 'comedor' ? '1' : 'p.por_kilo = 0'} AS en_esta_caja,
     p.categoria_id, p.imagen_clave, (SELECT nombre FROM categorias WHERE id = p.categoria_id) AS categoria,
@@ -671,6 +672,7 @@ const documentoVenta = "replace(replace(replace(v.cliente_ruc, '-', ''), '.', ''
 rutasCaja.post('/ventas/clientes/nuevo', requiere('ventas.registrar'), async (c) => {
   const punto = await puntoClientes(c)
   const b = await cuerpo(c)
+  if ('mayorista' in b) throw prohibido('La tarifa la asigna Administración.')
   const nombre = texto(b.nombre, 'el nombre', { max: 120 })
   const ruc = texto(b.ruc, 'el RUC o CI', { max: 30 })
   const documento = ruc.replace(/[. -]/g, '')
@@ -691,6 +693,27 @@ rutasCaja.post('/ventas/clientes/nuevo', requiere('ventas.registrar'), async (c)
 // POST para no dejar documentos en la URL. SQLite solo pasa a minúsculas las letras ASCII.
 const nombreBuscable = [...'áéíóúüñÁÉÍÓÚÜÑ'].reduce((sql, letra) =>
   `replace(${sql}, '${letra}', '${letra.normalize('NFD')[0]}')`, 'nombre')
+
+// Padrón global: el documento es único incluso entre puntos. No exponer la marca en la búsqueda del vendedor.
+rutasCaja.post('/clientes/buscar', requiere('clientes.mayorista'), async (c) => {
+  const buscar = texto((await cuerpo(c)).buscar, 'la búsqueda', { max: 150 })
+    .normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[.\-]/g, '')
+  if (buscar.length < 2) return c.json([])
+  const filas = await todas<{ nombre: string; ruc: string; mayorista: number }>(c.env.DB, `
+    SELECT nombre, ruc, mayorista FROM clientes
+    WHERE instr(lower(${nombreBuscable}), ?) OR instr(documento, ?)
+    ORDER BY nombre, documento LIMIT 25`, buscar, buscar.replace(/ /g, '') || '-')
+  return c.json(filas.map((f) => ({ ...f, mayorista: !!f.mayorista })))
+})
+
+rutasCaja.patch('/clientes/mayorista', requiere('clientes.mayorista'), async (c) => {
+  const b = await cuerpo(c)
+  const documento = texto(b.ruc, 'el RUC o CI', { max: 30 }).replace(/[. -]/g, '')
+  if (typeof b.mayorista !== 'boolean') throw invalido('Indicá si el cliente es mayorista.')
+  const cambio = await ejecutar(c.env.DB, 'UPDATE clientes SET mayorista = ? WHERE documento = ?', Number(b.mayorista), documento)
+  if (!cambio.meta.changes) throw noEncontrado('No se encontró ese cliente.')
+  return c.json({ mayorista: b.mayorista })
+})
 
 rutasCaja.post('/ventas/clientes', requiere('ventas.registrar'), async (c) => {
   const punto = await puntoClientes(c)
@@ -881,13 +904,13 @@ const puedeAnular: MiddlewareHandler<Entorno> = async (c, next) => {
 
 rutasCaja.get('/ventas/:id', verVentas, async (c) => c.json<Venta>(await unaVenta(c.env.DB, c.req.param('id'))))
 
-rutasCaja.post('/ventas', requiere('ventas.registrar'), async (c) => {
-  const db = c.env.DB
-  const u = c.get('usuario')
-  const b = await cuerpo(c)
-  const punto = await puntoDelPedido(c)
-  const caja = await cajaAbiertaObligatoria(db, punto)
-  controlarCajaDelDia(caja)
+// La cotización y el cobro consultan el padrón independientemente. No se acepta una tarifa del navegador.
+async function cotizarVenta(db: BaseD1, punto: PuntoVenta, b: Record<string, unknown>) {
+  const cliente = leerCliente(b)
+  const documento = cliente.ruc.replace(/[. -]/g, '')
+  const mayorista = documento && documento !== '1' && await una<{ nombre: string }>(db,
+    'SELECT nombre FROM clientes WHERE documento = ? AND punto = ? AND mayorista = 1', documento, punto.id)
+  if (mayorista && mayorista.nombre !== cliente.nombre) throw invalido('El nombre no coincide con el documento. Volvé a seleccionar al cliente.')
   if (!Array.isArray(b.items) || b.items.length === 0) throw invalido('Agregá al menos un producto a la venta.')
   if (b.items.length > MAX_RENGLONES) throw invalido('Son demasiados productos en una sola venta.')
   const crudos = (b.items as unknown[]).map((x) => (x && typeof x === 'object' ? x : {}) as Record<string, unknown>)
@@ -898,22 +921,45 @@ rutasCaja.post('/ventas', requiere('ventas.registrar'), async (c) => {
     const p = productos.get(ids[i])
     if (!p) throw invalido('Ese producto no existe. Recargá la página y probá de nuevo.')
     controlarVendible(p, punto.tipo)
+    const precioUnitario = mayorista ? p.precio_mayorista : p.precio_venta
+    if (precioUnitario === null) throw invalido(`Falta definir el precio de «${p.nombre}» para este cliente. Consultá con Administración.`)
     if (p.por_kilo) {
       const gramos = pesoPlato(x.pesoGramos)
-      return { p, cantidad: 1, precioUnitario: p.precio_venta!, subtotal: montoPlato(gramos, p.precio_venta!), pesoGramos: gramos, comensal: '' }
+      return { p, cantidad: 1, precioUnitario, subtotal: montoPlato(gramos, precioUnitario), pesoGramos: gramos, comensal: '' }
     }
     if (!vacio(x.pesoGramos)) throw invalido(`${p.nombre} se vende por unidad, no por peso.`)
     const n = x.cantidad
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 100_000) throw invalido(`La cantidad de ${p.nombre} tiene que ser un número entero mayor que cero.`)
-    return { p, cantidad: n, precioUnitario: p.precio_venta!, subtotal: n * p.precio_venta!, pesoGramos: null, comensal: '' }
+    return { p, cantidad: n, precioUnitario, subtotal: n * precioUnitario, pesoGramos: null, comensal: '' }
   })
   const subtotal = lineas.reduce((s, l) => s + l.subtotal, 0)
+  return { cliente, lineas, subtotal }
+}
+
+rutasCaja.post('/ventas/cotizar', requiere('ventas.registrar'), async (c) => {
+  const punto = await puntoDelPedido(c)
+  if (!punto.activo) throw prohibido('Solo para cajas activas.')
+  const { subtotal } = await cotizarVenta(c.env.DB, punto, await cuerpo(c))
+  return c.json({ subtotal })
+})
+
+rutasCaja.post('/ventas', requiere('ventas.registrar'), async (c) => {
+  const db = c.env.DB
+  const u = c.get('usuario')
+  const b = await cuerpo(c)
+  const punto = await puntoDelPedido(c)
+  const caja = await cajaAbiertaObligatoria(db, punto)
+  controlarCajaDelDia(caja)
+  const { cliente, lineas, subtotal } = await cotizarVenta(db, punto, b)
+  if (b.subtotalEsperado !== undefined && b.subtotalEsperado !== subtotal) {
+    throw conflicto('precio_modificado', 'Cambió el importe. Volvé a la venta y abrí Facturación de nuevo.')
+  }
   const { descuento, motivoDescuento, total } = leerDescuento(b, subtotal)
   const { partes, medio, recibido } = leerCobro(b, total)
   const id = nuevoId()
   const { fecha, dia } = ahora()
   const sentencias = await sentenciasVenta(db, {
-    id, cajaId: caja.id, usuarioId: u.id, fecha, dia, lineas, descuento, motivoDescuento, partes, medio, recibido, cliente: leerCliente(b),
+    id, cajaId: caja.id, usuarioId: u.id, fecha, dia, lineas, descuento, motivoDescuento, partes, medio, recibido, cliente,
   })
   try {
     await db.batch(sentencias)
@@ -1168,7 +1214,7 @@ rutasCaja.put('/factura/usos', requiere('facturas.configurar', 'Qué talonario u
  * imprimen y se usan distintos talonarios), así que no frena por vencimiento ni por hojas. Dos a la vez: la segunda
  * toma el número siguiente.
  */
-async function emitirFactura(db: BaseD1, config: ConfigFactura, de: { ventaId: string } | { envioId: string }, usuarioId: string) {
+async function emitirFactura(db: BaseD1, config: ConfigFactura, de: { ventaId: string } | { envioId: string; items: VentaItem[] }, usuarioId: string) {
   const { fecha } = ahora()
   const ventaId = 'ventaId' in de ? de.ventaId : null
   const envioId = 'envioId' in de ? de.envioId : null
@@ -1176,9 +1222,10 @@ async function emitirFactura(db: BaseD1, config: ConfigFactura, de: { ventaId: s
     try {
       await db.batch([sentencia(
         db,
-        `INSERT INTO facturas (id, talonario, venta_id, envio_id, prefijo, numero, timbrado, usuario_id, fecha)
-         VALUES (?, ?, ?, ?, ?, MAX(COALESCE((SELECT MAX(numero) FROM facturas WHERE talonario = ? AND prefijo = ?), 0), ? - 1) + 1, ?, ?, ?)`,
+        `INSERT INTO facturas (id, talonario, venta_id, envio_id, prefijo, numero, timbrado, usuario_id, fecha, items_envio)
+         VALUES (?, ?, ?, ?, ?, MAX(COALESCE((SELECT MAX(numero) FROM facturas WHERE talonario = ? AND prefijo = ?), 0), ? - 1) + 1, ?, ?, ?, ?)`,
         nuevoId(), config.talonario, ventaId, envioId, config.prefijo, config.talonario, config.prefijo, config.numeroInicial, config.timbrado, usuarioId, fecha,
+        'items' in de ? JSON.stringify(de.items) : null,
       )])
       return
     } catch (e) {
@@ -1223,7 +1270,7 @@ rutasCaja.post('/ventas/:id/factura', requiere('facturas.generar'), async (c) =>
 })
 
 /**
- * Factura de un envío a sucursal (Mati, 2026-11-24): sale a nombre de la sucursal, con el precio de venta de cada
+ * Factura de un envío a sucursal: sale a nombre de la sucursal, con el precio mayorista de cada
  * producto: si es de Chipitas, con su talonario (ChipaSticks); si no, con el de los envíos (Chipa Tía). Se arma como una venta para
  * imprimirla con la misma hoja.
  */
@@ -1274,7 +1321,7 @@ rutasCaja.post('/envios/:id/factura', facturaEnvios, async (c) => {
   let doc = await documentoEnvio(db, envioId, u)
   const config = await configDeEnvio(db, envioId, doc)
   if (doc.factura) await db.batch([sentencia(db, 'UPDATE facturas SET impresiones = impresiones + 1 WHERE id = ?', doc.factura.id)])
-  else await emitirFactura(db, config, { envioId }, u.id)
+  else await emitirFactura(db, config, { envioId, items: doc.items }, u.id)
   doc = await documentoEnvio(db, envioId, u)
   return c.json<{ venta: Venta; config: ConfigFactura }>({ venta: doc, config })
 })
@@ -1286,11 +1333,11 @@ const aFactura = (fac: FilaFactura): Factura => ({
   fecha: fac.fecha, impresiones: fac.impresiones, anulada: fac.anulada_en !== null,
 })
 
-/** Un envío a sucursal visto como una venta (para la factura): un renglón por producto, con su precio de venta. */
+/** Un renglón por producto. Las reimpresiones utilizan el detalle guardado al emitir. */
 async function documentoEnvio(db: BaseD1, envioId: string, u: UsuarioSesion): Promise<Venta> {
-  const filas = await todas<{ producto_id: string; nombre: string; codigo: string | null; precio_venta: number | null; iva: Iva; cantidad: number; sucursal: string; usuario: string; fecha: string; dia: string }>(
+  const filas = await todas<{ producto_id: string; nombre: string; codigo: string | null; precio_venta: number | null; precio_mayorista: number | null; iva: Iva; cantidad: number; sucursal: string; usuario: string; fecha: string; dia: string }>(
     db,
-    `SELECT m.producto_id, p.nombre, p.codigo, p.precio_venta, p.iva, -SUM(m.cantidad) AS cantidad, su.nombre AS sucursal, us.nombre AS usuario, MIN(m.fecha) AS fecha, MIN(m.dia) AS dia
+    `SELECT m.producto_id, p.nombre, p.codigo, p.precio_venta, p.precio_mayorista, p.iva, -SUM(m.cantidad) AS cantidad, su.nombre AS sucursal, us.nombre AS usuario, MIN(m.fecha) AS fecha, MIN(m.dia) AS dia
        FROM movimientos m JOIN productos p ON p.id = m.producto_id JOIN sucursales su ON su.id = m.sucursal_id JOIN usuarios us ON us.id = m.usuario_id
       WHERE m.envio_id = ? AND m.tipo = 'envio'
       GROUP BY m.producto_id ORDER BY MIN(m.rowid)`,
@@ -1301,12 +1348,14 @@ async function documentoEnvio(db: BaseD1, envioId: string, u: UsuarioSesion): Pr
   if (limite && filas.some((f) => f.dia < limite.desde || f.dia > limite.hasta)) {
     throw prohibido('Solo podés consultar los envíos de los últimos 7 días.')
   }
-  const items: VentaItem[] = filas.map((f) => {
-    const precio = f.precio_venta ?? 0
+  const fac = await una<FilaFactura & { items_envio: string | null }>(db, 'SELECT * FROM facturas WHERE envio_id = ?', envioId)
+  const items: VentaItem[] = fac?.items_envio ? JSON.parse(fac.items_envio) : filas.map((f) => {
+    const precio = fac ? (f.precio_venta ?? 0) : f.precio_mayorista
+    if (precio === null) throw invalido(`Falta el precio mayorista de «${f.nombre}». Cargalo en Productos antes de facturar el envío.`)
     return { productoId: f.producto_id, nombre: f.nombre, codigo: f.codigo ?? '', cantidad: f.cantidad, precioUnitario: precio, subtotal: Math.round(precio * f.cantidad), iva: f.iva }
   })
   const total = items.reduce((s, i) => s + i.subtotal, 0)
-  const fac = await una<FilaFactura>(db, `${SQL_FACTURA} WHERE envio_id = ?`, envioId)
+
   return {
     id: envioId, numero: 0, cajaId: '', clienteNombre: filas[0].sucursal, clienteRuc: '', clienteDireccion: '',
     subtotal: total, descuento: 0, total, medio: 'efectivo', pagos: [], recibido: null, vuelto: null,

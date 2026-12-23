@@ -3,9 +3,83 @@ import { CRON_COPIA, CRON_RESUMENES, tareasProgramadas } from '../src/server/pro
 import { diaPY, sumarDias } from '../src/shared/hora'
 import type {
   AreaLimpieza, Caja, Compra, GastoFijo, GastoFijoMes, Lectura, Limpieza, Produccion, Producto,
-  Reporte, ReporteCompras, ReporteDetallado, ResumenIE, Venta,
+  Reporte, ReporteCompras, ReporteDetallado, ResumenCorreo, ResumenIE, Venta,
 } from '../src/shared/tipos'
 import { JPEG_1PX, nuevaPrueba, ok } from './ayuda'
+
+it('vende con saldo cero y negativo en ambas cajas; alerta cero nunca pide comprar', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-21T15:00:00Z') })
+  const { entrar, pedir } = await nuevaPrueba()
+  const productoId = 'prod-chiperia-01'
+  const admin = await entrar('admin')
+  ok(await pedir(admin, 'PATCH', `/productos/${productoId}`, { precioVenta: 3000, precioComedor: 4000, cantidadAlerta: 0 }))
+  for (const usuario of ['cajero', 'comedor']) {
+    const token = await entrar(usuario)
+    ok(await pedir(token, 'POST', '/caja/abrir', { fondoInicial: 0 }))
+    const saldo = async () => ok(await pedir<{ id: string; stock: number }[]>(token, 'GET', '/ventas/productos')).find(p => p.id === productoId)?.stock
+    expect(await saldo()).toBe(0)
+    for (const esperado of [-1, -2]) {
+      ok(await pedir(token, 'POST', '/ventas', { medio: 'efectivo', items: [{ productoId, cantidad: 1 }] }))
+      expect(await saldo()).toBe(esperado)
+    }
+  }
+  vi.setSystemTime(new Date('2026-12-22T15:00:00Z'))
+  const compras = async () => ok(await pedir<Reporte>(admin, 'GET', '/reportes?desde=2026-12-21&hasta=2026-12-21')).productosAComprar
+  expect(await compras()).toEqual([])
+  const diario = ok(await pedir<ResumenCorreo>(admin, 'POST', '/reportes/enviar', { periodo: 'diario' }))
+  expect(diario.html).not.toContain('Comprar los siguientes productos')
+  ok(await pedir(admin, 'PATCH', `/productos/${productoId}`, { cantidadAlerta: 1 }))
+  expect(await compras()).toMatchObject([{ productoId, saldo: -4, cantidadAlerta: 1 }])
+  vi.useRealTimers()
+})
+
+it('el resumen diario y su reporte suman todos los depósitos al cierre, no al enviar', async () => {
+  const { entrar, pedir, sql } = await nuevaPrueba()
+  const admin = await entrar('admin')
+  const supervisor = await entrar('supervisor')
+  const hoy = diaPY()
+  const ayer = sumarDias(hoy, -1)
+  const productoId = 'prod-cocina-10'
+  await sql('UPDATE productos SET cantidad_alerta = 6 WHERE id = ?', productoId)
+  const entrada = (dia: string, deposito: string, cantidad: number) => sql(
+    `INSERT INTO movimientos (id, sector, producto_id, deposito_id, tipo, cantidad, usuario_id, fecha, dia)
+     SELECT ?, 'cocina', ?, ?, 'ajuste', ?, id, ?, ? FROM usuarios LIMIT 1`,
+    `${dia}-${deposito}`, productoId, deposito, cantidad, `${dia}T12:00:00Z`, dia,
+  )
+  await entrada(sumarDias(ayer, -1), 'frio', 2)
+  await entrada(ayer, 'venta', 3)
+  await entrada(hoy, 'frio', 10)
+  const ruta = `/reportes?desde=${ayer}&hasta=${ayer}`
+  const reporte = async () => ok(await pedir<Reporte>(admin, 'GET', ruta))
+  const diario = async () => ok(await pedir<ResumenCorreo>(admin, 'POST', '/reportes/enviar', { periodo: 'diario' })).html
+  const r = await reporte()
+  expect(r.stock.find((p) => p.productoId === productoId)?.total).toBe(15)
+  expect(r.productosAComprar).toMatchObject([{ productoId, saldo: 5, cantidadAlerta: 6 }])
+  expect(await diario()).toContain('Comprar los siguientes productos')
+  expect(ok(await pedir<Reporte>(supervisor, 'GET', ruta))).not.toHaveProperty('productosAComprar')
+  expect((await pedir(supervisor, 'POST', '/reportes/enviar', { periodo: 'diario' })).status).toBe(403)
+  await entrada(ayer, 'sucursales', 1)
+  expect((await reporte()).productosAComprar).toEqual([])
+  expect(await diario()).not.toContain('Comprar los siguientes productos')
+})
+
+it('incluye saldo cero sin movimientos y omite umbral cero, inactivos y productos sin control de stock', async () => {
+  const { entrar, pedir, sql } = await nuevaPrueba()
+  const admin = await entrar('admin')
+  const ayer = sumarDias(diaPY(), -1)
+  const productoId = 'prod-cocina-10'
+  const ruta = `/reportes?desde=${ayer}`
+  const lista = async () => ok(await pedir<Reporte>(admin, 'GET', ruta)).productosAComprar
+  expect(await lista()).toEqual([])
+  await sql('UPDATE productos SET cantidad_alerta = 1.5 WHERE id = ?', productoId)
+  expect(await lista()).toMatchObject([{ productoId, saldo: 0, cantidadAlerta: 1.5 }])
+  expect(ok(await pedir<Reporte>(admin, 'GET', `${ruta}&sector=chiperia`)).productosAComprar).toEqual([])
+  expect(ok(await pedir<Reporte>(admin, 'GET', '/reportes'))).not.toHaveProperty('productosAComprar')
+  await sql('UPDATE productos SET activo = 0 WHERE id = ?', productoId)
+  expect(await lista()).toEqual([])
+  await sql('UPDATE productos SET activo = 1, sin_stock = 1 WHERE id = ?', productoId)
+  expect(await lista()).toEqual([])
+})
 
 it('supervisión ve cantidades netas sin montos ni salidas por reversas en el reporte operativo', async () => {
   const { entrar, pedir } = await nuevaPrueba()

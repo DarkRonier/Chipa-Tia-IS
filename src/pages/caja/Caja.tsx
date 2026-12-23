@@ -16,7 +16,7 @@ import Modal from '../../components/Modal'
 import { CantidadFrente, CatalogoFrente, ClienteFrente, DescuentoFrente, PagoFacturacion, varios, type EstadoCliente } from './VentaFrente'
 import { usePuntos } from '../../cliente/catalogo'
 import { nombreArchivoReporte } from '../../cliente/imprimir'
-import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
+import { mensajeDe, useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import { imprimir, nombreSeguro } from '../../cliente/imprimir'
 import { usePuede, useUsuario } from '../../cliente/sesion'
 import { RangoFechas } from '../../components/Fecha'
@@ -39,8 +39,9 @@ import '../../styles/compras.css'
 import '../../styles/caja.css'
 import BotonIcono, { Acciones } from '../../components/BotonIcono'
 import { parteNueva, type ParteForm } from '../../components/PartesPago'
+import Clientes from './Clientes'
 
-type Pestana = 'mesas' | 'vender' | 'ventas' | 'caja' | 'factura' | 'historial'
+type Pestana = 'mesas' | 'vender' | 'ventas' | 'caja' | 'factura' | 'historial' | 'clientes'
 
 export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
   const puede = usePuede()
@@ -64,6 +65,7 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
   const pestanas: [Pestana, string][] = soloVender ? [enMesas ? ['mesas', 'Mesas'] : ['vender', 'Vender']] : [
     ...(tipo === 'comedor' && puede('reportes.detallados') ? [['mesas', 'Mesas'] as [Pestana, string]] : []),
     ['ventas', 'Ventas'],
+    ...(puede('clientes.mayorista') ? [['clientes', 'Clientes'] as [Pestana, string]] : []),
     ['caja', 'Caja y cierre'],
     ...(puede('facturas.configurar') ? [['factura', 'Factura'] as [Pestana, string]] : []),
     ...(puede('reportes.detallados') ? [['historial', 'Cajas anteriores'] as [Pestana, string]] : []),
@@ -105,7 +107,7 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
       </div>
       {/* Con la caja de otro día a la vista, el aviso de abajo (con el botón al cierre) reemplaza a este. */}
       {!enMesas && !(necesitaCaja && !eligePunto && caja.datos?.deOtroDia) && <Avisos tipos={['caja_sin_cerrar']} />}
-      {eligePunto && pestana !== 'factura' && pestana !== 'historial' && !todasLasVentas && (
+      {eligePunto && pestana !== 'clientes' && pestana !== 'factura' && pestana !== 'historial' && !todasLasVentas && (
         <div className="segmentado" role="tablist" aria-label="Qué caja">
           {puntos.map((pu) => (
             <button key={pu} type="button" role="tab" aria-selected={punto === pu} className={punto === pu ? 'activo' : ''} onClick={() => ir(pestana, pu)}>
@@ -155,6 +157,7 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
         </>
       )}
       {todasLasVentas && <TodasLasVentas alElegirCaja={(id) => ir('ventas', id)} />}
+      {pestana === 'clientes' && <Clientes />}
       {pestana === 'factura' && <ConfigurarFactura />}
       {pestana === 'historial' && <Historial />}
     </>
@@ -287,6 +290,23 @@ function Vender(props: DatosVenta) {
     }} />
 }
 
+// Solo cotizamos la venta directa en Facturación. La mesa conserva sus importes originales.
+function useCotizacion(punto: PuntoCaja, cliente: BorradorVenta['cliente'], items: PedidoVenta['items'], activa: boolean) {
+  const pedido = useMemo(() => activa ? { items, clienteNombre: cliente.nombre, clienteRuc: cliente.ruc } : null,
+    [activa, items, cliente.nombre, cliente.ruc])
+  const [resultado, setResultado] = useState<{ pedido: typeof pedido; subtotal?: number; error?: string } | null>(null)
+  useEffect(() => {
+    if (!pedido) return
+    let vigente = true
+    post<{ subtotal: number }>(deCaja('/ventas/cotizar', punto), pedido)
+      .then(({ subtotal }) => { if (vigente) setResultado({ pedido, subtotal }) })
+      .catch((e: unknown) => { if (vigente) setResultado({ pedido, error: mensajeDe(e) }) })
+    return () => { vigente = false }
+  }, [punto, pedido])
+  if (!pedido) return null
+  return resultado?.pedido === pedido ? resultado : { subtotal: undefined, error: 'Calculando el importe…' }
+}
+
 function PedidoEnCaja({ punto, operaMesas, alCajaDeOtroDia, claveBorrador, destino, cancelarDestino, enviadaA, alEnviar, ocultarAviso }: DatosVenta & {
   claveBorrador: string; destino: DestinoMesa | null; cancelarDestino: () => void
   enviadaA: string; alEnviar: (nombre: string) => void; ocultarAviso: () => void
@@ -361,9 +381,15 @@ function PedidoEnCaja({ punto, operaMesas, alCajaDeOtroDia, claveBorrador, desti
     const completo = cantidad > 0 && pesados.every((x) => x.monto !== null)
     return { lineas, pesados, subtotal, cantidad, completo }
   }, [carrito, platos, porId, productos.datos])
+  const items = useMemo<PedidoVenta['items']>(() => [
+    ...lineas.map((l) => ({ productoId: l.p.id, cantidad: l.n })),
+    ...pesados.map((x) => ({ productoId: x.productoId, pesoGramos: x.gramos ?? undefined })),
+  ], [lineas, pesados])
+  const cotizacion = useCotizacion(punto, cliente, items, facturando && conCliente && !destino)
+  const base = cotizacion?.subtotal ?? subtotal
   // En la mesa se envía el subtotal; al quitar el destino se recupera el descuento de Caja.
-  const descuento = destino ? 0 : descuentoFrente(subtotal, porcentaje)
-  const total = subtotal - descuento
+  const descuento = destino ? 0 : descuentoFrente(base, porcentaje)
+  const total = base - descuento
   const cobroFrente = calcularCobroFrente(partes, total)
   const finales = cobroFrente.pagos
   // El descuento (o una venta de Gs. 0) pide motivo; un descuento mayor que el total no se puede (I12).
@@ -373,7 +399,7 @@ function PedidoEnCaja({ punto, operaMesas, alCajaDeOtroDia, claveBorrador, desti
   const problema = conCliente && !cliente.nombre.trim() ? 'Cliente sin nombre.' : null
 
   const disponible = completo && !envioPendiente
-  const puedeConfirmar = disponible && !ocupado && estadoCliente === 'listo' && !problema && cobroFrente.valido && (!pideMotivo || !!motivoDescuento.trim())
+  const puedeConfirmar = disponible && !ocupado && estadoCliente === 'listo' && !cotizacion?.error && !problema && cobroFrente.valido && (!pideMotivo || !!motivoDescuento.trim())
   const abrirCobro = () => { vender.limpiarError(); setEstadoCliente('listo'); setFacturando(true) }
   const cambiarCantidad = (clave: number, n: number) => {
     if (n <= 0 && cantidad === 1) limpiar()
@@ -404,10 +430,7 @@ function PedidoEnCaja({ punto, operaMesas, alCajaDeOtroDia, claveBorrador, desti
     setConCliente(false)
     setPartes([parteNueva()])
   }
-  const items: PedidoVenta['items'] = [
-    ...lineas.map((l) => ({ productoId: l.p.id, cantidad: l.n })),
-    ...pesados.map((x) => ({ productoId: x.productoId, pesoGramos: x.gramos ?? undefined })),
-  ]
+
   const enviar = useEnviarPedido(punto, items, subtotal)
   useLayoutEffect(() => {
     if (!operaMesas) return
@@ -466,6 +489,7 @@ function PedidoEnCaja({ punto, operaMesas, alCajaDeOtroDia, claveBorrador, desti
     if (!puedeConfirmar) return
     const v = await vender.ejecutar({
       items,
+      subtotalEsperado: base,
       descuento,
       motivoDescuento: permiteMotivo ? motivoDescuento.trim() || undefined : undefined,
       medio: finales.length === 1 ? finales[0].medio : undefined,
@@ -580,9 +604,11 @@ function PedidoEnCaja({ punto, operaMesas, alCajaDeOtroDia, claveBorrador, desti
                 pideMotivo={pideMotivo} motivo={motivoDescuento} cambiarMotivo={setMotivoDescuento} />
             </div>
             <div className="frente-pago">
-              <div className="frente-par suave"><span>Subtotal</span><span>{gs(subtotal)}</span></div>
-              <div className="frente-par suave"><span>Descuento</span><span>{descuento > 0 && '−'}{gs(descuento)}</span></div>
-              <PagoFacturacion total={total} cobro={cobroFrente} partes={partes} cambiar={setPartes} />
+              {cotizacion?.error ? <Aviso>{cotizacion.error}</Aviso> : <>
+                <div className="frente-par suave"><span>Subtotal</span><span>{gs(base)}</span></div>
+                <div className="frente-par suave"><span>Descuento</span><span>{descuento > 0 && '−'}{gs(descuento)}</span></div>
+                <PagoFacturacion total={total} cobro={cobroFrente} partes={partes} cambiar={setPartes} />
+              </>}
             </div>
             {confirmar}
           </fieldset>

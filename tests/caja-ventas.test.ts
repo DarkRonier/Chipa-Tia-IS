@@ -261,7 +261,7 @@ describe('caja, ventas y facturación', () => {
 
     const sticks = await entrar('sticks')
     const item = { productoId: 'prod-chipitas-01', cantidad: 3, lote: 'CS-261201-1' }
-    await pedir(admin, 'PATCH', `/productos/${item.productoId}`, { precioVenta: 6000 })
+    await pedir(admin, 'PATCH', `/productos/${item.productoId}`, { precioMayorista: 6000 })
     await pedir(admin, 'POST', '/ajustes', { ...item, sector: 'chipitas', tipo: 'stock_inicial', motivo: 'Inicial', depositoId: 'frio' })
     const envio = await pedir(sticks, 'POST', '/envios', { sucursalId: 'suc-centro', desde: 'frio', items: [item] })
     expect(await imprimir(sticks, `/envios/${envio.body.envioId}/factura`)).toMatchObject({ talonario: 'chipasticks', numero: 828 })
