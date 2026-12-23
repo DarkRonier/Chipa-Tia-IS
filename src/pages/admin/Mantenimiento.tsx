@@ -11,6 +11,7 @@ import { useEsDev } from '../../cliente/sesion'
 import BotonIcono from '../../components/BotonIcono'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { useSector } from '../../components/Layout'
+import Modal from '../../components/Modal'
 import {
   FRECUENCIAS_LIMPIEZA, NOMBRE_TIPO_MAQUINA,
   type AreaLimpieza, type Maquina, type Sector, type SectorId, type TareaLimpieza, type TipoMaquina,
@@ -221,7 +222,7 @@ function FilaMaquina({ m }: { m: Maquina }) {
         </div>
         <div className="detalle">{NOMBRE_TIPO_MAQUINA[m.tipo]} · <strong>{textoRango(m)}</strong></div>
       </div>
-      {!editando && !confirmando && (
+      {!editando && (
         <div className="acciones-cat con-botones">
           <BotonIcono icono="editar" texto={`Editar ${m.nombre}`} palabra="Editar" onClick={abrir} />
           {esDev && (
@@ -234,21 +235,19 @@ function FilaMaquina({ m }: { m: Maquina }) {
         </div>
       )}
       {confirmando && (
-        <div className="confirmar-cat" role="alertdialog" aria-label={`Desactivar ${m.nombre}`}>
-          <p>
-            <strong>¿Desactivar la máquina N° {m.numero} «{m.nombre}»?</strong> El sector ya no va a poder cargarle temperatura.
-            Su historial se conserva y se puede volver a activar.
-          </p>
-          <div className="botones-cat">
+        <Modal titulo={`¿Desactivar ${m.nombre}?`} alCerrar={() => { if (!accion.enviando) setConfirmando(false) }} mostrarCerrar={!accion.enviando} compacto>
+          <p>El sector ya no podrá registrar su temperatura. Se conserva el historial.</p>
+          <Aviso>{accion.error}</Aviso>
+          <div className="botones-par">
+            <button type="button" className="btn-secundario" disabled={accion.enviando} onClick={() => setConfirmando(false)}>Cancelar</button>
             <button
               type="button" className="btn-primario peligro" disabled={accion.enviando}
               onClick={() => void accion.ejecutar({ activo: false }).then((r) => { if (r) setConfirmando(false) })}
             >
               {accion.enviando ? 'Desactivando…' : 'Sí, desactivar'}
             </button>
-            <button type="button" className="btn-discreto" disabled={accion.enviando} onClick={() => setConfirmando(false)}>Cancelar</button>
           </div>
-        </div>
+        </Modal>
       )}
       {editando && d && (
         <form className="editor" onSubmit={guardar}>
@@ -259,7 +258,7 @@ function FilaMaquina({ m }: { m: Maquina }) {
           </div>
         </form>
       )}
-      <Aviso>{accion.error}</Aviso>
+      {!confirmando && <Aviso>{accion.error}</Aviso>}
     </div>
   )
 }

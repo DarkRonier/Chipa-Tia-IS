@@ -23,6 +23,7 @@
 /* Celular: la modal ocupa toda la pantalla. */
 @media (max-width: 560px) {
   .modal, .modal.modal-grande { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; margin: 0; }
+  .modal.modal-compacto { width: calc(100vw - 2rem); height: fit-content; max-height: calc(100dvh - 2rem); border-radius: 16px; margin: auto; }
 }
 /* Aire entre los campos y el botón de abajo (Mati, 2026-11-21). */
 .modal-caja > .campo, .modal-caja > fieldset.campo { margin-bottom: 0.85rem; }

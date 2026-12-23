@@ -90,6 +90,8 @@
   .prod-filtro:has(.prod-limpiar) { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
   .prod-limpiar { grid-column: 3; grid-row: 3 / 5; }
   .prod-buscar, .prod-nuevo { grid-column: 1 / -1; }
+  .modal:has(.prod-form) { position: fixed; inset-block-start: 0; }
+  .prod-form-botones { position: sticky; bottom: 0; z-index: 1; background: var(--superficie); padding-block: 0.6rem max(0.6rem, env(safe-area-inset-bottom)); border-top: 1px solid var(--borde); }
   .prod-form-botones button { flex: 1 1 auto; }
 }
 

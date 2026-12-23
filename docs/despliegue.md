@@ -91,8 +91,17 @@ Después, entrando como `admin`:
 - **I02, últimos 7 días**: Cloudflare D1 Time Travel viene activo en todas las bases y no hay que configurarlo.
   Para volver a un minuto: `npx wrangler d1 time-travel restore chipa-tia --timestamp=<fecha ISO>`
   (`npx wrangler d1 time-travel info chipa-tia` muestra el punto disponible).
-- **I05, copia semanal**: los lunes, a las 06:30 (Paraguay), el Worker guarda en R2 (`copias/`) un JSON con todas las tablas.
-  "Datos → Hacer copia ahora" genera una a mano y se puede descargar.
+- **I05, copia semanal**: los lunes, a las 06:30 (Paraguay), el Worker guarda en R2 (`copias/`) un JSON de datos.
+  «Datos → Hacer copia ahora» genera una a mano y se puede descargar. El JSON no contiene fotos, contraseñas ni sesiones;
+  puede contener referencias a archivos, no el contenido. No equivale al respaldo SQL previo a una migración.
+
+**Recuperar desde el JSON.** Descargá la copia anterior al incidente y entregala a soporte por un canal privado.
+No hay importador en la pantalla. Para recuperar, preparar una base aislada con el esquema de la revisión que generó
+la copia. Cargar las filas de `tablas` preservando sus identificadores, sin repetir los registros de catálogo de las
+migraciones ni copiar punteros a archivos que ya no existen. Los usuarios se recuperan sin credenciales: restablecerlas
+con el procedimiento de administración. Las fotos no se reconstruyen a partir del JSON.
+Antes de autorizar cualquier cambio de base, comprobar integridad y relaciones, comparar conteos, saldos por depósito y
+totales de caja con la copia, y probar el acceso de los roles operativos. No importar directamente sobre producción.
 
 ### Dominio
 

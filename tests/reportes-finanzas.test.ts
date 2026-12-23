@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { CRON_COPIA, CRON_RESUMENES, tareasProgramadas } from '../src/server/programado'
 import { diaPY, sumarDias } from '../src/shared/hora'
 import type {
-  AreaLimpieza, Caja, Compra, GastoFijo, GastoFijoMes, Lectura, Limpieza, Produccion, Producto,
+  AreaLimpieza, Caja, Compra, Copia, Exportacion, GastoFijo, GastoFijoMes, Lectura, Limpieza, Produccion, Producto,
   Reporte, ReporteCompras, ReporteDetallado, ResumenCorreo, ResumenIE, Venta,
 } from '../src/shared/tipos'
 import { JPEG_1PX, nuevaPrueba, ok } from './ayuda'
@@ -266,6 +266,12 @@ it('cada cron de un lunes día 1 usa menos de 50 consultas y conserva las fotos 
   expect(await sql('SELECT origen FROM copias')).toEqual([{ origen: 'automatica' }])
 
   const admin = await entrar('admin')
+  const [guardada] = ok(await pedir<Copia[]>(admin, 'GET', '/copias'))
+  const respaldo = ok(await pedir<Exportacion>(admin, 'GET', `/copias/${encodeURIComponent(guardada.clave)}`))
+  expect(respaldo.tablas.lecturas).toContainEqual(expect.objectContaining({ id: lectura.id }))
+  expect(respaldo.tablas.limpiezas).toContainEqual(expect.objectContaining({ id: limpieza.id }))
+  expect(respaldo.tablas.archivos.every((f) => !Object.hasOwn(f, 'datos'))).toBe(true)
+  expect(JSON.stringify(respaldo)).not.toContain(JPEG_1PX.split(',')[1])
   expect(ok(await pedir(admin, 'GET', `/lecturas/${lectura.id}/foto`)).dataUrl).toBe(JPEG_1PX)
   expect(ok(await pedir(admin, 'GET', `/limpiezas/${limpieza.id}/foto`)).dataUrl).toBe(JPEG_1PX)
 })

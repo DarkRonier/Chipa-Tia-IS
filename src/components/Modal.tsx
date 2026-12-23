@@ -4,12 +4,13 @@ import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Icono } from './Iconos'
 import '../styles/modal.css'
 
-export default function Modal({ titulo, alCerrar, children, ancho = 'normal', mostrarCerrar = true }: {
+export default function Modal({ titulo, alCerrar, children, ancho = 'normal', mostrarCerrar = true, compacto = false }: {
   titulo: string
   alCerrar: () => void
   children: ReactNode
   ancho?: 'normal' | 'grande'
   mostrarCerrar?: boolean
+  compacto?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
@@ -25,7 +26,7 @@ export default function Modal({ titulo, alCerrar, children, ancho = 'normal', mo
 
   return (
     <dialog
-      ref={ref} className={`modal modal-${ancho} no-imprimir`} aria-labelledby={id}
+      ref={ref} className={`modal modal-${ancho}${compacto ? ' modal-compacto' : ''} no-imprimir`} aria-labelledby={id}
       onCancel={(e) => { e.preventDefault(); cerrar.current() }}
       // Tocar el fondo oscuro (fuera de la caja) cierra; el clic dentro de la caja tiene otro target.
       onMouseDown={(e) => { if (e.target === e.currentTarget) cerrar.current() }}

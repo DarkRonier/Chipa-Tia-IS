@@ -22,6 +22,13 @@ export default function Datos() {
       <ConfiguracionCorreos />
       <Copias />
       <RegistroDeCambios />
+      <section className="rep-seccion">
+        <h2>Recuperación de datos</h2>
+        <div className="tarjeta">
+          <p>Descargá la copia JSON anterior al problema y pasásela a soporte técnico. Para recuperarla, soporte importa las tablas en una base de prueba, verifica los registros y saldos, y recién después planifica el cambio de base.</p>
+          <p>La copia no guarda fotos, contraseñas ni sesiones. Las fotos se conservan aparte; si se perdió el acceso, hay que restablecerlo. El JSON no se importa desde esta pantalla.</p>
+        </div>
+      </section>
     </div>
   )
 }
@@ -223,7 +230,7 @@ function Copias() {
     <section className="rep-seccion">
       <h2>Copias de seguridad</h2>
       <div className="tarjeta">
-        <p className="rep-nota">Copia automática los lunes a las 06:00. También podés hacer una ahora.</p>
+        <p className="rep-nota">Copia automática los lunes a las 06:30 (hora de Paraguay). No incluye fotos.</p>
         <button type="button" className="btn-secundario" onClick={() => void hacerAhora()} disabled={hacer.enviando}>
           {hacer.enviando ? 'Haciendo la copia…' : 'Hacer copia ahora'}
         </button>

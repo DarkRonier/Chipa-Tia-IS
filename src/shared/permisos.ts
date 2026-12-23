@@ -161,8 +161,8 @@ const DE_CAJA: Permiso[] = ['caja.operar', 'ventas.registrar', 'ventas.anular_pr
 const DE_ADMIN: Permiso[] = PERMISOS.filter((p) => p !== 'ventas.registrar' && p !== 'mesas.operar' && p !== 'produccion.cargar' && p !== 'produccion.corregir_propia')
 
 const TABLA: Record<Exclude<Rol, 'vendedor' | 'productor'>, readonly Permiso[]> = {
-  // Dev puede consultar el historial pero no certificar cierres por Administración.
-  dev: DE_ADMIN.filter((p) => p !== 'caja.revisar'),
+  // Dev hereda todas las acciones administrativas; las exclusivas se verifican aparte.
+  dev: DE_ADMIN,
   // Todo menos vender (las ventas las registra solo el vendedor) y registrar producción (cada productor carga la suya;
   // Mati, 2026-11-30). El administrador sigue viendo y corrigiendo la producción de todos.
   // Tampoco cobra mesas (`mesas.operar`): mira el tablero del comedor, pero no vende.

@@ -24,7 +24,7 @@ const AYUDA_ROL: Record<Rol, string> = {
   vendedor: 'Abre y cierra su caja, vende y factura. En una caja del comedor, también las mesas y el pesaje.',
   supervisor: 'Registra compras, mermas y fallas. Consulta pagos a proveedores, pero no los registra ni los anula.',
   admin: 'Todo menos vender y cargar producción.',
-  dev: 'Todo lo del administrador, más crear cajas, mesas, máquinas, depósitos fríos y sucursales.',
+  dev: 'Todos los permisos de Administrador, más funciones técnicas como calibrar facturas y crear cajas, mesas, máquinas, depósitos fríos y sucursales.',
 }
 
 /** Roles que puede dar quien edita: Dev solo lo da otro Dev. */

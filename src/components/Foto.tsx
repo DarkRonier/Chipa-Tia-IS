@@ -1,10 +1,11 @@
 // Fotos de lecturas de máquinas y reportes de limpieza (F03, G06): elegir o sacar la foto al cargar,
 // y verla después solo a pedido (la foto no viaja con los listados).
-import { useEffect, useState, type ChangeEvent } from 'react'
+import { useState, type ChangeEvent } from 'react'
 import { achicarFoto, useFoto } from '../cliente/foto'
 import { Cargando } from './Estado'
 import '../styles/controles.css'
 import BotonIcono from './BotonIcono'
+import Modal from './Modal'
 
 /** «Sacar foto» / «Elegir de la galería» y, ya elegida, la vista previa con «Quitar foto». */
 export function CampoFoto({ foto, alCambiar, alError, alOcupado }: {
@@ -80,15 +81,9 @@ export function FotoBajoDemanda({ ruta, alt }: { ruta: string; alt: string }) {
 }
 
 function VisorFoto({ src, alt, alCerrar }: { src: string; alt: string; alCerrar: () => void }) {
-  useEffect(() => {
-    const tecla = (e: KeyboardEvent) => e.key === 'Escape' && alCerrar()
-    window.addEventListener('keydown', tecla)
-    return () => window.removeEventListener('keydown', tecla)
-  }, [alCerrar])
   return (
-    <div className="ctl-visor" role="dialog" aria-modal="true" aria-label="Foto" onClick={alCerrar}>
-      <img src={src} alt={alt} onClick={(e) => e.stopPropagation()} />
-      <button type="button" className="btn-primario" onClick={alCerrar} autoFocus>Cerrar</button>
-    </div>
+    <Modal titulo="Foto" alCerrar={alCerrar} ancho="grande" compacto>
+      <img className="ctl-visor-foto" src={src} alt={alt} />
+    </Modal>
   )
 }
