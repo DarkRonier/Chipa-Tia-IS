@@ -182,6 +182,87 @@ it('a medianoche de Paraguay cambia el límite de siete días para historial y f
   expect((await p.pedir(admin, 'POST', limite)).status).toBe(200)
 })
 
+it('un ajuste en bloque guarda sumas y restas juntas, o ninguna si falta stock', async () => {
+  const p = await nuevaPrueba()
+  const admin = await p.entrar('admin')
+  const supervisor = await p.entrar('supervisor')
+  await inicial(p, admin, EMPANADA, 5, 'frio')
+  const suma = { productoId: COCIDO, cantidad: 4, sentido: 1 }
+  const resta = { productoId: EMPANADA, cantidad: 3, sentido: -1 }
+  const pedido = { tipo: 'ajuste', depositoId: 'frio', motivo: 'Conteo', items: [suma, resta] }
+  expect((await p.pedir(supervisor, 'POST', '/ajustes', pedido)).status).toBe(403)
+  const enviar = (items: unknown[]) => p.pedir(admin, 'POST', '/ajustes', { ...pedido, items })
+  const r = await enviar(pedido.items)
+  expect(r.status, JSON.stringify(r.body)).toBe(200)
+  expect(r.body.ajusteId).toBeTruthy()
+  expect((await enviar([suma, suma])).status).toBe(400)
+  expect((await enviar([])).status).toBe(400)
+  expect((await enviar([suma, { ...resta, cantidad: 0 }])).status).toBe(400)
+  expect((await enviar(pedido.items)).status).toBe(409)
+  expect((await stock(p, admin, COCIDO)).total).toBe(4)
+  expect((await stock(p, admin, EMPANADA)).total).toBe(2)
+  const cambios = await p.sql(`SELECT m.ajuste_id, m.cantidad, json_extract(a.antes, '$.stock') AS antes,
+    json_extract(a.despues, '$.stock') AS despues FROM movimientos m JOIN auditoria a ON a.registro_id = m.id
+    WHERE m.tipo = 'ajuste' ORDER BY m.cantidad`)
+  expect(cambios).toEqual([
+    { ajuste_id: r.body.ajusteId, cantidad: -3, antes: 5, despues: 2 },
+    { ajuste_id: r.body.ajusteId, cantidad: 4, antes: 0, despues: 4 },
+  ])
+})
+
+it('en sectores con lotes una resta sin identificar solo usa el saldo sin lote, aun en un bloque mixto', async () => {
+  const p = await nuevaPrueba()
+  const admin = await p.entrar('admin')
+  await p.sql("UPDATE productos SET tipo = 'reventa' WHERE id = ?", CHIPA)
+  await inicial(p, admin, CHIPA, 10, 'frio', 'A')
+  const sinLote = { productoId: CHIPA, cantidad: 4, sentido: -1 }
+  const conLote = { ...sinLote, lote: 'A', cantidad: 2 }
+  const ajustar = (items: unknown[]) => p.pedir(admin, 'POST', '/ajustes', {
+    depositoId: 'frio', tipo: 'ajuste', motivo: 'Conteo', items,
+  })
+  expect((await ajustar([sinLote])).status).toBe(409)
+  expect((await ajustar([conLote, sinLote])).status).toBe(409)
+  expect((await stock(p, admin, CHIPA)).total).toBe(10)
+  await inicial(p, admin, CHIPA, 4, 'frio')
+  expect((await ajustar([conLote, sinLote])).status).toBe(200)
+  expect(await stock(p, admin, CHIPA)).toMatchObject({ total: 8, lotes: [{ lote: 'A', cantidad: 8 }] })
+  expect(await p.sql(`SELECT json_extract(a.antes, '$.stock') AS antes, json_extract(a.despues, '$.stock') AS despues
+    FROM movimientos m JOIN auditoria a ON a.registro_id = m.id WHERE m.tipo = 'ajuste' AND m.lote IS NULL`))
+    .toEqual([{ antes: 4, despues: 0 }])
+})
+
+it('los últimos ajustes cuentan bloques completos por depósito y distinguen dos guardados simultáneos', async () => {
+  const p = await nuevaPrueba()
+  const admin = await p.entrar('admin')
+  const supervisor = await p.entrar('supervisor')
+  const ruta = '/movimientos/ajustes?deposito=frio'
+  expect((await p.pedir(await p.entrar('cocina'), 'GET', ruta)).status).toBe(403)
+  // Apertura anterior a los bloques, con más de diez renglones.
+  await p.d1.prepare(`INSERT INTO movimientos (id, sector, producto_id, deposito_id, tipo, cantidad, motivo, usuario_id, fecha, dia)
+    SELECT 'apertura-' || id, sector, id, 'frio', 'stock_inicial', 2, 'Saldo inicial del catálogo', 'usr-admin',
+    '2026-12-23T02:44:00.000Z', '2026-12-22' FROM productos WHERE sin_stock = 0 LIMIT 12`).run()
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-23T15:30:00.000Z') })
+  const items = [{ productoId: CHIPA, cantidad: 3, lote: 'a', sentido: 1 }, { productoId: CHIPA, cantidad: 4, lote: 'b', sentido: 1 }]
+  const pedido = { depositoId: 'frio', tipo: 'ajuste', motivo: 'Conteo', items }
+  const guardar = () => p.pedir(admin, 'POST', '/ajustes', pedido)
+  const a = await guardar()
+  const b = await guardar()
+  expect(a.body.ajusteId).not.toBe(b.body.ajusteId)
+  await inicial(p, admin, EMPANADA, 8, 'venta')
+  const r = await p.pedir(supervisor, 'GET', ruta)
+  expect(r.status).toBe(200)
+  expect(r.body).toHaveLength(3)
+  for (const grupo of r.body.slice(0, 2)) {
+    expect(grupo).toMatchObject({ tipo: 'ajuste', motivo: 'Conteo', fecha: a.body.fecha,
+      items: [{ productoId: CHIPA, lote: 'A', cantidad: 3 }, { productoId: CHIPA, lote: 'B', cantidad: 4 }] })
+  }
+  expect(r.body[2].items).toHaveLength(12)
+  for (let i = 0; i < 9; i++) await guardar()
+  const ultimos = (await p.pedir(admin, 'GET', ruta)).body
+  expect(ultimos).toHaveLength(10)
+  expect(ultimos.flatMap((g: { items: unknown[] }) => g.items)).toHaveLength(20)
+})
+
 it('supervisión registra mermas sin ajustar saldos; ni administración puede dar de alta materia prima a mano', async () => {
   const p = await nuevaPrueba()
   const admin = await p.entrar('admin')

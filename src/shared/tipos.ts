@@ -751,17 +751,28 @@ export interface PedidoEnvio {
   items: { productoId: string; lote?: string | null; cantidad: number; seguir?: boolean }[]
 }
 
-export interface PedidoAjuste {
-  sector: SectorId
+export interface LineaAjuste {
   productoId: string
   lote?: string | null
-  tipo: TipoAjuste
   /** Positivo. Merma y vencimiento restan, stock inicial suma, el ajuste usa `sentido`. */
   cantidad: number
   sentido?: 1 | -1
-  /** Depósito del que suma o resta. Si falta, Frío. */
-  depositoId?: string
+}
+
+export interface PedidoAjuste {
+  tipo: TipoAjuste
+  depositoId: string
   motivo: string
+  items: LineaAjuste[]
+}
+
+export interface BloqueAjuste {
+  id: string
+  fecha: string
+  tipo: TipoAjuste
+  usuarioNombre: string
+  motivo: string | null
+  items: Pick<Movimiento, 'id' | 'productoId' | 'productoNombre' | 'unidad' | 'lote' | 'cantidad'>[]
 }
 
 /** Pasa `cantidad` de un producto (y lote) del depósito `desde` al depósito `hacia`. */
