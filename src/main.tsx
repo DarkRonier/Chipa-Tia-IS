@@ -21,7 +21,8 @@ import './styles.css'
 import './styles/impresion.css'
 import App from './App'
 
-createRoot(document.getElementById('root')!).render(
+const root = createRoot(document.getElementById('root')!)
+const iniciar = () => root.render(
   <StrictMode>
     <ProveedorSesion>
       <HashRouter>
@@ -30,3 +31,8 @@ createRoot(document.getElementById('root')!).render(
     </ProveedorSesion>
   </StrictMode>,
 )
+
+if (import.meta.env.PROD && import.meta.env.VITE_MODO === 'demo') {
+  document.title = 'Chipa Tía · DEV'
+  import('./demo/Activar').then(({ Activar }) => root.render(<Activar iniciar={iniciar} />))
+} else iniciar()
