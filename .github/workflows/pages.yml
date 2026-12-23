@@ -1,8 +1,5 @@
-# Publica en GitHub Pages las dos ramas, y solo esas dos (la app completa corriendo en el navegador, sin servidor):
-#   - main (lo que está en producción): https://darkronier.github.io/Chipa-Tia-IS/
-#   - dev (desarrollo):                 https://darkronier.github.io/Chipa-Tia-IS/dev/
-# Corre con cada push a main o a dev y siempre arma las dos, cada una con su propia base en el navegador
-# (scripts/separar-demo.sh). Cloudflare (producción real) no se toca: eso es cloudflare.yml, a mano.
+# La raíz abre el Worker de producción. Solo /dev/ usa la demo SQLite aislada.
+# No subir datos de producción ni credenciales a gh-pages.
 # En GitHub: Settings → Pages → Source: "Deploy from a branch" → gh-pages / (root).
 name: Demo en GitHub Pages
 
@@ -32,7 +29,17 @@ jobs:
       - run: npm ci
       # Si las pruebas de main fallan, no se publica nada.
       - run: npm test
-      - run: npm run build:pages
+      - name: Acceso a producción sin base local
+        run: |
+          if test -f scripts/acceso-produccion.html; then
+            mkdir dist
+            cp scripts/acceso-produccion.html dist/index.html
+          elif test "$GITHUB_EVENT_NAME" = push && test "$GITHUB_REF" = refs/heads/dev && test "$(git rev-parse HEAD)" = 00f4b8607a5156277083bb3230df2090432bb815; then
+            # Durante la transición el checkout de main aún usa la demo anterior.
+            npm run build:pages
+          else
+            exit 1
+          fi
       # dev en /dev/. Si sus pruebas o la compilación fallan, se publica solo main (con un aviso).
       - uses: actions/checkout@v4
         with:
