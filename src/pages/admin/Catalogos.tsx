@@ -12,7 +12,7 @@ import BotonIcono from '../../components/BotonIcono'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { PortadaCategoria, SinFoto } from '../../components/ImagenProducto'
 import Modal from '../../components/Modal'
-import type { Categoria, Sector, SectorId } from '../../shared/tipos'
+import { SECTOR_IDS, type Categoria, type Sector, type SectorId } from '../../shared/tipos'
 import { FilaEditable, FormAlta, ListaConInactivos, SectoresCheck } from './piezasCatalogo'
 import '../../styles/catalogos.css'
 import '../../styles/controles.css'
@@ -49,7 +49,7 @@ function Categorias({ sectores }: { sectores: Sector[] }) {
   const c = useConsulta<Categoria[]>('/categorias', { todos: true })
   const [portada, setPortada] = useState<Categoria | null>(null)
   const [nombre, setNombre] = useState('')
-  const [elegidos, setElegidos] = useState<SectorId[]>([])
+  const [elegidos, setElegidos] = useState<SectorId[]>(SECTOR_IDS)
   const [ok, setOk] = useState<string | null>(null)
   const crear = useAccion(() => post<Categoria>('/categorias', { nombre, sectores: elegidos }))
   const agregar = async () => {
@@ -58,15 +58,15 @@ function Categorias({ sectores }: { sectores: Sector[] }) {
     if (k) {
       setOk(`«${k.nombre}» agregada. Asignala a los productos en la pantalla Productos.`)
       setNombre('')
-      setElegidos([])
+      setElegidos(SECTOR_IDS)
     }
   }
   const nombres = (ids: SectorId[]) => ids.map((id) => sectores.find((s) => s.id === id)?.nombre ?? id).join(', ')
   return (
     <>
       <p className="suave">
-        Cada producto puede tener una categoría (por ejemplo, «Bebidas» o «Insumos de limpieza»). Los sectores marcados
-        pueden comprar cualquier producto de esa categoría. El supervisor y el administrador compran cualquier producto.
+        Por defecto, los cuatro sectores pueden recibir compras de cualquier categoría. Desmarcá un sector si querés
+        restringirlo. Administración y Supervisión pueden registrar compras de todas las categorías.
       </p>
       <ConDatos consulta={c}>
         {(lista) => (

@@ -138,10 +138,11 @@ async function leerProductos(db: BaseD1, ids: string[], sector: SectorId | null)
  * elabora; lo comprado, los sectores con su categoría habilitada). El movimiento va con el sector guardado en el
  * producto, el del libro de stock. Se aceptan desactivados: puede quedarles stock.
  */
-function productoParaMover(productos: Map<string, FilaProducto>, id: string): FilaProducto {
+function productoParaMover(productos: Map<string, FilaProducto>, id: string, comercial = false): FilaProducto {
   const p = productos.get(id)
   if (!p) throw invalido('Ese producto no existe. Recargá la página y probá de nuevo.')
   if (!p.del_sector) throw prohibido(`${p.nombre} no es de tu sector: lo mueve el sector que lo usa o el administrador.`)
+  if (comercial && p.tipo === 'insumo_interno') throw invalido(`${p.nombre} es un insumo interno: no se vende ni se envía a sucursal.`)
   if (p.sin_stock) throw invalido(`${p.nombre} no lleva stock: solo se registran sus ventas.`)
   return p
 }
@@ -393,9 +394,9 @@ rutasStock.get('/stock', requiere('stock.ver'), async (c) => {
   const delSector = sector ? sqlDelSector('p', sector) : null
 
   const [productos, saldos, sectoresConLotes] = await Promise.all([
-    todas<{ id: string; nombre: string; activo: number; sector: SectorId; categoria_id: string | null; subcategoria: string; unidad: string }>(
+    todas<{ id: string; nombre: string; activo: number; sector: SectorId; tipo: TipoProducto; categoria_id: string | null; subcategoria: string; unidad: string }>(
       db,
-      `SELECT p.id, p.nombre, p.activo, p.sector, p.categoria_id, p.subcategoria, p.unidad
+      `SELECT p.id, p.nombre, p.activo, p.sector, p.tipo, p.categoria_id, p.subcategoria, p.unidad
          FROM productos p JOIN sectores s ON s.id = p.sector
         WHERE p.sin_stock = 0 ${delSector ? `AND ${delSector.sql}` : ''}
         ORDER BY s.orden, p.orden, p.nombre`,
@@ -424,6 +425,7 @@ rutasStock.get('/stock', requiere('stock.ver'), async (c) => {
       productoNombre: p.nombre,
       sector: p.sector,
       categoriaId: p.categoria_id,
+      tipoProducto: p.tipo,
       subcategoria: p.subcategoria,
       unidad: p.unidad,
       activo: !!p.activo,
@@ -453,7 +455,7 @@ rutasStock.get('/stock/caja', requiere('stock.ver_caja'), async (c) => {
                 EXISTS (SELECT 1 FROM deposito_categorias dc WHERE dc.deposito_id = ?
                   AND dc.categoria_id = COALESCE(p.categoria_id, (SELECT id FROM categorias WHERE sistema = 1 ORDER BY orden LIMIT 1))) AS recibe
            FROM productos p JOIN sectores s ON s.id = p.sector LEFT JOIN categorias c ON c.id = p.categoria_id
-          WHERE p.sin_stock = 0 AND p.tipo <> 'materia_prima'
+          WHERE p.sin_stock = 0 AND p.tipo NOT IN ('materia_prima', 'insumo_interno')
        ) WHERE cantidad <> 0 OR (activo = 1 AND recibe)
        ORDER BY so, po, nombre`,
       deposito, deposito,
@@ -529,7 +531,7 @@ rutasStock.post('/salidas', requiere('stock.mover'), async (c) => {
   const ids = crudos.map((it) => leerProductoId(it.productoId))
   if (new Set(ids).size !== ids.length) throw invalido('Juntá las cantidades de cada producto en una sola fila.')
   const catalogo = await leerProductos(db, ids, sectorQueMueve(u, b.sector))
-  const productos = ids.map((id) => productoParaMover(catalogo, id))
+  const productos = ids.map((id) => productoParaMover(catalogo, id, true))
   const desde = await leerDeposito(db, b.desde, multiple ? null : await almacenPorDefecto(db), 'de qué depósito sale', 'almacen')
   const venta = await leerDeposito(db, b.hacia, DEPOSITO.venta, 'a qué venta va', 'venta')
   await controlarCategorias(db, venta, ids)
@@ -589,7 +591,7 @@ rutasStock.post('/envios', requiere('stock.mover'), async (c) => {
   const vistos = new Set<string>()
   const pedidas = crudos.map((it) => {
     const productoId = leerProductoId(it.productoId)
-    const producto = productoParaMover(productos, productoId)
+    const producto = productoParaMover(productos, productoId, true)
     const sector = producto.sector
     // M1: con `seguir`, si el lote no alcanza sigue con los siguientes (el lote es opcional: arranca del más viejo).
     const seguir = sectoresConLotes.has(sector) && it.seguir === true && producto.tipo === 'elaborado'
@@ -638,8 +640,9 @@ rutasStock.post('/ajustes', async (c, next) => {
   const u = c.get('usuario')
   const b = await cuerpo(c)
   if (vacio(b.tipo)) throw invalido('Elegí si es merma, vencimiento, ajuste o stock inicial.')
-  if (!(TIPOS_AJUSTE as readonly unknown[]).includes(b.tipo)) throw invalido('El tipo de ajuste no es válido.')
-  const tipo = b.tipo as TipoAjuste
+  const consumo = b.tipo === 'consumo_interno'
+  if (!consumo && !(TIPOS_AJUSTE as readonly unknown[]).includes(b.tipo)) throw invalido('El tipo de ajuste no es válido.')
+  const tipo: TipoAjuste = consumo ? 'ajuste' : b.tipo as TipoAjuste
   const esPerdida = tipo === 'merma' || tipo === 'vencimiento'
   if (!puede(u, esPerdida ? 'stock.merma' : 'stock.ajustar')) {
     throw prohibido('Los ajustes y el stock inicial los hace el administrador. Vos podés registrar mermas y vencimientos.')
@@ -649,10 +652,19 @@ rutasStock.post('/ajustes', async (c, next) => {
   const sector = producto.sector
   const conLotes = await sectorConLotes(db, sector)
   const lote = leerLote(b.lote, conLotes, 'Indicá el lote.', producto)
-  const cantidad = cantidadPositiva(b.cantidad)
-  const deposito = await leerDeposito(db, b.depositoId, await almacenPorDefecto(db), 'el depósito', undefined, true)
+  const cantidad = consumo ? b.cantidad : cantidadPositiva(b.cantidad)
+  if (typeof cantidad !== 'number' || !Number.isFinite(cantidad) || cantidad <= 0 || cantidad > MAX_CANTIDAD || Math.round(cantidad * 1000) / 1000 !== cantidad) {
+    throw invalido('Indicá una cantidad positiva con hasta tres decimales.')
+  }
+  const deposito = producto.tipo === 'insumo_interno'
+    ? await leerDeposito(db, b.depositoId, null, 'el almacén', 'almacen')
+    : await leerDeposito(db, b.depositoId, await almacenPorDefecto(db), 'el depósito', undefined, true)
   let signo: 1 | -1
-  if (tipo === 'ajuste') {
+  if (consumo) {
+    if (producto.tipo !== 'insumo_interno') throw invalido('El consumo interno es solo para insumos internos.')
+    if (b.sentido !== undefined || lote) throw invalido('El consumo interno siempre resta y no usa lote.')
+    signo = -1
+  } else if (tipo === 'ajuste') {
     if (b.sentido !== 1 && b.sentido !== -1) throw invalido('Elegí si el ajuste suma o resta.')
     signo = b.sentido
   } else {
@@ -666,7 +678,9 @@ rutasStock.post('/ajustes', async (c, next) => {
       : 'Al depósito de materia prima solo se entra con la factura de compra del proveedor. Cargala en Compras.')
   }
   if (vacio(b.motivo) || (typeof b.motivo === 'string' && !b.motivo.trim())) throw invalido('Escribí el motivo.')
-  const motivo = texto(b.motivo, 'El motivo', { max: 300 })
+  const motivo = consumo
+    ? `Consumo interno: ${texto(b.motivo, 'El motivo', { max: 280 })}`
+    : texto(b.motivo, 'El motivo', { max: 300 })
 
   const id = nuevoId()
   const { fecha, dia } = ahora()

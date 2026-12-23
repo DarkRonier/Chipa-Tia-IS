@@ -2,6 +2,7 @@
 // El Excel (H03) se arma en el navegador a partir de este mismo reporte.
 import { Hono } from 'hono'
 import { diaPY } from '../../shared/hora'
+import { puede } from '../../shared/permisos'
 import type { PeriodoResumen, Reporte, ResumenCorreo, SerieReporte } from '../../shared/tipos'
 import { enviarResumen } from '../correo'
 import type { Entorno } from '../entorno'
@@ -32,8 +33,10 @@ function rangoPedido(q: Record<string, string>): { desde: string; hasta: string 
 rutasReportes.get('/reportes', requiere('reportes.ver'), async (c) => {
   const q = c.req.query()
   const { desde, hasta } = rangoPedido(q)
-  const sector = sectorPara(c.get('usuario'), q.sector)
-  return c.json<Reporte>(await armarReporte(c.env.DB, { desde, hasta, sector }))
+  const usuario = c.get('usuario')
+  const sector = sectorPara(usuario, q.sector)
+  const incluirCompras = puede(usuario, 'reportes.correo') && desde === hasta && hasta < diaPY()
+  return c.json<Reporte>(await armarReporte(c.env.DB, { desde, hasta, sector, incluirCompras }))
 })
 
 // Serie por día y sector para los gráficos del Resumen.

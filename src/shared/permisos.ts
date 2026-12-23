@@ -83,6 +83,7 @@ export type Permiso =
   /** Configurar y probar el resumen por correo. */
   | 'reportes.correo'
   // Administración
+  | 'clientes.mayorista'
   | 'catalogos.editar'
   /** Ver la lista de productos y crear o editar productos (precio, categoría, tipo…). */
   | 'productos.editar'
@@ -130,7 +131,7 @@ export const PERMISOS: readonly Permiso[] = [
   'limpieza.ver', 'limpieza.cargar', 'limpieza.controlar',
   'lotes.ver', 'lotes.bloquear', 'trazabilidad.ver',
   'reportes.ver', 'reportes.correo',
-  'catalogos.editar', 'productos.editar', 'usuarios.gestionar', 'datos.gestionar',
+  'clientes.mayorista', 'catalogos.editar', 'productos.editar', 'usuarios.gestionar', 'datos.gestionar',
   'compras.registrar', 'compras.anular', 'compras.pagar', 'proveedores.gestionar', 'reportes.compras',
   'caja.operar', 'caja.arquear', 'ventas.registrar', 'ventas.anular', 'ventas.anular_propia', 'mesas.operar', 'facturas.generar', 'facturas.configurar',
   'ie.egresos_proveedores', 'ie.completo', 'reportes.detallados',

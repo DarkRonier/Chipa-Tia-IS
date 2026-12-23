@@ -83,6 +83,7 @@ export interface MedicionDeposito {
 }
 
 export interface Deposito {
+  codigo: string | null
   id: string
   nombre: string
   descripcion: string
@@ -200,6 +201,7 @@ export interface Usuario {
 }
 
 export interface Producto {
+  depositoDefaultId: string | null
   id: string
   sector: SectorId
   nombre: string
@@ -217,6 +219,12 @@ export interface Producto {
   imagen: string | null
   /** Precio en la caja del comedor (Mati, 2026-12-18), en guaraníes; null = la caja del comedor no lo vende. Por kilo: el precio del kilo. */
   precioComedor: number | null
+  /** Envíos a sucursales y grandes clientes, en guaraníes; null = sin definir. */
+  precioMayorista: number | null
+  /** Eventos, en guaraníes; null = sin definir. */
+  precioEventos: number | null
+  /** Umbral de stock en la unidad del producto; cero deshabilita la alerta. */
+  cantidadAlerta: number
   /** IVA de la factura: 10, 5 o 0 (exenta). */
   iva: Iva
   /** Código del producto (opcional), para buscarlo. */
@@ -226,11 +234,12 @@ export interface Producto {
 }
 
 /** Elaborado: se produce (chipa, sopa). Materia prima: se compra para producir (queso, harina). Reventa: se compra y se vende así (gaseosa). */
-export type TipoProducto = 'elaborado' | 'materia_prima' | 'reventa'
-export const TIPOS_PRODUCTO: TipoProducto[] = ['elaborado', 'materia_prima', 'reventa']
+export type TipoProducto = 'elaborado' | 'materia_prima' | 'reventa' | 'insumo_interno'
+export const TIPOS_PRODUCTO: TipoProducto[] = ['elaborado', 'materia_prima', 'reventa', 'insumo_interno']
 /** Categoría «Materia prima»: la que se propone a un producto nuevo de tipo materia prima. */
 export const CATEGORIA_MATERIA_PRIMA = 'cat-materia-prima'
 export const NOMBRE_TIPO_PRODUCTO: Record<TipoProducto, string> = {
+  insumo_interno: 'Insumo interno (se compra y se consume)',
   elaborado: 'Elaborado (se produce)',
   materia_prima: 'Materia prima (se compra)',
   reventa: 'Venta directa (se compra y se vende)',
@@ -410,6 +419,7 @@ export interface Movimiento {
 }
 
 export interface StockFila {
+  tipoProducto?: TipoProducto
   productoId: string
   productoNombre: string
   /** Sector que lo produce (y que lo puede mover). */
@@ -538,6 +548,10 @@ export interface SerieReporte {
 }
 
 export interface Reporte {
+  /** Solo Administración, al cierre de un único día ya terminado. */
+  productosAComprar?: {
+    productoId: string; productoNombre: string; unidad: string; saldo: number; cantidadAlerta: number
+  }[]
   desde: string
   hasta: string
   generadoEn: string
@@ -984,6 +998,9 @@ export interface ProductoCompra {
   categoriaNombre: string | null
   /** Solo venta directa: depósitos de venta que reciben su categoría (Venta frente primero). Se elige si hay más de uno. */
   depositosVenta?: DepositoCompra[]
+  /** Solo insumos internos: almacenes habilitados para la recepción. */
+  almacenes?: DepositoCompra[]
+  depositoDefaultId?: string | null
 }
 
 export interface DepositoCompra {
@@ -1223,7 +1240,15 @@ export interface Venta {
   factura: Factura | null
 }
 
+export interface ClientePadron {
+  nombre: string
+  ruc: string
+  mayorista: boolean
+}
+
 export interface PedidoVenta {
+  /** Subtotal antes del descuento que se mostró al confirmar. */
+  subtotalEsperado?: number
   /** Por unidad (`cantidad`) o, un producto por kilo, por peso (`pesoGramos`: lo que marca la balanza, ya sin el plato). */
   items: { productoId: string; cantidad?: number; pesoGramos?: number }[]
   /** Descuento en guaraníes sobre el total. */

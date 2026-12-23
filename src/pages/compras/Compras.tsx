@@ -128,6 +128,7 @@ const depositoInicial = (p: ProductoCompra) => p.depositosVenta?.find((d) => d.i
  * entre el frente y el comedor, ronda 3); si no queda ninguno, en el de siempre.
  */
 const depositoLibre = (p: ProductoCompra, otros: RenglonForm[]) => {
+  if (p.tipo === 'insumo_interno') return p.depositoDefaultId ?? ''
   const usados = new Set(otros.filter((r) => r.productoId === p.id).map((r) => r.deposito))
   return usados.size ? p.depositosVenta?.find((d) => !usados.has(d.id))?.id ?? depositoInicial(p) : depositoInicial(p)
 }
@@ -256,18 +257,20 @@ export function NuevaCompra() {
       const nombre = r.productoId ? porId.get(r.productoId)?.nombre ?? 'el producto' : r.detalle
       if (r.productoId && aCantidad(r.cantidad) <= 0) { enfocar(`cant-${r.clave}`); return setAviso(`Cargá la cantidad de ${nombre}.`) }
       // La materia prima acepta decimales (10,5 kg); lo de venta directa se cuenta por unidad.
-      if (r.productoId && porId.get(r.productoId)?.tipo !== 'materia_prima' && !Number.isInteger(aCantidad(r.cantidad))) {
+      if (r.productoId && porId.get(r.productoId)?.tipo === 'reventa' && !Number.isInteger(aCantidad(r.cantidad))) {
         enfocar(`cant-${r.clave}`)
         return setAviso(`${nombre} se vende por unidad: cargá un número entero.`)
       }
       if (r.precio <= 0) { enfocar(`precio-${r.clave}`); return setAviso(`Cargá el precio de ${nombre}.`) }
-      // El mismo producto va en dos renglones solo si entra en depósitos de venta distintos.
+      // El mismo producto se puede repartir entre distintos destinos.
       const p = porId.get(r.productoId)
+      if (p?.tipo === 'insumo_interno' && !r.deposito) return setAviso(`Elegí el almacén para ${nombre}.`)
       const repetido = p && usados.find((o) => o !== r && o.productoId === r.productoId
-        && (p.tipo !== 'reventa' || o.deposito === r.deposito))
+        && (p.tipo === 'materia_prima' || o.deposito === r.deposito))
       if (p && repetido && usados.indexOf(repetido) < usados.indexOf(r)) {
         enfocar(`cant-${r.clave}`)
-        const destino = (p.depositosVenta?.length ?? 0) > 1 ? p.depositosVenta!.find((d) => d.id === r.deposito)?.nombre : null
+        const destinos = p.almacenes ?? p.depositosVenta ?? []
+        const destino = destinos.length > 1 ? destinos.find((d) => d.id === r.deposito)?.nombre : null
         return setAviso(destino
           ? `${nombre} está dos veces para ${destino}: juntá las cantidades en un solo renglón o elegí otro depósito en «Entra en».`
           : `${nombre} está repetido en la compra: juntá las cantidades en un solo renglón.`)
@@ -284,7 +287,7 @@ export function NuevaCompra() {
         detalle: x.productoId ? null : x.detalle.trim(),
         cantidad: cantidadDe(x),
         precioUnitario: x.precio,
-        depositoId: porId.get(x.productoId)?.tipo === 'reventa' ? x.deposito || null : null,
+        depositoId: x.productoId ? x.deposito || null : null,
       })),
     })
     if (r) {
@@ -426,6 +429,18 @@ export function NuevaCompra() {
                   />
                 )}
               </div>
+              {p?.tipo === 'insumo_interno' && (
+                <div className="renglon-lote">
+                  <label className="campo">
+                    <span>Entra en</span>
+                    <select value={r.deposito} disabled={!!p.depositoDefaultId} required
+                      onChange={(e) => cambiar(r.clave, { deposito: e.target.value })}>
+                      <option value="">{p.almacenes?.length ? 'Elegí el almacén' : 'Sin almacenes activos'}</option>
+                      {p.almacenes?.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
+                    </select>
+                  </label>
+                </div>
+              )}
               {p && (p.conLotes || variosDepositos) && (
                 <div className="renglon-lote">
                   {variosDepositos && (

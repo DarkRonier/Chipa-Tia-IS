@@ -225,6 +225,20 @@ function VistaReporte({ r, sector, nombre, actualizando }: {
         </div>
       )}
 
+      {!!r.productosAComprar?.length && (
+        <Seccion titulo="Comprar los siguientes productos" detalle={`Al cierre del ${diaLegible(r.hasta)}`}>
+          <Tabla tarjetas etiqueta="Comprar los siguientes productos" columnas={[{ titulo: 'Producto' }, { titulo: 'Saldo al cierre', num: true }, { titulo: 'Alerta', num: true }]}>
+            {r.productosAComprar.map((p) => (
+              <tr key={p.productoId}>
+                <td data-etiqueta="Producto">{p.productoNombre}</td>
+                <td data-etiqueta="Saldo al cierre" className="num">{cantidadConUnidad(p.saldo, p.unidad)}</td>
+                <td data-etiqueta="Alerta" className="num">{cantidadConUnidad(p.cantidadAlerta, p.unidad)}</td>
+              </tr>
+            ))}
+          </Tabla>
+        </Seccion>
+      )}
+
       <Seccion titulo="Producción por producto">
         {r.produccion.length === 0 ? <Vacio>No se cargó producción en el período.</Vacio> : (
           <>
@@ -553,6 +567,15 @@ function hojasDelReporte(r: Reporte, sector: SectorId | '', nombre: (s: SectorId
       filas: r.limpiezas.map((l) => [nombre(l.sector), l.areaNombre, l.cantidad, l.sinControlar, l.tareasNoHechas]),
     },
   )
+  if (r.productosAComprar?.length) {
+    hojas.push({
+      nombre: 'Por comprar',
+      arriba: arriba('Comprar los siguientes productos'),
+      encabezados: ['Producto', 'Saldo al cierre', 'Alerta', 'Unidad'],
+      filas: r.productosAComprar.map((p) => [p.productoNombre, p.saldo, p.cantidadAlerta, p.unidad]),
+      anchos: [34, 18, 14, 14],
+    })
+  }
   return hojas
 }
 

@@ -1,0 +1,1 @@
+ALTER TABLE clientes ADD COLUMN mayorista INTEGER NOT NULL DEFAULT 0 CHECK (mayorista IN (0, 1));

@@ -272,6 +272,7 @@ interface FilaProductoCompra {
   sector: SectorId
   con_lotes: number
   activo: number
+  deposito_default_id: string | null
   tipo: TipoProducto
   categoria_id: string | null
   categoria_nombre: string | null
@@ -284,7 +285,7 @@ interface FilaProductoCompra {
  * sector, sin importar qué sector figura en el producto. Administrador y supervisor: todos los productos activos.
  */
 async function productosComprables(base: BaseD1, u: UsuarioSesion, ids?: string[]): Promise<FilaProductoCompra[]> {
-  const sql = `SELECT p.id, p.nombre, p.unidad, p.codigo, p.sector, s.con_lotes, p.activo, p.tipo, p.categoria_id,
+  const sql = `SELECT p.id, p.nombre, p.unidad, p.codigo, p.sector, s.con_lotes, p.activo, p.tipo, p.categoria_id, p.deposito_default_id,
         k.nombre AS categoria_nombre,
         ${u.sector
           ? `CASE WHEN k.activo = 1 AND EXISTS (
@@ -302,14 +303,29 @@ async function productosComprables(base: BaseD1, u: UsuarioSesion, ids?: string[
   return filas.filter((f) => f.habilitado)
 }
 
+async function destinosCompra(base: BaseD1, productos: FilaProductoCompra[]) {
+  const mapa = await depositosVentaDe(base, productos.filter((p) => p.tipo === 'reventa').map((p) => p.id))
+  const internos = productos.filter((p) => p.tipo === 'insumo_interno')
+  if (internos.length) {
+    const almacenes = await todas<DepositoCompra>(base,
+      `SELECT id, nombre FROM depositos WHERE tipo = 'almacen' AND activo = 1 AND borrado_en IS NULL
+         AND id <> ? ORDER BY orden, nombre`, DEPOSITO.materiaPrima)
+    for (const p of internos) {
+      mapa.set(p.id, p.deposito_default_id ? almacenes.filter((d) => d.id === p.deposito_default_id) : almacenes)
+    }
+  }
+  return mapa
+}
+
 rutasCompras.get('/compras/productos', requiere('compras.registrar'), async (c) => {
   const base = db(c)
   const filas = await productosComprables(base, c.get('usuario'))
-  const depositos = await depositosVentaDe(base, filas.filter((f) => f.tipo === 'reventa').map((f) => f.id))
+  const depositos = await destinosCompra(base, filas)
   return c.json<ProductoCompra[]>(filas.map((f) => ({
     id: f.id, nombre: f.nombre, unidad: f.unidad, codigo: f.codigo, conLotes: esLoteMP(f),
     loteMP: esLoteMP(f), tipo: f.tipo,
     categoriaId: f.categoria_id, categoriaNombre: f.categoria_nombre,
+    ...(f.tipo === 'insumo_interno' ? { depositoDefaultId: f.deposito_default_id, almacenes: depositos.get(f.id) ?? [] } : {}),
     ...(f.tipo === 'reventa' ? { depositosVenta: depositos.get(f.id) ?? [] } : {}),
   })))
 })
@@ -492,7 +508,7 @@ export async function leerCompras(base: BaseD1, filtro: FiltroCompras = {}): Pro
   const items = await todasPorTrozos<FilaItem>(
     base, filas.map((f) => f.id),
     (m) => `SELECT i.id, i.compra_id, i.producto_id, p.nombre AS producto_nombre, p.sector, i.detalle, i.cantidad, i.precio_unitario,
-                   i.subtotal, i.lote, i.vencimiento, p.tipo = 'reventa' AS reventa, NULL AS deposito_venta
+                   i.subtotal, i.lote, i.vencimiento, p.tipo IN ('reventa', 'insumo_interno') AS reventa, NULL AS deposito_venta
               FROM compra_items i LEFT JOIN productos p ON p.id = i.producto_id
              WHERE i.compra_id IN (${m}) ORDER BY i.compra_id, i.orden`,
   )
@@ -603,7 +619,7 @@ async function leerRenglones(base: BaseD1, u: UsuarioSesion, v: unknown): Promis
   const crudos = v.map((x) => (x && typeof x === 'object' ? x : {}) as Record<string, unknown>)
   const ids = crudos.filter((x) => !vacio(x.productoId)).map((x) => texto(x.productoId, 'el producto', { max: 100 }))
   const productos = new Map((await productosComprables(base, u, ids)).map((p) => [p.id, p]))
-  const depositos = await depositosVentaDe(base, [...productos.values()].filter((p) => p.tipo === 'reventa').map((p) => p.id))
+  const depositos = await destinosCompra(base, [...productos.values()])
   const vistos = new Set<string>()
   return crudos.map((x, i) => {
     const libre = vacio(x.productoId)
@@ -618,14 +634,14 @@ async function leerRenglones(base: BaseD1, u: UsuarioSesion, v: unknown): Promis
     if (!p) throw invalido('Ese producto no existe. Recargá la página y probá de nuevo.')
     if (!p.activo) throw invalido(`${p.nombre} está desactivado.`)
     if (p.tipo === 'elaborado') {
-      throw invalido(`${p.nombre} se elabora, no se compra. Solo se compran materias primas y productos de venta directa (se marca en Catálogos).`)
+      throw invalido(`${p.nombre} se elabora, no se compra. Solo se compran materias primas, insumos internos y productos de venta directa (se marca en Catálogos).`)
     }
     if (!p.habilitado) {
       throw prohibido(p.categoria_nombre
         ? `Tu sector no tiene habilitadas las compras de «${p.categoria_nombre}». Pedíselo al administrador o al supervisor.`
         : `${p.nombre} no tiene categoría de compras: lo compran el supervisor o el administrador.`)
     }
-    const cantidad = cantidadRenglon(x.cantidad, p.tipo !== 'materia_prima', p.nombre)
+    const cantidad = cantidadRenglon(x.cantidad, p.tipo === 'reventa', p.nombre)
     const precio = precioRenglon(x.precioUnitario, p.nombre)
     const detalle = textoOpcional(x.detalle, 'El detalle', 200) ?? ''
     const loteMP: Renglon['loteMP'] = esLoteMP(p) ? { unidad: p.unidad } : null
@@ -642,6 +658,11 @@ async function leerRenglones(base: BaseD1, u: UsuarioSesion, v: unknown): Promis
         }
         depositoId = elegido.id
       }
+    } else if (p.tipo === 'insumo_interno') {
+      const destino = vacio(x.depositoId) ? p.deposito_default_id : x.depositoId
+      const elegido = depositos.get(p.id)?.find((d) => d.id === destino)
+      if (!elegido) throw invalido(`Elegí un almacén activo para ${p.nombre}.`)
+      depositoId = elegido.id
     } else if (!vacio(x.depositoId)) {
       throw invalido(`${p.nombre} es materia prima: entra en el depósito de materia prima, no se elige.`)
     }

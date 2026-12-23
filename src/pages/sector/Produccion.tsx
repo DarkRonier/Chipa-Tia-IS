@@ -60,7 +60,7 @@ function Formulario({ clave }: { clave: string }) {
   const avisar = useAvisoFlotante()
   const guardarProduccion = useAccion((p: PedidoProduccion) => post<Registro>('/producciones', p), 'inventario')
 
-  const lista = useMemo(() => (productos.datos ?? []).filter((p) => p.activo), [productos.datos])
+  const lista = useMemo(() => (productos.datos ?? []).filter((p) => p.activo && p.tipo !== 'insumo_interno'), [productos.datos])
   const porId = useMemo(() => new Map(lista.map((p) => [p.id, p])), [lista])
   const otros = categorias.lista.find((c) => c.sistema)?.id ?? ''
   const categoriaDe = (p: Producto) => p.categoriaId ?? otros

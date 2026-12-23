@@ -405,12 +405,12 @@ export async function leerMovimientos(db: BaseD1, filtro: FiltroMovimientos = {}
 export async function leerDepositos(db: BaseD1, conMP = false): Promise<Deposito[]> {
   const [filas, cats] = await Promise.all([
     todas<{
-      id: string; nombre: string; descripcion: string; sistema: number; activo: number; tipo: TipoDeposito
+      id: string; nombre: string; codigo: string | null; descripcion: string; sistema: number; activo: number; tipo: TipoDeposito
       maquina_id: string | null; maquina_nombre: string | null; temp_min: number | null; temp_max: number | null
       l_fecha: string | null; l_temperatura: number | null; l_estado: EstadoMaquina | null; l_fuera: number | null; l_usuario: string | null
     }>(
       db,
-      `SELECT d.id, d.nombre, d.descripcion, d.sistema, d.activo, d.tipo, d.maquina_id, m.nombre AS maquina_nombre, m.temp_min, m.temp_max,
+      `SELECT d.id, d.nombre, d.codigo, d.descripcion, d.sistema, d.activo, d.tipo, d.maquina_id, m.nombre AS maquina_nombre, m.temp_min, m.temp_max,
               l.fecha AS l_fecha, l.temperatura AS l_temperatura, l.estado AS l_estado, l.fuera_de_rango AS l_fuera, u.nombre AS l_usuario
          FROM depositos d
          LEFT JOIN maquinas m ON m.id = d.maquina_id
@@ -427,7 +427,7 @@ export async function leerDepositos(db: BaseD1, conMP = false): Promise<Deposito
     ),
   ])
   return filas.map((f) => ({
-    id: f.id, nombre: f.nombre, descripcion: f.descripcion, sistema: !!f.sistema, activo: !!f.activo, tipo: f.tipo,
+    id: f.id, nombre: f.nombre, codigo: f.codigo, descripcion: f.descripcion, sistema: !!f.sistema, activo: !!f.activo, tipo: f.tipo,
     maquina: f.maquina_id
       ? {
           id: f.maquina_id, nombre: f.maquina_nombre ?? '', tempMin: f.temp_min, tempMax: f.temp_max,
