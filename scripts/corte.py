@@ -53,6 +53,37 @@ def huella(db):
     return hashlib.sha256(json.dumps(list(estado(db))).encode()).hexdigest()
 
 
+# Estado exacto de las pruebas ya confirmadas, incluidas cajas y operaciones.
+ORIGEN_CONFIRMADO = '49bdb78d8f0381eeb1a776ad25c299158f7fc3db4d0f624a47a04788aa62edb7'
+
+
+def destinos(db):
+    almacenes = db.execute("""SELECT id,nombre,codigo FROM depositos WHERE activo=1
+        AND borrado_en IS NULL AND tipo='almacen' AND id NOT IN ('materia_prima','sucursales')""").fetchall()
+    deps = {codigo: id_ for id_, _, codigo in almacenes if codigo}
+    cambios = []
+    for codigo in ('D1','D2','D3','D4','C1','C2'):
+        if codigo in deps:
+            continue
+        prefijo = 'cámara' if codigo.startswith('C') else 'depósito'
+        nombres = {codigo.lower(), prefijo+' '+codigo[1], prefijo+' '+codigo.lower()}
+        nombres |= {n.replace('á','a').replace('ó','o') for n in nombres}
+        reservados = {'d1','d2','d3','d4','c1','c2','frio'}
+        compatibles = {codigo.lower()} | ({'frio'} if codigo=='C1' else set())
+        candidatos = [id_ for id_, nombre, actual in almacenes if not actual and
+                      nombre.strip().lower() in nombres and id_.lower() not in reservados - compatibles]
+        print('Conciliación:', codigo, 'coincidencias:', len(candidatos), flush=True)
+        if len(candidatos) != 1:
+            print('Sin código: activos, identidad histórica, nombre histórico:',
+                  sum(not v for _,_,v in almacenes),
+                  sum(not v and i.lower() in compatibles for i,_,v in almacenes),
+                  sum(not v and n.strip().lower() in nombres for _,n,v in almacenes), flush=True)
+        exigir(len(candidatos)==1, 'ubicación ambigua o ausente')
+        deps[codigo] = candidatos[0]
+        cambios.append(f"UPDATE depositos SET codigo={literal(codigo)} WHERE id={literal(candidatos[0])} AND coalesce(codigo,'')=''")
+    return deps, cambios
+
+
 def preparar(db, rows):
     integridad(db)
     exigir(len(rows) == 733 and len({r[0].strip().lower() for r in rows}) == 733, 'códigos')
@@ -62,21 +93,24 @@ def preparar(db, rows):
         base.executescript(archivo.read_text(encoding='utf-8-sig'))
     originales = dict(base.execute('SELECT id,nombre FROM productos'))
     anteriores = dict(db.execute('SELECT id,nombre FROM productos'))
-    exigir(anteriores == originales, 'catálogo distinto del inicial')
+    exigir(anteriores == originales or (len(anteriores)==53 and huella(db)==ORIGEN_CONFIRMADO), 'catálogo distinto del confirmado')
     exigir({x[0] for x in db.execute('SELECT id FROM productos WHERE por_kilo=1')} == KILOS, 'pesaje')
     exigir(not db.execute('SELECT 1 FROM ie_movimientos WHERE caja_movimiento_id IS NOT NULL LIMIT 1').fetchone(), 'caja con ingresos o egresos independientes')
     exigir(not db.execute("SELECT 1 FROM caja_movimientos WHERE origen <> 'proveedor' LIMIT 1").fetchone(), 'movimientos de caja independientes')
     usuario = db.execute("SELECT id FROM usuarios WHERE activo=1 AND borrado_en IS NULL AND rol='admin' ORDER BY usuario='admin' DESC,id LIMIT 1").fetchone()
     exigir(usuario, 'sin administrador')
     cats = dict(db.execute('SELECT nombre,id FROM categorias WHERE activo=1'))
-    deps = dict(db.execute("SELECT codigo,id FROM depositos WHERE activo=1 AND borrado_en IS NULL AND tipo='almacen' AND codigo IS NOT NULL"))
-    exigir(set(deps) >= {'D1','D2','D3','D4','C1','C2'}, 'depósitos')
+    deps, cambios = destinos(db)
     exigir(all(r[2] in cats and (r[12] in deps or r[12] is None and not r[8]) for r in rows), 'asignación')
     sql = ['CREATE TABLE control_corte (ok INTEGER NOT NULL CHECK(ok=1))']
     def guard(cond):
         sql.append(f'INSERT INTO control_corte VALUES(({cond}))')
     for consulta, valor in estado(db):
         guard(f'({consulta})={literal(valor)}')
+    guard('NOT EXISTS (SELECT 1 FROM ie_movimientos WHERE caja_movimiento_id IS NOT NULL)')
+    guard(f"EXISTS (SELECT 1 FROM usuarios WHERE id={literal(usuario[0])} AND activo=1 AND borrado_en IS NULL AND rol='admin')")
+    sql.extend(cambios)
+    guard("(SELECT count(*) FROM depositos WHERE activo=1 AND borrado_en IS NULL AND tipo='almacen' AND codigo IN ('D1','D2','D3','D4','C1','C2'))=6")
     sql.extend('DELETE FROM ' + t for t in TABLAS)
     # Los tres servicios de balanza son tarifas del comedor, no existencias del XLS.
     sql.append('DELETE FROM productos WHERE por_kilo=0')
@@ -161,7 +195,7 @@ def ejecutar():
         print('Ensayo correcto: catálogo, tarifas, depósitos, saldos e integridad.', flush=True)
         if not confirmar:
             return
-        exigir(confirmar == firma, 'cambió la base')
+        exigir(confirmar == firma == ORIGEN_CONFIRMADO, 'cambió la base')
         objeto = f"{bucket}/respaldos-d1/corte-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}.sql"
         control = str(Path(carpeta)/'control.sql')
         wr('r2','object','put',objeto,'--remote','--file',archivo)
