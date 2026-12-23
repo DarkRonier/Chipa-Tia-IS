@@ -33,7 +33,7 @@
 
 /* Tabla. */
 .prod-listado { min-width: 0; overflow-x: auto; }
-.prod-catalogo .prod-puntos { font-size: 1.4rem; line-height: 1; }
+.btn-icono-accion.prod-puntos { font-size: 1.4rem; line-height: 1; }
 .prod-opciones {
   padding: 0.35rem; background: var(--superficie); border: 1px solid var(--borde);
   border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);

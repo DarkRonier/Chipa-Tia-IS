@@ -156,13 +156,21 @@ const num = (v: unknown) => (typeof v === 'number' ? v : 0)
 function especial(a: Auditoria, antes: unknown, despues: unknown, sector: (s: SectorId) => string): CambioLegible | null {
   const x = esObjeto(antes) ? antes : {}
   const y = esObjeto(despues) ? despues : {}
+  if (a.tabla === 'cajas' && (a.accion === 'revisar' || a.accion === 'pendiente')) {
+    const accion = a.accion === 'revisar' ? 'Revisó' : 'Devolvió a pendientes'
+    const entrega = a.accion === 'revisar' ? y.entregado : x.entregado
+    const detalle = []
+    if (typeof x.declarado === 'number') detalle.push(`Declarado al cierre: ${gs(x.declarado)}`)
+    if (typeof entrega === 'number') detalle.push(`Efectivo entregado: ${gs(entrega)}`)
+    return { titulo: `${accion} el cierre de ${x.puntoNombre} del ${x.dia}`, detalle }
+  }
   if (a.tabla === 'cajas' && a.accion === 'cerrar') {
     // Cajas viejas guardaban solo el id («frente», «comedor»); las nuevas, también el nombre del punto («Comedor 2»).
     const punto = typeof x.puntoNombre === 'string' ? `caja ${x.puntoNombre}`
       : x.punto === 'frente' ? 'caja del frente' : x.punto === 'comedor' ? 'caja del comedor' : null
     const diferencia = num(y.diferencia)
     const ventas = `Ventas: ${gs(num(x.totalVentas))}${typeof x.cantidadVentas === 'number' ? ` (${x.cantidadVentas === 1 ? '1 venta' : `${x.cantidadVentas} ventas`})` : ''}.`
-    // El vendedor cierra marcando la hora (Mati, 20/12): no hay efectivo contado ni diferencia.
+    // Algunos cierres históricos solo registraban la hora.
     const detalle = typeof y.contado !== 'number' ? [ventas, `Efectivo que tenía que haber: ${gs(num(y.esperado))}. Cerró sin contar el efectivo.`] : [
       ventas,
       `Efectivo que tenía que haber: ${gs(num(y.esperado))}. Contó ${gs(num(y.contado))}.`,

@@ -111,6 +111,20 @@ it('«seguir» respeta la reserva del lote fijo y un envío repartido se factura
   expect((await stock(p, chiperia, CHIPA)).lotes).toEqual([{ lote: nuevo, cantidad: 2, porDeposito: { frio: 2 } }])
 })
 
+it('administración registra un envío desde un sector y lo ve en Envíos de hoy', async () => {
+  const p = await nuevaPrueba()
+  const admin = await p.entrar('admin')
+  await inicial(p, admin, EMPANADA, 10, 'frio')
+  const pedido = { sector: 'cocina', sucursalId: 'suc-centro', desde: 'frio', items: [{ productoId: EMPANADA, cantidad: 3 }] }
+  expect((await p.pedir(await p.entrar('supervisor'), 'POST', '/envios', pedido)).status).toBe(403)
+  const envio = await p.pedir(admin, 'POST', '/envios', pedido)
+  expect(envio.status).toBe(200)
+  expect((await p.pedir(admin, 'GET', '/envios/hoy?sector=cocina')).body).toMatchObject([
+    { envioId: envio.body.envioId, sucursal: 'Sucursal Centro', unidades: 3, factura: null },
+  ])
+  expect((await p.pedir(admin, 'GET', '/envios/hoy?sector=chiperia')).body).toEqual([])
+})
+
 it('factura el envío al mayorista y conserva el importe impreso aunque cambie el catálogo', async () => {
   const p = await nuevaPrueba()
   const admin = await p.entrar('admin')

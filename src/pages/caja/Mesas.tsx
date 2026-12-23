@@ -1,7 +1,6 @@
 // Comedor: las mesas se eligen acá y los productos se cargan en Caja con la mesa preseleccionada.
 // - Cobrar reúne los consumos en una factura. Cuentas separadas factura solo los renglones marcados.
-// - El administrador mira el tablero (no vende) y ve los precios del kilo (se cambian en Productos); las mesas se crean
-//   en Configuración, solo para el usuario Dev: `GestionMesas`.
+// - Administración consulta la ocupación sin abrir cuentas. Las mesas se crean en Configuración, solo para Dev.
 // - Hay varias cajas del comedor (Comedor 1, Comedor 2…): cualquiera abierta carga y cobra cualquier mesa. El tablero
 //   manda en cada carga y cobro la caja en la que se está (?punto=). Una mesa con pagos parciales se termina de cobrar en
 //   la caja que los recibió (lo controla el servidor).
@@ -17,7 +16,7 @@ import { gs } from '../../shared/dinero'
 import { Icono } from '../../components/Iconos'
 import {
   textoPeso, textoPlato,
-  type ConfigComedor, type CuentaMesa, type ItemMesa, type Mesa, type PagoMesa, type PedidoPagoMesa, type ResultadoPagoMesa,
+  type CuentaMesa, type ItemMesa, type Mesa, type PagoMesa, type PedidoPagoMesa, type ResultadoPagoMesa,
 } from '../../shared/mesas'
 import { describirParte, type PedidoVenta, type Venta } from '../../shared/tipos'
 import { descuentoFrente } from '../../cliente/borrador-venta'
@@ -45,7 +44,7 @@ const textoMinutos = (n: number) => (n < 1 ? 'recién' : n < 60 ? `hace ${n} min
 
 // ---------- Tablero ----------
 
-/** Cada cuánto se actualizan solas las mesas que mira el administrador (y el aviso de la caja del comedor cerrada). */
+/** Cada cuánto se actualiza la ocupación del comedor. */
 export const SEGUNDOS_REFRESCO_MESAS = 15
 
 /** `soloCobrar`: la caja del comedor quedó abierta de otro día; las mesas abiertas se cobran o liberan, pero no se carga nada nuevo. */
@@ -57,7 +56,6 @@ function Tablero({ soloCobrar }: { soloCobrar: boolean }) {
   const puede = usePuede()
   const opera = puede('mesas.operar')
   const mesas = useConsulta<Mesa[]>('/mesas')
-  const config = useConsulta<ConfigComedor>(puede('catalogos.editar') ? '/comedor/config' : null)
   // Cualquiera de las dos cajas puede ocupar o liberar una mesa.
   useRefresco(mesas.recargar, SEGUNDOS_REFRESCO_MESAS * 1000)
   const [elegida, setElegida] = useState<string | null>(null)
@@ -70,8 +68,8 @@ function Tablero({ soloCobrar }: { soloCobrar: boolean }) {
     setCobrada(null)
   }
   const lista = mesas.datos ?? []
-  const mesa = lista.find((m) => m.id === elegida) ?? null
-  const elegir = (m: Mesa) => setElegida(m.id)
+  const mesa = opera ? lista.find((m) => m.id === elegida) : null
+  const elegir = opera ? (m: Mesa) => setElegida(m.id) : undefined
   const ocupadas = lista.filter((m) => m.cuenta)
   return (
     <>
@@ -96,7 +94,6 @@ function Tablero({ soloCobrar }: { soloCobrar: boolean }) {
           </div>
         </Modal>
       )}
-      {!opera && <p className="suave">Así están las mesas del comedor ahora (se actualiza solo cada {SEGUNDOS_REFRESCO_MESAS} segundos). Las cobran las cajas del comedor.</p>}
       <ConDatos consulta={mesas}>
         {() => !lista.length ? (
           <p className="suave">
@@ -107,9 +104,9 @@ function Tablero({ soloCobrar }: { soloCobrar: boolean }) {
             <SelectorMesas lista={lista} elegida={mesa?.id} alElegir={elegir} />
             {!mesa && (
               <section className="mesas-abiertas">
-                <h2>Cuentas abiertas</h2>
+                <h2>{opera ? 'Cuentas abiertas' : 'Mesas ocupadas'}</h2>
                 {!ocupadas.length && <p className="suave">Todas las mesas están libres.</p>}
-                {ocupadas.map((m) => <TarjetaMesa key={m.id} mesa={m} elegida={false} alElegir={() => elegir(m)} />)}
+                {ocupadas.map((m) => <TarjetaMesa key={m.id} mesa={m} elegida={false} alElegir={elegir} />)}
               </section>
             )}
             {mesa && (
@@ -132,7 +129,6 @@ function Tablero({ soloCobrar }: { soloCobrar: boolean }) {
           </div>
         )}
       </ConDatos>
-      {puede('catalogos.editar') && config.datos && <AjustesComedor config={config.datos} />}
       {factura.vista}
     </>
   )
@@ -141,7 +137,7 @@ function Tablero({ soloCobrar }: { soloCobrar: boolean }) {
 function SelectorMesas({ lista, elegida, alElegir }: {
   lista: Mesa[]
   elegida?: string
-  alElegir: (mesa: Mesa) => void
+  alElegir?: (mesa: Mesa) => void
 }) {
   const [enLista, setEnLista] = useState(false)
   const libres = lista.filter((m) => !m.cuenta).length
@@ -165,21 +161,30 @@ function SelectorMesas({ lista, elegida, alElegir }: {
         {hayPlano && !enLista ? (
           <>
             {ubicadas.length !== lista.length && <button type="button" className="btn-discreto" onClick={() => setEnLista(true)}>Ver mesas fuera del plano en la lista</button>}
-            <PlanoMesas mesas={ubicadas} elegida={elegida} alElegir={alElegir} />
+            {alElegir ? <PlanoMesas mesas={ubicadas} elegida={elegida} alElegir={alElegir} /> : (
+              <div inert><PlanoMesas mesas={ubicadas} alElegir={() => {}} /></div>
+            )}
           </>
         ) : (
           <div className="mesas-grilla" role="group" aria-label="Mesas">
-            {lista.map((m) => <TarjetaMesa key={m.id} mesa={m} elegida={m.id === elegida} alElegir={() => alElegir(m)} />)}
+            {lista.map((m) => <TarjetaMesa key={m.id} mesa={m} elegida={m.id === elegida} alElegir={alElegir} />)}
           </div>
         )}
       </div>
     </div>
   )
 }
-function TarjetaMesa({ mesa, elegida, alElegir }: { mesa: Mesa; elegida: boolean; alElegir: () => void }) {
+function TarjetaMesa({ mesa, elegida, alElegir }: { mesa: Mesa; elegida: boolean; alElegir?: (mesa: Mesa) => void }) {
   const c = mesa.cuenta
+  const clase = `mesa${c ? ' ocupada' : ' libre'}${elegida ? ' elegida' : ''}`
+  if (!alElegir) return (
+    <div className={clase} style={{ cursor: 'default' }}>
+      <strong className="mesa-nombre">{mesa.nombre}</strong>
+      <span className="suave">{c ? <>Ocupada · <TiempoMesa desde={c.abiertaEn} /></> : 'Libre'}</span>
+    </div>
+  )
   return (
-    <button type="button" className={`mesa${c ? ' ocupada' : ' libre'}${elegida ? ' elegida' : ''}`} aria-pressed={elegida} onClick={alElegir}>
+    <button type="button" className={clase} aria-pressed={elegida} onClick={() => alElegir(mesa)}>
       <strong className="mesa-nombre">{mesa.nombre}</strong>
       {c ? (
         <>
@@ -546,26 +551,6 @@ function Cobrar({ ruta, cuenta, seleccion, cambio, alCobrar, alCerrar }: {
         </div>
       </fieldset>
     </Modal>
-  )
-}
-
-// ---------- Administrador: precios del kilo ----------
-
-function AjustesComedor({ config }: { config: ConfigComedor }) {
-  return (
-    <details className="tarjeta ajustes-comedor">
-      <summary>Precios del kilo</summary>
-      <ul className="precios-kilo">
-        {config.productos.map((p) => (
-          <li key={p.id}>
-            <span>{p.nombre}{p.activo ? '' : <span className="suave chico"> · desactivado</span>}</span>
-            <strong>{p.precioKilo !== null ? gs(p.precioKilo) : 'sin cargar'}</strong>
-          </li>
-        ))}
-      </ul>
-      <p className="suave chico">Cada precio es el precio de venta del producto. El peso que escribe la caja es el final: la balanza ya descuenta el plato.</p>
-      <Link className="btn-discreto" to="/admin/productos">Cambiar los precios en Productos</Link>
-    </details>
   )
 }
 

@@ -9,8 +9,7 @@
 // - Hay varias cajas del comedor (Comedor 1, Comedor 2…; Mati 2026-12-18): cualquiera abierta carga y cobra cualquier
 //   mesa. La caja se elige con ?punto=<id> (si no se dice, la primera del comedor abierta de quien pide). Cada pago
 //   parcial queda en la caja que lo cobró, y una mesa con pagos parciales se termina de cobrar en esa misma caja (así
-//   la plata y la venta quedan en el mismo cajón). Al cerrar una caja, sus mesas pasan a otra del comedor abierta
-//   (ver caja.ts).
+//   la plata y la venta quedan en el mismo cajón). El pesaje no asigna una caja de cobro ni impide cerrar.
 // - Crear, renombrar y desactivar mesas: solo el usuario Dev. El administrador mira el tablero, no vende.
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import {
@@ -157,7 +156,7 @@ rutasMesas.patch('/mesas/:id', soloAdmin, soloDev, async (c) => {
 // ---------- Cuenta de una mesa ----------
 
 async function cuentaAbierta(db: BaseD1, mesaId: string) {
-  return una<{ id: string; caja_id: string }>(db, 'SELECT id, caja_id FROM mesa_cuentas WHERE mesa_id = ? AND cerrada_en IS NULL', mesaId)
+  return una<{ id: string }>(db, 'SELECT id FROM mesa_cuentas WHERE mesa_id = ? AND cerrada_en IS NULL', mesaId)
 }
 
 async function detalleCuenta(db: BaseD1, cuentaId: string): Promise<CuentaMesa> {
@@ -317,16 +316,17 @@ const cuentaCambio = () => conflicto('cuenta_modificada', 'La cuenta cambió. Vo
 /** El cobro puede trasladar los pendientes a otra cuenta. Validar la cuenta leída dentro de la misma
  * transacción que la modifica, antes de tocar consumos, auditoría, dinero o stock. Los importes son
  * inmutables: identificamos los consumos por ID y comensal, y los pagos vigentes por registro.
- * Si algo cambió, el NOT NULL de caja_id aborta el lote entero. Solo el cobro cambia la caja a cargo. */
-async function aplicarEnCuenta(db: BaseD1, cuenta: CuentaMesa, cambios: SentenciaD1[], cajaId?: string) {
+ * Si algo cambió, el NOT NULL de caja_id aborta el lote entero. Es solo el origen histórico de la cuenta;
+ * los cobros se registran en mesa_pagos y ventas con su propia caja. */
+async function aplicarEnCuenta(db: BaseD1, cuenta: CuentaMesa, cambios: SentenciaD1[]) {
   const verificar = sentencia(db, `UPDATE mesa_cuentas SET caja_id = CASE WHEN cerrada_en IS NULL AND
     (SELECT json_group_array(json_array(id, comensal)) FROM (
       SELECT id, comensal FROM mesa_items WHERE cuenta_id = ? AND quitado_en IS NULL ORDER BY orden
     )) = ? AND (SELECT json_group_array(registro) FROM (
       SELECT DISTINCT registro FROM mesa_pagos WHERE cuenta_id = ? AND anulado_en IS NULL ORDER BY registro
-    )) = ? THEN COALESCE(?, caja_id) END WHERE id = ?`,
+    )) = ? THEN caja_id END WHERE id = ?`,
     cuenta.id, JSON.stringify(cuenta.items.map((i) => [i.id, i.comensal])),
-    cuenta.id, JSON.stringify(cuenta.pagos.map((p) => p.registro).sort()), cajaId, cuenta.id)
+    cuenta.id, JSON.stringify(cuenta.pagos.map((p) => p.registro).sort()), cuenta.id)
   try {
     await db.batch([verificar, ...cambios])
   } catch (e) {
@@ -475,7 +475,7 @@ rutasMesas.post('/mesas/:id/pagos', operar, async (c) => {
       )
     }
   }
-  await aplicarEnCuenta(db, cuenta, sentencias, caja.id)
+  await aplicarEnCuenta(db, cuenta, sentencias)
   const abiertaId = ventaId ? pendienteId : cuenta.id
   return c.json<ResultadoPagoMesa>({
     cuenta: abiertaId ? await detalleCuenta(db, abiertaId) : null,

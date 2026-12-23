@@ -20,7 +20,24 @@ async function cajas() {
 }
 
 describe('caja, ventas y facturación', () => {
-  it('al cambiar el día exige cerrar: el vendedor cierra a ciegas y administración con recuento', async () => {
+  it('administración puede cerrar en cero cada punto, sin cerrar una apertura distinta de la confirmada', async () => {
+    const { pedir, admin, frente } = await cajas()
+    for (const punto of ['frente', 'comedor', 'comedor-2']) {
+      const ruta = `?punto=${punto}`
+      const apertura = await pedir<Caja>(punto === 'frente' ? frente : admin, 'POST', '/caja/abrir' + ruta, { fondoInicial: 0 })
+      expect(apertura.status).toBe(200)
+      const cierre = { cajaId: apertura.body.id, esperadoEfectivo: 0, contado: 0 }
+      expect((await pedir(admin, 'POST', '/caja/cerrar' + ruta, { ...cierre, cajaId: 'otra' })).status).toBe(409)
+      expect((await pedir(admin, 'POST', '/caja/cerrar' + ruta, { ...cierre, esperadoEfectivo: 5000 })).status).toBe(409)
+      expect((await pedir(admin, 'POST', '/caja/cerrar' + ruta, cierre)).body).toMatchObject({
+        id: apertura.body.id, abierta: false, esperadoEfectivo: 0, contadoEfectivo: 0, diferencia: 0,
+        arqueos: [{ contado: 0, esCierre: true }],
+      })
+      expect((await pedir(admin, 'GET', '/caja' + ruta)).body).toBeNull()
+    }
+  })
+
+  it('al cambiar el día exige cerrar: el vendedor declara efectivo sin ver el esperado ni la diferencia', async () => {
     vi.setSystemTime(new Date('2026-12-20T23:59:00-03:00'))
     const { pedir, admin, frente } = await cajas()
     const abierta = await pedir<CajaSinImportes>(frente, 'POST', '/caja/abrir', { fondoInicial: 50_000 })
@@ -33,17 +50,19 @@ describe('caja, ventas y facturación', () => {
     expect(await pedir(frente, 'POST', '/ventas', unaChipa)).toMatchObject({
       status: 409, body: { error: { codigo: 'caja_de_otro_dia' } },
     })
-    const cierre = await pedir<CajaSinImportes>(frente, 'POST', '/caja/cerrar', { contado: 1 })
+    expect((await pedir(frente, 'POST', '/caja/cerrar', {})).status).toBe(400)
+    expect((await pedir(frente, 'POST', '/caja/cerrar', { contado: 0, cajaId: 'otra' })).status).toBe(409)
+    const cierre = await pedir<CajaSinImportes>(frente, 'POST', '/caja/cerrar', { contado: 52_500, entregado: 50_000 })
     expect(cierre.body).toMatchObject({ id: abierta.body.id, abierta: false })
-    const privados = ['fondoInicial', 'totalVentas', 'totales', 'esperadoEfectivo', 'contadoEfectivo', 'diferencia', 'movimientos', 'arqueos']
+    const privados = ['fondoInicial', 'totalVentas', 'totales', 'esperadoEfectivo', 'contadoEfectivo', 'entregadoEfectivo', 'diferencia', 'movimientos', 'arqueos']
     for (const caja of [abierta, ayer, cierre]) {
       expect(Object.keys(caja.body).filter((campo) => privados.includes(campo))).toEqual([])
     }
     expect((await pedir<Caja>(admin, 'GET', `/cajas/${abierta.body.id}`)).body).toMatchObject({
-      esperadoEfectivo: 53_000, contadoEfectivo: null, diferencia: null, arqueos: [],
+      esperadoEfectivo: 53_000, contadoEfectivo: 52_500, diferencia: -500, entregadoEfectivo: null,
     })
     const detalle = (await pedir<ReporteDetallado>(admin, 'GET', '/reportes/detallado')).body
-    expect(detalle.diferenciasCaja).toBeNull()
+    expect(detalle.diferenciasCaja).toBe(-500)
     expect(detalle.cajas[0].totales).toMatchObject([{ medio: 'efectivo', esperado: 53_000 }])
     expect((await pedir<Venta[]>(admin, 'GET', '/ventas')).body[0]).toMatchObject({ cajaCerrada: true })
 
@@ -53,11 +72,11 @@ describe('caja, ventas y facturación', () => {
     const contado = await pedir<Caja>(admin, 'POST', '/caja/cerrar?punto=frente', { contado: 12_000 })
     expect(contado.body).toMatchObject({ abierta: false, esperadoEfectivo: 13_000, contadoEfectivo: 12_000, diferencia: -1000 })
     const mixto = (await pedir<ReporteDetallado>(admin, 'GET', '/reportes/detallado')).body
-    expect(mixto.diferenciasCaja).toBe(-1000)
-    expect(mixto.cajas.map((c) => c.diferencia)).toEqual([-1000, null])
+    expect(mixto.diferenciasCaja).toBe(-1500)
+    expect(mixto.cajas.map((c) => c.diferencia)).toEqual([-1000, -500])
   })
 
-  it('al cerrar sin contar conserva el desglose de los cinco medios y solo suma el fondo al efectivo', async () => {
+  it('al cerrar conserva el desglose de los cinco medios y solo suma el fondo al efectivo', async () => {
     const { pedir, admin, frente } = await cajas()
     const apertura = await pedir<CajaSinImportes>(frente, 'POST', '/caja/abrir', { fondoInicial: 10_000 })
     const pagos = [
@@ -67,18 +86,42 @@ describe('caja, ventas y facturación', () => {
     ]
     const venta = await pedir<Venta>(frente, 'POST', '/ventas', { items: [{ productoId: CHIPA, cantidad: 5 }], pagos })
     expect(venta.body.total).toBe(15_000)
-    const cierre = await pedir<CajaSinImportes>(frente, 'POST', '/caja/cerrar', {})
+    const cierre = await pedir<CajaSinImportes>(frente, 'POST', '/caja/cerrar', { contado: 11_000 })
     expect(cierre.body).toMatchObject({ id: apertura.body.id, abierta: false })
     expect(cierre.body).not.toHaveProperty('totales')
     const detalle = (await pedir<ReporteDetallado>(admin, 'GET', '/reportes/detallado')).body
     const [caja] = detalle.cajas
-    expect(caja).toMatchObject({ id: apertura.body.id, esperadoEfectivo: 11_000, diferencia: null, contadoEfectivo: null })
+    expect(caja).toMatchObject({ id: apertura.body.id, esperadoEfectivo: 11_000, diferencia: 0, contadoEfectivo: 11_000 })
     expect(caja.totales).toMatchObject(pagos.map(({ medio, importe }) => ({
       medio, ventas: importe, esperado: medio === 'efectivo' ? 11_000 : importe,
     })))
     expect(detalle.ie).toMatchObject({ ingresos: 15_000, egresos: 0, resultado: 15_000 })
     expect(detalle.ie.porMedio).toMatchObject(pagos.map(({ medio, importe }) => ({ medio, ingresos: importe, egresos: 0 })))
     expect(detalle.ventas).toMatchObject({ cantidad: 1, ticketPromedio: 15_000 })
+  })
+
+  it('Ventas por origen suma las aperturas cerradas y abiertas de ambos comedores, sin incluir Frente', async () => {
+    const { pedir, entrar, admin, frente } = await cajas()
+    const uno = await entrar('comedor')
+    const dos = await entrar('comedor2')
+    for (const vendedor of [frente, uno, dos, uno]) {
+      expect((await pedir(vendedor, 'POST', '/caja/abrir', {})).status).toBe(200)
+      expect((await pedir(vendedor, 'POST', '/ventas', unaChipa)).status).toBe(200)
+      if (vendedor === uno) {
+        expect((await pedir(uno, 'POST', '/caja/cerrar', { contado: 4000 })).status).toBe(200)
+        vi.setSystemTime(new Date('2026-12-21T14:00:00Z'))
+      }
+    }
+    const ventas = async (filtro: string) => (await pedir<Venta[]>(admin, 'GET', `/ventas?${filtro}`)).body
+    expect(await ventas('cajaDe=comedor')).toMatchObject([
+      { puntoNombre: 'Comedor Caja 1', cajaCerrada: true }, { puntoNombre: 'Comedor Caja 1', cajaCerrada: true },
+    ])
+    expect(await ventas('tipoPunto=comedor')).toMatchObject([
+      { punto: 'comedor' }, { puntoNombre: 'Comedor Caja 2', cajaCerrada: false }, { punto: 'comedor' },
+    ])
+    expect(await ventas('tipoPunto=comedor&hasta=2026-12-20')).toMatchObject([{ punto: 'comedor' }])
+    expect(await ventas('')).toHaveLength(4)
+    expect((await pedir(uno, 'GET', '/ventas?tipoPunto=comedor')).body).toEqual([])
   })
 
   it('cada punto cobra su precio y consume primero los lotes más viejos de su depósito', async () => {
@@ -233,6 +276,34 @@ describe('caja, ventas y facturación', () => {
     expect((await recientesComedor())[0].anulableHasta).toBeNull()
     expect((await anular(comedor, nuevaComedor.id)).status).toBe(403)
     expect((await anular(admin, nuevaComedor.id)).body.anulada).toBe(true)
+  })
+
+  it('solo Dev calibra la factura; administración conserva la numeración sin alterar el formato', async () => {
+    const { pedir, entrar, admin, frente } = await cajas()
+    const dev = await entrar('dev')
+    const ruta = '/factura/config?talonario=comedor'
+    const formato = { margenIzquierdo: 2, fecha: { x: 40, y: 43 }, columnaPrecio: 144, tamanoLetra: 8, altoRenglon: 5, maxRenglones: 9 }
+    const calibrada = await pedir<ConfigFactura>(dev, 'PUT', ruta, formato)
+    expect(calibrada.status).toBe(200)
+    expect(calibrada.body).toMatchObject(formato)
+
+    const numeracion = { timbrado: '12345678', prefijo: '002-003', numeroInicial: 101, numeroFinal: 250, venceTimbrado: '2027-12-31' }
+    expect((await pedir(frente, 'PUT', ruta, numeracion)).status).toBe(403)
+    expect((await pedir(admin, 'PUT', ruta, numeracion)).status).toBe(200)
+    const actual = { ...calibrada.body, ...numeracion, numeroInicial: 102 }
+    expect((await pedir(admin, 'PUT', ruta, { ...actual, fecha: { y: 43, x: 40 } })).status).toBe(200)
+    for (const cambio of [
+      { margenSuperior: -1 }, { duplicado: { x: 1, y: 165 } }, { columnaCodigo: 10 }, { tamanoLetra: 10 },
+      { altoRenglon: 6 }, { maxRenglones: 12 }, { anchoHoja: 210 }, { version: 1 },
+      { ...actual, numeroInicial: 103, fecha: { x: 41, y: 43 } },
+    ]) {
+      expect((await pedir(admin, 'PUT', ruta, cambio)).status, JSON.stringify(cambio)).toBe(403)
+    }
+    expect((await pedir(admin, 'PUT', '/factura/config', { margenIzquierdo: 0 })).status).toBe(403)
+    expect((await pedir(admin, 'PUT', '/factura/usos', { frente: 'comedor', margenSuperior: 1 })).status).toBe(403)
+    expect((await pedir(admin, 'GET', '/factura/usos')).body.frente).toBe('frente')
+    expect((await pedir(frente, 'GET', ruta)).body).toEqual(actual)
+    expect((await pedir(admin, 'GET', '/factura/proxima?talonario=comedor')).body.numero).toBe(102)
   })
 
   it('la vista previa no emite y reimprimir conserva la factura aunque cambie el talonario', async () => {

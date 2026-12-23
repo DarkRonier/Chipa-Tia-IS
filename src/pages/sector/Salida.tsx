@@ -7,12 +7,13 @@ import { post } from '../../cliente/api'
 import { useCategorias, useDepositos } from '../../cliente/catalogo'
 import { useAccion, useConsulta, useRefresco } from '../../cliente/consultas'
 import { Aviso, ConDatos } from '../../components/Estado'
-import { useSector, useSectorActivo } from '../../components/Layout'
+import { SelectorSector, useSector, useSectorActivo } from '../../components/Layout'
 import BotonIcono from '../../components/BotonIcono'
 import { IconoEnvio, IconoVenta } from '../../components/Iconos'
 import Volver from '../../components/Volver'
 import { diaPY, fechaHoraPY } from '../../shared/hora'
 import { cifra } from '../../shared/dinero'
+import { veTodosLosSectores } from '../../shared/permisos'
 import {
   cantidadConUnidad, CATEGORIA_MATERIA_PRIMA, DEPOSITO, type Movimiento, type ParteLote,
   type PedidoEnvio, type Producto, type RespuestaEnvio, type StockFila, type Sucursal,
@@ -107,7 +108,8 @@ export function TableroSalida({ envio }: { envio?: EnvioSucursal }) {
   const hoy = diaPY()
   const deHoy = useConsulta<Movimiento[]>(envio ? null : '/movimientos', { sector, desde: hoy, hasta: hoy, tipo: 'salida_venta' })
   const sucursales = useConsulta<Sucursal[]>(envio ? '/sucursales' : null)
-  const carga = useCarga(claveCarga(envio ? 'envio' : 'salida', useUsuario().id, sector), esSalida, vacia)
+  const usuario = useUsuario()
+  const carga = useCarga(claveCarga(envio ? 'envio' : 'salida', usuario.id, sector), esSalida, vacia)
   const { desde, hacia, lineas } = carga.datos
   const [confirmacion, setConfirmacion] = useState<number | null>(null)
   const confirmando = confirmacion === carga.revision
@@ -187,6 +189,7 @@ export function TableroSalida({ envio }: { envio?: EnvioSucursal }) {
       <Volver titulo={envio ? 'Envío a sucursal' : 'Sacar para la venta'} icono={envio ? <IconoEnvio /> : <IconoVenta />} accion={
         <LimpiarCarga key={carga.revision} deshabilitado={registrar.enviando} alLimpiar={() => { limpiar(); carga.limpiar() }} />
       } />
+      {envio && veTodosLosSectores(usuario) && <SelectorSector />}
       <Aviso>{carga.error}</Aviso>
       <div className="prod-tablero salida-tablero">
         <section className="prod-tabla prod-entra salida-hoy">
