@@ -14,15 +14,14 @@
 // no se registra ninguna.
 import { Hono } from 'hono'
 import {
-  DEPOSITO,
+  DEPOSITO, type BloqueAjuste,
   type EnvioResumen, type Movimiento, type ParteLote, type RespuestaSalida, type VendidoFila, type RespuestaEnvio, type SectorId, type StockCaja, type StockFila, type TipoAjuste, type TipoProducto, type TipoDeposito, type TipoMovimiento,
 } from '../../shared/tipos'
 import { cifra } from '../../shared/dinero'
 import { limiteEnvios, puede } from '../../shared/permisos'
 import { puntoDe, sqlEsComedor } from './puntos'
-import { sentenciaAuditoria } from '../auditoria'
 import { leerMovimientos, paginaMovimientos } from '../consultas'
-import { ahora, nuevoId, sentencia, todas, una } from '../db'
+import { agruparPorId, ahora, nuevoId, sentencia, todas, una } from '../db'
 import type { BaseD1, Entorno, SentenciaD1, UsuarioSesion } from '../entorno'
 import { conflicto, esStockInsuficiente, invalido, prohibido } from '../errores'
 import { requiere, sectorPara } from '../sesion'
@@ -647,63 +646,81 @@ rutasStock.post('/ajustes', async (c, next) => {
   if (!puede(u, esPerdida ? 'stock.merma' : 'stock.ajustar')) {
     throw prohibido('Los ajustes y el stock inicial los hace el administrador. Vos podés registrar mermas y vencimientos.')
   }
-  const productoId = leerProductoId(b.productoId)
-  const producto = productoParaMover(await leerProductos(db, [productoId], sectorQueMueve(u, b.sector)), productoId)
-  const sector = producto.sector
-  const conLotes = await sectorConLotes(db, sector)
-  const lote = leerLote(b.lote, conLotes, 'Indicá el lote.', producto)
-  const cantidad = consumo ? b.cantidad : cantidadPositiva(b.cantidad)
-  if (typeof cantidad !== 'number' || !Number.isFinite(cantidad) || cantidad <= 0 || cantidad > MAX_CANTIDAD || Math.round(cantidad * 1000) / 1000 !== cantidad) {
-    throw invalido('Indicá una cantidad positiva con hasta tres decimales.')
-  }
-  const deposito = producto.tipo === 'insumo_interno'
+  // Los clientes anteriores y el consumo interno continúan enviando una sola línea.
+  const bloque = b.items !== undefined
+  const items = bloque ? b.items : [b]
+  if (!Array.isArray(items) || !items.length || items.length > 1000) throw invalido('Cargá entre 1 y 1.000 líneas.')
+  const crudos = (items as unknown[]).map((item) => {
+    if (!item || typeof item !== 'object') throw invalido('Revisá los productos del ajuste.')
+    return item as Record<string, unknown>
+  })
+  const productos = await leerProductos(db, crudos.map((it) => leerProductoId(it.productoId)), sectorQueMueve(u, b.sector))
+  const conLotes = new Set((await todas<{ id: SectorId }>(db, 'SELECT id FROM sectores WHERE con_lotes = 1')).map((s) => s.id))
+  const interno = [...productos.values()].some((p) => p.tipo === 'insumo_interno')
+  const deposito = interno
     ? await leerDeposito(db, b.depositoId, null, 'el almacén', 'almacen')
-    : await leerDeposito(db, b.depositoId, await almacenPorDefecto(db), 'el depósito', undefined, true)
-  let signo: 1 | -1
-  if (consumo) {
-    if (producto.tipo !== 'insumo_interno') throw invalido('El consumo interno es solo para insumos internos.')
-    if (b.sentido !== undefined || lote) throw invalido('El consumo interno siempre resta y no usa lote.')
-    signo = -1
-  } else if (tipo === 'ajuste') {
-    if (b.sentido !== 1 && b.sentido !== -1) throw invalido('Elegí si el ajuste suma o resta.')
-    signo = b.sentido
-  } else {
-    signo = tipo === 'stock_inicial' ? 1 : -1
-  }
-  // La materia prima entra solo con una factura de compra, que le pone el lote del proveedor (Mati, 2026-12-20): acá
-  // se puede restar (merma, vencimiento, ajuste), no sumar.
-  if (signo > 0 && (producto.tipo === 'materia_prima' || deposito.id === DEPOSITO.materiaPrima)) {
-    throw invalido(producto.tipo === 'materia_prima'
-      ? `${producto.nombre} es materia prima: solo entra al stock con la factura de compra del proveedor. Cargala en Compras.`
-      : 'Al depósito de materia prima solo se entra con la factura de compra del proveedor. Cargala en Compras.')
-  }
+    : await leerDeposito(db, b.depositoId, vacio(b.depositoId) ? await almacenPorDefecto(db) : null, 'el depósito', undefined, true)
+  const vistos = new Set<string>()
+  const lineas = crudos.map((it) => {
+    const productoId = leerProductoId(it.productoId)
+    const producto = productoParaMover(productos, productoId)
+    const { sector, nombre } = producto
+    const lote = leerLote(it.lote, conLotes.has(sector), `Indicá el lote de ${nombre}.`, producto)
+    const clave = JSON.stringify([productoId, lote])
+    if (vistos.has(clave)) throw invalido(`${nombre}${enLote(lote)} está repetido en el ajuste.`)
+    vistos.add(clave)
+    const cantidad = consumo ? it.cantidad : cantidadPositiva(it.cantidad)
+    if (typeof cantidad !== 'number' || !Number.isFinite(cantidad) || cantidad <= 0 || cantidad > MAX_CANTIDAD || Math.round(cantidad * 1000) / 1000 !== cantidad) {
+      throw invalido('Indicá una cantidad positiva con hasta tres decimales.')
+    }
+    let signo = tipo === 'stock_inicial' ? 1 : -1
+    if (consumo) {
+      if (producto.tipo !== 'insumo_interno') throw invalido('El consumo interno es solo para insumos internos.')
+      if (it.sentido !== undefined || lote) throw invalido('El consumo interno siempre resta y no usa lote.')
+    } else if (tipo === 'ajuste') {
+      if (it.sentido !== 1 && it.sentido !== -1) throw invalido('Elegí si el ajuste suma o resta.')
+      signo = it.sentido
+    }
+    if (signo > 0 && (producto.tipo === 'materia_prima' || deposito.id === DEPOSITO.materiaPrima)) {
+      throw invalido(producto.tipo === 'materia_prima'
+        ? `${nombre} es materia prima: solo entra al stock con la factura de compra del proveedor. Cargala en Compras.`
+        : 'Al depósito de materia prima solo se entra con la factura de compra del proveedor. Cargala en Compras.')
+    }
+    return { id: nuevoId(), auditoria: nuevoId(), sector, productoId, nombre, lote, delta: signo * cantidad }
+  })
   if (vacio(b.motivo) || (typeof b.motivo === 'string' && !b.motivo.trim())) throw invalido('Escribí el motivo.')
   const motivo = consumo
     ? `Consumo interno: ${texto(b.motivo, 'El motivo', { max: 280 })}`
     : texto(b.motivo, 'El motivo', { max: 300 })
 
-  const id = nuevoId()
+  const ajusteId = nuevoId()
   const { fecha, dia } = ahora()
-  const antes = await stockActual(db, sector, productoId, lote, deposito.id)
-  const delta = signo * cantidad
-  await conControlDeStock(
-    db,
-    [
-      sentenciaMovimiento(db, {
-        id, sector, productoId, depositoId: deposito.id, lote, tipo, cantidad: delta, motivo, usuarioId: u.id, fecha, dia,
-      }),
-      sentenciaAuditoria(db, {
-        tabla: 'movimientos',
-        registroId: id,
-        accion: 'ajustar',
-        usuarioId: u.id,
-        antes: { sector, productoId, producto: producto.nombre, lote, deposito: deposito.nombre, stock: antes },
-        despues: { sector, productoId, producto: producto.nombre, lote, deposito: deposito.nombre, stock: antes + delta, tipo, cantidad: delta, motivo },
-      }),
-    ],
-    signo < 0 ? [{ sector, productoId, nombre: producto.nombre, lote, deposito, sale: cantidad }] : [],
-  )
-  const [m] = await movimientosEnOrden(db, [id])
+  // Dos sentencias para todo el bloque. El saldo auditado se lee dentro de la misma transacción
+  // que el movimiento: si el trigger rechaza una resta, tampoco queda su auditoría.
+  const datos = JSON.stringify(lineas)
+  const detalle = `WITH lineas AS (
+    SELECT json_extract(value,'$.id') AS id, json_extract(value,'$.auditoria') AS auditoria,
+           json_extract(value,'$.sector') AS sector, json_extract(value,'$.productoId') AS producto,
+           json_extract(value,'$.nombre') AS nombre, json_extract(value,'$.lote') AS lote,
+           json_extract(value,'$.delta') AS delta FROM json_each(?))`
+  const campos = `'sector',sector,'productoId',producto,'producto',nombre,'lote',lote,'deposito',?`
+  await conControlDeStock(db, [
+    sentencia(db, `${detalle}, saldos AS (
+      SELECT l.*, COALESCE((SELECT SUM(m.cantidad) FROM movimientos m WHERE m.deposito_id = ?
+        AND m.sector = l.sector AND m.producto_id = l.producto
+        AND (m.lote IS l.lote OR NOT EXISTS (SELECT 1 FROM sectores WHERE id = l.sector AND con_lotes = 1))), 0) AS saldo
+      FROM lineas l)
+      INSERT INTO auditoria (id, tabla, registro_id, accion, usuario_id, fecha, antes, despues)
+      SELECT auditoria, 'movimientos', id, 'ajustar', ?, ?, json_object(${campos},'stock',saldo),
+             json_object(${campos},'stock',saldo+delta,'tipo',?,'cantidad',delta,'motivo',?) FROM saldos`,
+    datos, deposito.id, u.id, fecha, deposito.nombre, deposito.nombre, tipo, motivo),
+    sentencia(db, `${detalle}
+      INSERT INTO movimientos (id, sector, producto_id, deposito_id, lote, tipo, cantidad, motivo, usuario_id, fecha, dia, ajuste_id)
+      SELECT id, sector, producto, ?, lote, ?, delta, ?, ?, ?, ?, ? FROM lineas`,
+    datos, deposito.id, tipo, motivo, u.id, fecha, dia, ajusteId),
+  ], lineas.filter((l) => l.delta < 0).map((l) => ({ ...l, deposito, sale: -l.delta })))
+  if (bloque) return c.json({ ajusteId, fecha })
+  const [m] = await movimientosEnOrden(db, [lineas[0].id])
   return c.json<Movimiento>(m)
 })
 
@@ -750,6 +767,33 @@ rutasStock.post('/transferencias', requiere('stock.mover'), async (c) => {
 })
 
 // ---------- Historial (D05) ----------
+
+// Limitar las operaciones, no los productos. Antes de ajuste_id la apertura del catálogo
+// y las correcciones compartían el instante exacto de la operación, no solo el minuto visible.
+rutasStock.get('/movimientos/ajustes', requiere('historial.ver'), requiere('stock.merma'), async (c) => {
+  const deposito = texto(c.req.query('deposito'), 'el depósito', { max: 100 })
+  type Fila = Omit<BloqueAjuste, 'items' | 'id'> & BloqueAjuste['items'][number] & { bloque: string }
+  const filas = await todas<Fila>(c.env.DB, `WITH lineas AS (
+    SELECT rowid AS fila, id, producto_id, usuario_id, fecha, tipo, motivo, lote, cantidad,
+           COALESCE(ajuste_id, json_array(fecha, usuario_id, tipo, motivo, produccion_id, compra_id, venta_id)) AS bloque
+    FROM movimientos WHERE deposito_id = ? AND tipo IN ('ajuste', 'merma', 'vencimiento', 'stock_inicial')
+  ), ultimos AS (
+    SELECT bloque, MAX(fecha) AS momento, MAX(fila) AS orden FROM lineas
+    GROUP BY bloque ORDER BY momento DESC, orden DESC LIMIT 10
+  )
+  SELECT l.bloque, l.id, l.fecha, l.tipo, l.motivo, u.nombre AS usuarioNombre, l.producto_id AS productoId,
+         p.nombre AS productoNombre, p.unidad, l.lote, l.cantidad
+    FROM ultimos a JOIN lineas l ON l.bloque = a.bloque
+    JOIN productos p ON p.id = l.producto_id JOIN usuarios u ON u.id = l.usuario_id
+    ORDER BY a.momento DESC, a.orden DESC, l.fila`, deposito)
+  const grupos = agruparPorId(filas, (f) => f.bloque)
+  return c.json<BloqueAjuste[]>([...grupos.values()].map((grupo) => {
+    const { id, fecha, tipo, motivo, usuarioNombre } = grupo[0]
+    const items = grupo.map(({ id, productoId, productoNombre, unidad, lote, cantidad }) =>
+      ({ id, productoId, productoNombre, unidad, lote, cantidad }))
+    return { id, fecha, tipo, motivo, usuarioNombre, items }
+  }))
+})
 
 // Las cajas no ven el historial (revisión 2026-11-30, I6). `todos=1` (todos los sectores) es solo para quien no tiene
 // sector propio: un sector siempre ve lo suyo.

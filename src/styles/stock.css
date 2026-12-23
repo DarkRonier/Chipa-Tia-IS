@@ -188,7 +188,42 @@ button.stk-item-nuevo { border-style: dashed; color: var(--marca-texto); font-we
 .stk-ventana > .campo, .stk-ventana > .segmentado, .stk-ventana > .numero { margin-bottom: 0.85rem; }
 .stk-ventana > .stk-ayuda { margin-bottom: 0.6rem; }
 .stk-ventana > .btn-primario { width: 100%; }
+.stk-ajustar .stk-tipos { display: flex; }
+.stk-ajustar .stk-tipos button:disabled { opacity: 0.55; cursor: default; }
+.stk-lineas-ajuste { max-height: 39dvh; overflow-y: auto; margin-bottom: 0.85rem; }
+.stk-linea-ajuste {
+  display: grid; grid-template-columns: minmax(0, 1fr) 8rem 7.5rem 44px; gap: 0.5rem;
+  align-items: center; padding-block: 0.6rem; border-bottom: 1px solid var(--borde);
+}
+.stk-articulo { overflow-wrap: anywhere; }
+.stk-articulo input { width: 100%; margin-top: 0.3rem; }
+.stk-linea-ajuste .btn-discreto { width: 44px; height: 44px; padding: 0; justify-content: center; }
+.stk-linea-ajuste input, .stk-linea-ajuste select { min-width: 0; }
+.stk-bloque-ajuste {
+  background: var(--superficie); border: 1px solid var(--borde); border-radius: 12px;
+  margin-bottom: 0.65rem; overflow-wrap: anywhere;
+}
+.stk-bloque-ajuste summary {
+  display: flex; flex-wrap: wrap; gap: 0.45rem 1rem; align-items: center; padding: 1rem; cursor: pointer;
+}
+.stk-bloque-ajuste summary::-webkit-details-marker { display: none; }
+.stk-bloque-ajuste summary::after {
+  content: ''; width: 0.5rem; height: 0.5rem; border: solid var(--suave); border-width: 2px 2px 0 0; transform: rotate(45deg);
+}
+.stk-bloque-ajuste[open] summary::after { transform: rotate(135deg); }
+.stk-cuenta-ajuste { margin-left: auto; font-weight: 600; }
+.stk-bloque-ajuste > p { margin: 0 1rem 0.8rem; }
+.stk-bloque-ajuste .tabla { box-shadow: none; border-radius: 0 0 12px 12px; }
+.stk-bloque-ajuste .tabla tr:last-child td { border: none; }
 @media (max-width: 639px) {
+  .stk-ajustar .stk-tipos button { padding-inline: 0.2rem; font-size: 0.85rem; }
+  .stk-linea-ajuste { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; }
+  .stk-articulo { grid-column: 1 / -1; }
+  .stk-bloque-ajuste summary strong { grid-area: 1 / 1 / 2 / 3; }
+  .stk-bloque-ajuste summary { display: grid; grid-template-columns: 1fr auto auto; gap: 0.45rem; padding: 0.75rem; }
+  .stk-bloque-ajuste summary::after { grid-row: 1; grid-column: 3; justify-self: end; }
+  .stk-cuenta-ajuste { grid-area: 2 / 2 / 3 / -1; font-size: 0.85rem; }
+  .stk-bloque-ajuste .stk-etiqueta { grid-column: 1 / -1; justify-self: start; }
   .stk-sobre-tabla { flex-direction: column; align-items: stretch; }
   .stk-acciones .stk-accion { flex: 1 1 auto; }
   .stk-tabla .stk-col-cat { display: none; }
