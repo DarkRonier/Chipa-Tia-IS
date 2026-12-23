@@ -95,13 +95,16 @@ it('los permisos de productos no habilitan cambiar códigos ni crear depósitos'
   expect((await pedir(cocina, 'POST', '/productos', { ...datos, depositoDefaultId: 'd1' })).status).toBe(403)
 })
 
-it('exporta el depósito por su etiqueta y deja vacío el no asignado', async () => {
+it('omite sector y depósito en el CSV de productos', async () => {
   const { entrar, pedir } = await nuevaPrueba()
   const token = await entrar('admin')
   const p = ok(await pedir<Producto>(token, 'POST', '/productos', { ...datos, depositoDefaultId: 'frio' }))
   const filas = filasExportacion([p, { ...p, depositoDefaultId: null }], {
-    sector: id => id, categoria: id => id ?? '', sectoresCategoria: () => [], deposito: id => id === 'frio' ? 'C1' : '',
+    sector: () => 'Sector de prueba', categoria: id => id ?? '', sectoresCategoria: () => [p.sector],
   })
-  const columna = ENCABEZADOS_EXPORTACION.indexOf('Depósito predeterminado')
-  expect(filas.map(f => f[columna])).toEqual(['C1', ''])
+  expect(ENCABEZADOS_EXPORTACION).not.toContain('Sector')
+  expect(ENCABEZADOS_EXPORTACION).not.toContain('Depósito predeterminado')
+  expect(filas[0]).toHaveLength(ENCABEZADOS_EXPORTACION.length)
+  expect(filas[0]).not.toContain('Sector de prueba')
+  expect(filas[0]).toEqual(filas[1])
 })
