@@ -32,7 +32,7 @@ export interface BorradorCompra {
   renglones: RenglonCompra[]
 }
 
-export const claveBorradorCompra = (usuarioId: string) => `chipa-tia-compra:${usuarioId}`
+export const claveBorradorCompra = (usuarioId: string) => `chipa-tia-compra:${import.meta.env.PROD && import.meta.env.VITE_MODO === 'demo' ? 'catalogo-v1:' : ''}${usuarioId}`
 
 /** Un renglón con algo elegido (producto o gasto libre); la línea vacía del final no cuenta. */
 export const renglonUsado = (r: Pick<RenglonCompra, 'productoId' | 'libre'>) => !!r.productoId || r.libre

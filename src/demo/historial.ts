@@ -12,7 +12,7 @@ import type { D1SqlJs } from './d1-sqljs'
 
 const DIAS = 14
 
-async function cargarMesasDemo(d1: D1SqlJs, existentes: { nombre: string }[] = []) {
+export async function cargarMesasDemo(d1: D1SqlJs, existentes: { nombre: string }[] = []) {
   const ahora = new Date().toISOString()
   const usados = new Set(existentes.map((m) => m.nombre.toLowerCase()))
   await d1.batch(puestos.slice(existentes.length).map((_, i) => {

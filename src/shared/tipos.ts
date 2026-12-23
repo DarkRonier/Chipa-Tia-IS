@@ -1102,6 +1102,8 @@ export interface Caja {
   fondoInicial: number
   cerradaPorNombre: string | null
   cerradaEn: string | null
+  revisadaPorNombre: string | null
+  revisadaEn: string | null
   /** Ventas cobradas (sin las anuladas ni las de Gs. 0), igual que en Finanzas y en el reporte detallado. */
   cantidadVentas: number
   /** Ventas de Gs. 0 (descuento total, con motivo): se cuentan aparte. */
@@ -1110,7 +1112,10 @@ export interface Caja {
   totales: TotalesMedio[]
   /** Efectivo que debería haber en la caja ahora (o al cerrar). */
   esperadoEfectivo: number
+  /** Declaración de quien cerró, sin reemplazarla por el importe entregado. */
   contadoEfectivo: number | null
+  /** Efectivo que recibió Administración al revisar. Null si no se registró. */
+  entregadoEfectivo: number | null
   diferencia: number | null
   notaCierre: string
   /** Solo en el detalle. */

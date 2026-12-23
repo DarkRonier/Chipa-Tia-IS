@@ -15,7 +15,7 @@ export interface CargaSalida { desde: string; hacia: string; lineas: Linea[] }
 
 type Carga = CargaProduccion | CargaSalida
 export function claveCarga(tipo: 'produccion' | 'envio' | 'salida', usuario: string, sector: SectorId) {
-  return `chipa-tia-carga:${import.meta.env.BASE_URL}:${tipo}:${usuario}:${sector}`
+  return `chipa-tia-carga:${import.meta.env.PROD && import.meta.env.VITE_MODO === 'demo' ? 'catalogo-v1:' : ''}${import.meta.env.BASE_URL}:${tipo}:${usuario}:${sector}`
 }
 
 const objeto = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object'

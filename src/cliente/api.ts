@@ -4,7 +4,7 @@ import type { ErrorRespuesta } from '../shared/tipos'
 
 export const esDemo = import.meta.env.VITE_MODO === 'demo'
 
-const CLAVE_TOKEN = 'chipa-tia-token'
+const CLAVE_TOKEN = 'chipa-tia-token' + (esDemo && import.meta.env.PROD ? '-catalogo-v1' : '')
 
 /** Error que devuelve la API, con el mensaje listo para mostrar. */
 export class ErrorDeApi extends Error {

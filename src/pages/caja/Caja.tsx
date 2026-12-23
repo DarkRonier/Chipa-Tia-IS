@@ -1,13 +1,13 @@
 // M11–M13: la caja del local. El cajero abre la caja con el fondo inicial, vende, imprime la factura preimpresa y cierra
-// marcando la hora (Mati, 20/12: no ve cuánto dinero debería haber ni carga ingresos o retiros; arquear es de
-// administración). Frente y Comedor comparten la pantalla de venta. El servidor indica qué venta puede anular
+// declarando el efectivo sin ver el esperado. Administración registra la entrega en la revisión.
+// Frente y Comedor comparten la pantalla de venta. El servidor indica qué venta puede anular
 // el vendedor y hasta cuándo. Administración ve ventas e historial y configura la factura, pero no vende.
-// Hay varios puntos de venta (Mati, 2026-12-18): Frente, Comedor 1, Comedor 2… (los crea el usuario Dev). Cada uno es
+// Hay varios puntos de venta: Frente, Comedor Caja 1, Comedor Caja 2… (los crea el usuario Dev). Cada uno es
 // una caja con su apertura y su cierre. Los del comedor venden de Venta comedor al precio comedor y tienen además las
 // mesas (./Mesas.tsx). El peso se carga en el detalle de venta. Con varias cajas se elige arriba en cuál se está.
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router-dom'
-import { ErrorDeApi, post } from '../../cliente/api'
+import { ErrorDeApi, patch, post } from '../../cliente/api'
 import {
   claveBorradorVenta, descuentoFrente, guardarBorradorVenta, leerBorradorVenta, versionBorradorVenta, type BorradorVenta, type PlatoVenta,
 } from '../../cliente/borrador-venta'
@@ -20,6 +20,7 @@ import { mensajeDe, useAccion, useConsulta, useRefresco } from '../../cliente/co
 import { imprimir, nombreSeguro } from '../../cliente/imprimir'
 import { usePuede, useUsuario } from '../../cliente/sesion'
 import { RangoFechas } from '../../components/Fecha'
+import { normalizar } from '../../components/Buscador'
 import { Aviso, Cargando, ConDatos } from '../../components/Estado'
 import { BotonPDF, EncabezadoImpresion } from '../../components/Impresion'
 import { Icono } from '../../components/Iconos'
@@ -30,7 +31,7 @@ import { MINUTOS_ANULAR_PROPIA } from '../../shared/permisos'
 import { leerPeso, montoPlato, problemaPeso, textoPlato, type CuentaMesa, type Mesa } from '../../shared/mesas'
 import {
   NOMBRE_MEDIO_PAGO, tipoDePunto, type PuntoCaja,
-  type Caja as TipoCaja, type CajaSinImportes, type MovimientoCaja, type PedidoVenta, type ProductoVenta, type Usuario, type Venta, type VentaItem,
+  type Caja as TipoCaja, type CajaSinImportes, type MovimientoCaja, type PedidoVenta, type ProductoVenta, type Venta, type VentaItem,
 } from '../../shared/tipos'
 import { ConfigurarFactura, useFactura } from './Factura'
 import RecientesFrente, { detalleCobro } from './RecientesFrente'
@@ -39,9 +40,8 @@ import '../../styles/compras.css'
 import '../../styles/caja.css'
 import BotonIcono, { Acciones } from '../../components/BotonIcono'
 import { parteNueva, type ParteForm } from '../../components/PartesPago'
-import Clientes from './Clientes'
 
-type Pestana = 'mesas' | 'vender' | 'ventas' | 'caja' | 'factura' | 'historial' | 'clientes'
+type Pestana = 'mesas' | 'vender' | 'ventas' | 'caja' | 'factura' | 'historial'
 
 export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
   const puede = usePuede()
@@ -57,41 +57,33 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
   const pedido = params.get('punto')
   const punto: PuntoCaja = pedido && puntos.includes(pedido) ? pedido : puntos[0] ?? 'frente'
   const tipo = tipoDePunto(punto)
-  const caja = useConsulta<TipoCaja | CajaSinImportes | null>('/caja', { punto })
+
   const operaMesas = tipo === 'comedor' && puede('mesas.operar')
   const [cerrando, setCerrando] = useState(false)
   // La caja recién cerrada, para mostrar el resumen del cierre (I11) en vez de pasar directo a «Abrir caja».
   const [cerrada, setCerrada] = useState<TipoCaja | CajaSinImportes | null>(null)
   const pestanas: [Pestana, string][] = soloVender ? [enMesas ? ['mesas', 'Mesas'] : ['vender', 'Vender']] : [
-    ...(tipo === 'comedor' && puede('reportes.detallados') ? [['mesas', 'Mesas'] as [Pestana, string]] : []),
     ['ventas', 'Ventas'],
-    ...(puede('clientes.mayorista') ? [['clientes', 'Clientes'] as [Pestana, string]] : []),
+    ...(puede('reportes.detallados') ? [['mesas', 'Mesas'] as [Pestana, string]] : []),
     ['caja', 'Caja y cierre'],
     ...(puede('facturas.configurar') ? [['factura', 'Factura'] as [Pestana, string]] : []),
-    ...(puede('reportes.detallados') ? [['historial', 'Cajas anteriores'] as [Pestana, string]] : []),
+    ...(puede('reportes.detallados') ? [['historial', 'Historial de cajas'] as [Pestana, string]] : []),
   ]
   const pedida = params.get('ver')
   const pestana: Pestana = pestanas.some(([p]) => p === pedida) ? (pedida as Pestana) : pestanas[0][0]
-  const ir = (p: Pestana, pu: PuntoCaja = punto) => {
+  const ir = (p: Pestana, pu: PuntoCaja = p === 'ventas' ? pedido ?? '' : punto) => {
     setCerrada(null)
-    setParams(pu && (pu !== puntos[0] || p === 'ventas') ? { ver: p, punto: pu } : { ver: p }, { replace: true })
+    const conPunto = pu && (p === 'ventas' || (p !== 'mesas' && pu !== puntos[0]) || enMesas)
+    setParams(conPunto ? { ver: p, punto: pu } : { ver: p }, { replace: true })
   }
-  // El administrador mira las mesas y los precios del kilo aunque la caja del comedor esté cerrada
-  // (M10, ronda 2); la caja del comedor necesita la caja abierta para operarlas.
+  // La ocupación es del salón, no de un punto de cobro.
   const mesasSinCaja = pestana === 'mesas' && !puede('mesas.operar')
   // El administrador ve en «Ventas» todas las ventas de todas las cajas, con filtros (Mati, 2026-12-18); no depende de una caja.
   const todasLasVentas = pestana === 'ventas' && puede('reportes.detallados')
   const necesitaCaja = (pestana === 'mesas' && !mesasSinCaja) || pestana === 'vender' || (pestana === 'ventas' && !todasLasVentas) || pestana === 'caja'
-  // Otro usuario puede abrir o cerrar la caja mientras Administración mira Ventas o Mesas.
+  const caja = useConsulta<TipoCaja | CajaSinImportes | null>(necesitaCaja ? '/caja' : null, { punto })
   const supervisaCaja = pestana === 'caja' && puede('caja.arquear')
-  const recargarCaja = caja.recargar
-  const anterior = useRef({ punto, pestana })
-  useEffect(() => {
-    // Si cambió el punto la consulta ya se vuelve a pedir por su nueva URL.
-    if ((mesasSinCaja || supervisaCaja) && anterior.current.pestana !== pestana && anterior.current.punto === punto) recargarCaja()
-    anterior.current = { punto, pestana }
-  }, [punto, pestana, mesasSinCaja, supervisaCaja, recargarCaja])
-  useRefresco(recargarCaja, SEGUNDOS_REFRESCO_MESAS * 1000, mesasSinCaja || supervisaCaja)
+  useRefresco(caja.recargar, SEGUNDOS_REFRESCO_MESAS * 1000, supervisaCaja)
   if (enMesas && !operaMesas) return <Navigate to="/caja" replace />
   if (!enMesas && operaMesas && pedida === 'mesas') return <Navigate to={`/mesas?punto=${encodeURIComponent(punto)}`} replace />
   return (
@@ -106,8 +98,15 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
         )}
       </div>
       {/* Con la caja de otro día a la vista, el aviso de abajo (con el botón al cierre) reemplaza a este. */}
-      {!enMesas && !(necesitaCaja && !eligePunto && caja.datos?.deOtroDia) && <Avisos tipos={['caja_sin_cerrar']} />}
-      {eligePunto && pestana !== 'clientes' && pestana !== 'factura' && pestana !== 'historial' && !todasLasVentas && (
+      {pestana !== 'mesas' && !(necesitaCaja && !eligePunto && caja.datos?.deOtroDia) && <Avisos tipos={['caja_sin_cerrar']} />}
+      {pestanas.length > 1 && (
+        <div className="segmentado" role="tablist">
+          {pestanas.map(([p, t]) => (
+            <button key={p} type="button" role="tab" aria-selected={pestana === p} className={pestana === p ? 'activo' : ''} onClick={() => ir(p)}>{t}</button>
+          ))}
+        </div>
+      )}
+      {eligePunto && necesitaCaja && (
         <div className="segmentado" role="tablist" aria-label="Qué caja">
           {puntos.map((pu) => (
             <button key={pu} type="button" role="tab" aria-selected={punto === pu} className={punto === pu ? 'activo' : ''} onClick={() => ir(pestana, pu)}>
@@ -116,23 +115,16 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
           ))}
         </div>
       )}
-      {pestanas.length > 1 && (
-        <div className="segmentado" role="tablist">
-          {pestanas.map(([p, t]) => (
-            <button key={p} type="button" role="tab" aria-selected={pestana === p} className={pestana === p ? 'activo' : ''} onClick={() => ir(p)}>{t}</button>
-          ))}
-        </div>
-      )}
       {necesitaCaja && (
         <ConDatos consulta={caja}>
           {(c) => !c ? (cerrada ? <ResumenCierre caja={cerrada} alAbrirOtra={() => setCerrada(null)} /> : <AbrirCaja punto={punto} />) : (
             <>
               {!enMesas && c.deOtroDia && (
-                <CajaDeOtroDia caja={c} enElCierre={pestana === 'caja'} conMesas={pestana === 'mesas'} cuenta={conImportes(c)}
+                <CajaDeOtroDia caja={c} enElCierre={pestana === 'caja'} conMesas={pestana === 'mesas'}
                   boton={soloVender ? 'Cerrar caja' : 'Ir a Caja y cierre'} alIrAlCierre={() => (soloVender ? setCerrando(true) : ir('caja'))} />
               )}
               {pestana === 'mesas' && <TableroMesas key={punto} soloCobrar={!!c.deOtroDia} punto={punto} />}
-              {pestana === 'vender' && !c.deOtroDia && <Vender key={punto} operaMesas={operaMesas} punto={punto} alCajaDeOtroDia={recargarCaja} />}
+              {pestana === 'vender' && !c.deOtroDia && <Vender key={punto} operaMesas={operaMesas} punto={punto} alCajaDeOtroDia={caja.recargar} />}
               {pestana === 'ventas' && <VentasDeLaCaja cajaId={c.id} punto={punto} />}
               {pestana === 'caja' && (conImportes(c) ? <EstadoCaja key={c.id} caja={c} alCerrar={setCerrada} /> : (
                 <div className="tarjeta">
@@ -140,24 +132,13 @@ export default function Caja({ enMesas = false }: { enMesas?: boolean }) {
                   <button type="button" className="btn-primario" onClick={() => setCerrando(true)}>Cerrar caja</button>
                 </div>
               ))}
-              {!enMesas && cerrando && !conImportes(c) && <CerrarSinContar caja={c} alVolver={() => setCerrando(false)} alCerrar={(x) => { setCerrando(false); setCerrada(x) }} />}
+              {!enMesas && cerrando && !conImportes(c) && <CierreVendedor key={c.id} caja={c} alVolver={() => setCerrando(false)} alCerrar={(x) => { setCerrando(false); setCerrada(x) }} />}
             </>
           )}
         </ConDatos>
       )}
-      {mesasSinCaja && (
-        <>
-          {caja.datos === null && (
-            <p className="suave">
-              La caja {todosLosPuntos.nombre(punto)} está cerrada: las mesas las cobra una caja del comedor abierta.{' '}
-              <button type="button" className="btn-discreto" onClick={() => ir('caja')}>Abrir la caja {todosLosPuntos.nombre(punto)}</button>
-            </p>
-          )}
-          <TableroMesas />
-        </>
-      )}
+      {mesasSinCaja && <TableroMesas />}
       {todasLasVentas && <TodasLasVentas alElegirCaja={(id) => ir('ventas', id)} />}
-      {pestana === 'clientes' && <Clientes />}
       {pestana === 'factura' && <ConfigurarFactura />}
       {pestana === 'historial' && <Historial />}
     </>
@@ -182,10 +163,8 @@ function CampoImporte({ etiqueta, valor, onChange, autoFocus }: { etiqueta: stri
  * La caja quedó abierta desde otro día (evaluación ronda 4, hallazgo 1): hasta cerrarla no se vende ni se carga a las
  * mesas (el servidor responde 409 con el mismo texto); las mesas que quedaron abiertas se cobran o liberan igual.
  */
-function CajaDeOtroDia({ caja, enElCierre, conMesas, cuenta, boton, alIrAlCierre }: {
+function CajaDeOtroDia({ caja, enElCierre, conMesas, boton, alIrAlCierre }: {
   caja: CajaSinImportes; enElCierre: boolean; conMesas: boolean
-  /** Quien cierra contando el efectivo (administración); el vendedor solo marca la hora. */
-  cuenta: boolean
   boton: string
   alIrAlCierre: () => void
 }) {
@@ -193,7 +172,7 @@ function CajaDeOtroDia({ caja, enElCierre, conMesas, cuenta, boton, alIrAlCierre
     <div className="tarjeta caja-otro-dia" role="alert">
       <p>
         <strong>Esta caja se abrió el {diaLegible(caja.dia).slice(0, 5)}.</strong>{' '}
-        {enElCierre ? `${cuenta ? 'Contá el efectivo y cerrala' : 'Cerrala'} acá abajo; después abrí una nueva para vender hoy.` : 'Cerrala y abrí una nueva para vender hoy.'}
+        {enElCierre ? 'Contá el efectivo y cerrala acá abajo; después abrí una nueva para vender hoy.' : 'Cerrala y abrí una nueva para vender hoy.'}
         {conMesas && ' Las mesas que quedaron abiertas se pueden cobrar o liberar antes de cerrar; no se les puede cargar nada nuevo.'}
       </p>
       {!enElCierre && <button type="button" className="btn-primario" onClick={alIrAlCierre}>{boton}</button>}
@@ -204,12 +183,9 @@ function CajaDeOtroDia({ caja, enElCierre, conMesas, cuenta, boton, alIrAlCierre
 /** La caja con sus importes: la que recibe administración (`caja.arquear`). El vendedor recibe `CajaSinImportes`. */
 const conImportes = (c: TipoCaja | CajaSinImportes): c is TipoCaja => 'totales' in c
 
-/**
- * Cierre del vendedor (Mati, 20/12): queda la hora y quién cerró. No cuenta el efectivo ni ve cuánto debería haber:
- * eso lo controla administración.
- */
-function CerrarSinContar({ caja, alCerrar, alVolver }: { caja: CajaSinImportes; alCerrar: (c: CajaSinImportes) => void; alVolver: () => void }) {
-  const cerrar = useAccion(() => post<CajaSinImportes>(deCaja('/caja/cerrar', caja.punto), {}), 'caja')
+function CierreVendedor({ caja, alCerrar, alVolver }: { caja: CajaSinImportes; alCerrar: (c: CajaSinImportes) => void; alVolver: () => void }) {
+  const [contado, setContado] = useState<number | null>(null)
+  const cerrar = useAccion(() => post<CajaSinImportes>(deCaja('/caja/cerrar', caja.punto), { cajaId: caja.id, contado }), 'caja')
   return (
     <Modal titulo="¿Cerrar caja?" alCerrar={() => { if (!cerrar.enviando) alVolver() }} mostrarCerrar={!cerrar.enviando}>
       <div className="cierre-vendedor">
@@ -220,12 +196,12 @@ function CerrarSinContar({ caja, alCerrar, alVolver }: { caja: CajaSinImportes; 
             <div className="suave chico">Apertura: {fechaHoraPY(caja.abiertaEn)}</div>
           </div>
         </div>
-        <p>Se guardará la hora de cierre. Para volver a vender, abrí la caja de nuevo.</p>
+        <EfectivoContado valor={contado} cambiar={setContado} />
         <Aviso>{cerrar.error}</Aviso>
         <div className="botones-par">
           <button type="button" className="btn-secundario" disabled={cerrar.enviando} onClick={alVolver}>Cancelar</button>
-          <button type="button" className="btn-primario" disabled={cerrar.enviando} onClick={() => void cerrar.ejecutar().then((r) => r && alCerrar(r))}>
-            {cerrar.enviando ? 'Cerrando…' : 'Cerrar caja'}
+          <button type="button" className="btn-primario" disabled={cerrar.enviando || contado === null} onClick={() => void cerrar.ejecutar().then((r) => r && alCerrar(r))}>
+            {cerrar.enviando ? 'Cerrando…' : 'Confirmar cierre'}
           </button>
         </div>
       </div>
@@ -728,60 +704,68 @@ function VentasDeLaCaja({ cajaId, punto }: { cajaId: string; punto: PuntoCaja })
 
 // ---------- Todas las ventas (administrador) ----------
 
-/**
- * Todas las ventas de todas las cajas (Mati, 2026-12-18): el administrador las filtra por vendedor, por caja y por rango
- * de días (por defecto, hoy) y las descarga en PDF tal como están filtradas. Desde acá también reimprime la factura y
- * anula una venta (con motivo).
- */
+// «comedor» ya identifica a la primera caja. El grupo no es un punto de venta.
+const TODO_COMEDOR = 'grupo:comedor'
+
+function FiltroCaja({ valor, elegir, origen = false }: { valor: string; elegir: (id: PuntoCaja) => void; origen?: boolean }) {
+  const puntos = usePuntos()
+  return (
+    <label className="campo">
+      <span>{origen ? 'Origen' : 'Caja'}</span>
+      <select value={valor} onChange={(e) => elegir(e.target.value)}>
+        <option value="">{origen ? 'Todos' : 'Todas'}</option>
+        {puntos.lista.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
+        {origen && <option value={TODO_COMEDOR}>Comedor</option>}
+      </select>
+    </label>
+  )
+}
+
+/** Ventas por caja y período. El vendedor queda identificado en cada venta. */
 function TodasLasVentas({ alElegirCaja }: { alElegirCaja: (id: PuntoCaja) => void }) {
   const hoy = diaPY()
   const [desde, setDesde] = useState(hoy)
   const [hasta, setHasta] = useState(hoy)
-  const [usuario, setUsuario] = useState('')
   const [params] = useSearchParams()
-  const cajaDe = params.get('punto') ?? ''
-  const usuarios = useConsulta<Usuario[]>('/usuarios')
+  const origen = params.get('punto') ?? ''
   const puntos = usePuntos()
-  const rangoMal = desde > hasta
-  const ventas = useConsulta<Venta[]>(rangoMal ? null : '/ventas', { desde, hasta, usuario: usuario || undefined, cajaDe: cajaDe || undefined })
-  useRefresco(ventas.recargar, 60_000, !rangoMal && hasta >= hoy)
+  const grupo = origen === TODO_COMEDOR
+  const rangoMal = !!hasta && desde > hasta
+  const ventas = useConsulta<Venta[]>(rangoMal ? null : '/ventas', {
+    desde, hasta, ...(grupo ? { tipoPunto: 'comedor' } : { cajaDe: origen || undefined }),
+  })
+  useRefresco(ventas.recargar, 60_000, !rangoMal && (!hasta || hasta >= hoy))
   const factura = useFactura()
   const [anulando, setAnulando] = useState<string | null>(null)
   const [motivo, setMotivo] = useState('')
   const anular = useAccion((id: string) => post<Venta>(`/ventas/${id}/anular`, { motivo }), 'venta')
-  const vendedores = (usuarios.datos ?? []).filter((x) => x.rol === 'vendedor')
+
   const lista = ventas.datos ?? []
   const validas = lista.filter((v) => !v.anulada)
   const sinCobro = validas.filter((v) => v.total === 0).length
   const total = validas.reduce((n, v) => n + v.total, 0)
   const anuladas = lista.length - validas.length
-  const nombreUsuario = vendedores.find((x) => x.id === usuario)?.nombre
-  const periodo = desde === hasta ? diaLegible(desde) : `${diaLegible(desde)} al ${diaLegible(hasta)}`
-  const detalle = [periodo, cajaDe && `Caja ${puntos.nombre(cajaDe)}`, nombreUsuario].filter(Boolean).join(' · ')
-  const archivo = nombreArchivoReporte(desde, hasta, ['Ventas', cajaDe && puntos.nombre(cajaDe), nombreUsuario].filter(Boolean).join(' '))
+  const periodo = !desde && !hasta ? 'Todas las fechas' : !hasta ? `Desde ${diaLegible(desde)}` : !desde ? `Hasta ${diaLegible(hasta)}`
+    : desde === hasta ? diaLegible(desde) : `${diaLegible(desde)} al ${diaLegible(hasta)}`
+  const nombre = grupo ? 'Comedor' : origen && puntos.nombre(origen)
+  const detalle = nombre ? `${periodo} · Origen: ${nombre}` : periodo
+  const archivo = nombreArchivoReporte(desde || 'inicio', hasta || 'hoy', nombre ? `Ventas ${nombre}` : 'Ventas')
 
   return (
     <>
       <EncabezadoImpresion titulo="Ventas" detalle={detalle} />
-      <div className="tarjeta filtros no-imprimir">
-        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} obligatorio />
-        <label className="campo">
-          <span>Vendedor</span>
-          <select value={usuario} onChange={(e) => setUsuario(e.target.value)}>
-            <option value="">Todos</option>
-            {vendedores.map((x) => <option key={x.id} value={x.id}>{x.nombre} ({x.usuario})</option>)}
-          </select>
-        </label>
-        <label className="campo">
-          <span>Caja</span>
-          <select value={cajaDe} onChange={(e) => alElegirCaja(e.target.value)}>
-            <option value="">Todas</option>
-            {puntos.lista.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
-          </select>
-        </label>
-        <button type="button" className="btn-secundario btn-accion" disabled={rangoMal} onClick={ventas.recargar}>Actualizar</button>
-        {ventas.actualizadoEn && !ventas.error && <span className="suave chico">Actualizado a las {fechaHoraPY(ventas.actualizadoEn).slice(11)}</span>}
-        {!rangoMal && <BotonPDF archivo={archivo} />}
+      <div className="tarjeta filtros filtros-ventas no-imprimir">
+        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} />
+        <FiltroCaja origen valor={origen} elegir={alElegirCaja} />
+        <div className="acciones-ventas">
+          {ventas.actualizadoEn && !ventas.error && <span className="suave chico">Actualizado a las {fechaHoraPY(ventas.actualizadoEn).slice(11)}</span>}
+          <button type="button" className="btn-discreto" onClick={() => {
+            const fecha = desde || hasta ? '' : hoy
+            setDesde(fecha); setHasta(fecha)
+          }}>{desde || hasta ? 'Todas las fechas' : 'Hoy'}</button>
+          <button type="button" className="btn-secundario btn-accion" disabled={rangoMal} onClick={ventas.recargar}>Actualizar</button>
+          {!rangoMal && <BotonPDF archivo={archivo} className="btn-secundario btn-accion" />}
+        </div>
       </div>
       {rangoMal && <Aviso>La fecha desde no puede ser posterior a la fecha hasta.</Aviso>}
       <Aviso>{factura.error ?? anular.error}</Aviso>
@@ -798,7 +782,7 @@ function TodasLasVentas({ alElegirCaja }: { alElegirCaja: (id: PuntoCaja) => voi
               <table className="tabla tabla-tarjetas">
                 <thead>
                   <tr>
-                    <th>Venta</th><th>Fecha</th><th>Caja</th><th>Vendedor</th><th>Detalle</th><th>Medio</th><th className="num">Total</th>
+                    <th>Venta</th><th>Fecha</th><th>Origen</th><th>Vendedor</th><th>Detalle</th><th>Medio</th><th className="num">Total</th>
                     <th className="acciones no-imprimir"><span className="solo-lector">Acciones</span></th>
                   </tr>
                 </thead>
@@ -812,7 +796,7 @@ function TodasLasVentas({ alElegirCaja }: { alElegirCaja: (id: PuntoCaja) => voi
                           {v.clienteNombre && <div className="suave chico">{v.clienteNombre}</div>}
                         </td>
                         <td data-etiqueta="Fecha">{fechaHoraPY(v.fecha).slice(0, 16)}</td>
-                        <td data-etiqueta="Caja">{v.puntoNombre}{v.cajaCerrada && <div className="suave chico">Caja cerrada</div>}</td>
+                        <td data-etiqueta="Origen">{v.puntoNombre}{v.cajaCerrada && <div className="suave chico">Caja cerrada</div>}</td>
                         <td data-etiqueta="Vendedor">{v.usuarioNombre}</td>
                         <td data-etiqueta="Detalle" className="texto-largo">
                           {v.items.map(textoItem).join(', ')}
@@ -886,6 +870,44 @@ export const textoDiferencia = (n: number) => (n === 0 ? 'Sin diferencia' : n > 
 const textoVentas = (c: TipoCaja) =>
   `${c.cantidadVentas} ${c.cantidadVentas === 1 ? 'venta' : 'ventas'} por ${gs(c.totalVentas)}${c.ventasSinCobro ? ` · ${c.ventasSinCobro} sin cobro (Gs. 0)` : ''}`
 
+function EfectivoContado({ valor, cambiar, entrega = false }: { valor: number | null; cambiar: (n: number | null) => void; entrega?: boolean }) {
+  return (
+    <label className="campo">
+      <span>{entrega ? 'Efectivo entregado (Gs.)' : 'Efectivo contado (Gs.)'}</span>
+      <input inputMode="numeric" value={valor === null ? '' : miles(valor)} placeholder={entrega ? 'Importe recibido' : 'Cuánto hay en el cajón'}
+        onChange={(e) => cambiar(/\d/.test(e.target.value) ? leerImporte(e.target.value) : null)} />
+    </label>
+  )
+}
+
+function ConfirmarCierre({ caja, contado, nota, alVolver, alCerrar }: {
+  caja: TipoCaja; contado: number | null; nota: string; alVolver: () => void; alCerrar: (c: TipoCaja) => void
+}) {
+  // Solo se propone cero en la confirmación, nunca al guardar un arqueo vacío.
+  const [importe, setImporte] = useState(contado ?? (caja.esperadoEfectivo === 0 ? 0 : null))
+  const diferencia = (importe ?? 0) - caja.esperadoEfectivo
+  const cierre = useAccion(() => post<TipoCaja>(deCaja('/caja/cerrar', caja.punto), {
+    cajaId: caja.id, esperadoEfectivo: caja.esperadoEfectivo, contado: importe, nota,
+  }), 'caja')
+  return (
+    <Modal titulo={`¿Cerrar la caja ${caja.puntoNombre}?`} alCerrar={() => { if (!cierre.enviando) alVolver() }} mostrarCerrar={!cierre.enviando}>
+      <div className="cierre-vendedor">
+        <p>Efectivo esperado: <strong>{gs(caja.esperadoEfectivo)}</strong></p>
+        <EfectivoContado valor={importe} cambiar={setImporte} />
+        {importe !== null && <p className={claseDiferencia(diferencia)}>{textoDiferencia(diferencia)}</p>}
+        <Aviso>{cierre.error}</Aviso>
+        <div className="botones-par">
+          <button type="button" className="btn-secundario" disabled={cierre.enviando} onClick={alVolver}>Cancelar</button>
+          <button type="button" className="btn-primario" disabled={cierre.enviando || importe === null}
+            onClick={() => void cierre.ejecutar().then((r) => r && alCerrar(r))}>
+            {cierre.enviando ? 'Cerrando…' : 'Confirmar cierre'}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
 function EstadoCaja({ caja, alCerrar }: { caja: TipoCaja; alCerrar: (c: TipoCaja) => void }) {
   // El contado arranca vacío (null): un arqueo sin importe no se guarda (I10); 0 escrito a propósito sí.
   const [contado, setContado] = useState<number | null>(null)
@@ -893,16 +915,10 @@ function EstadoCaja({ caja, alCerrar }: { caja: TipoCaja; alCerrar: (c: TipoCaja
   const [cerrando, setCerrando] = useState(false)
   const [anulandoMov, setAnulandoMov] = useState<MovimientoCaja | null>(null)
   const [motivoMov, setMotivoMov] = useState('')
-  const mesas = useConsulta<Mesa[]>(caja.tipo === 'comedor' ? '/mesas' : null)
   const anularMov = useAccion((id: string) => post<TipoCaja>(`/caja/movimientos/${id}/anular`, { motivo: motivoMov }), 'caja')
-  const arqueo = useAccion((cierre: boolean) => post<TipoCaja>(deCaja(cierre ? '/caja/cerrar' : '/caja/arqueos', caja.punto), { contado, nota }), 'caja')
+  const arqueo = useAccion(() => post<TipoCaja>(deCaja('/caja/arqueos', caja.punto), { contado, nota }), 'caja')
   const diferencia = (contado ?? 0) - caja.esperadoEfectivo
-  const abiertas = (mesas.datos ?? []).filter((m) => m.cuenta)
-  const pagadoEnMesas = abiertas.reduce((s, m) => s + (m.cuenta?.pagado ?? 0), 0)
-  const cerrar = async () => {
-    const r = await arqueo.ejecutar(true)
-    if (r) alCerrar(r)
-  }
+
   return (
     <>
       <p className="suave">Abierta por {caja.abiertaPorNombre} el {fechaHoraPY(caja.abiertaEn)} · {textoVentas(caja)}</p>
@@ -910,42 +926,22 @@ function EstadoCaja({ caja, alCerrar }: { caja: TipoCaja; alCerrar: (c: TipoCaja
       <div className="cifras">
         <div className="cifra"><span className="suave chico">Efectivo que debería haber</span><strong>{gs(caja.esperadoEfectivo)}</strong></div>
       </div>
-      {abiertas.length > 0 && (
-        <p className="aviso-mesas">
-          {abiertas.length === 1 ? `La ${abiertas[0].nombre} está abierta` : `Hay ${abiertas.length} mesas abiertas (${abiertas.map((m) => m.nombre).join(', ')})`}.
-          {pagadoEnMesas > 0 && ` Ya pagaron ${gs(pagadoEnMesas)} que todavía no están en el esperado (entran al completar la mesa).`}
-          {' '}Si hay otra caja del comedor abierta, al cerrar esta pasan a esa; si no, cobralas o liberalas antes de cerrar. Una mesa con pagos cobrados en esta caja se termina de cobrar acá.
-        </p>
-      )}
+
 
       {/* Mati (20/12): en la caja no se cargan ingresos ni retiros; los pagos van desde y hacia administración. */}
 
       <h2>Arqueo y cierre</h2>
       <div className="tarjeta">
-        <label className="campo">
-          <span>Efectivo contado (Gs.)</span>
-          <input inputMode="numeric" value={contado === null ? '' : miles(contado)} placeholder="Cuánto hay en el cajón"
-            onChange={(e) => setContado(e.target.value.trim() === '' ? null : leerImporte(e.target.value))} />
-        </label>
+        <EfectivoContado valor={contado} cambiar={setContado} />
         {contado !== null && <p className={claseDiferencia(diferencia)}>{textoDiferencia(diferencia)} (esperado {gs(caja.esperadoEfectivo)})</p>}
         <label className="campo"><span>Nota (opcional)</span><input value={nota} maxLength={300} onChange={(e) => setNota(e.target.value)} /></label>
-        {contado === null && <p className="suave chico">Cargá cuánto efectivo contaste para guardar el arqueo o cerrar.</p>}
         <Aviso>{arqueo.error}</Aviso>
-        {cerrando && contado !== null ? (
-          <>
-            <p><strong>¿Cerrar la caja con {gs(contado)} contados?</strong> {textoDiferencia(diferencia)}. Después no se puede vender en esta caja.</p>
-            <div className="fila-acciones">
-              <button type="button" className="btn-primario" disabled={arqueo.enviando} onClick={() => void cerrar()}>Sí, cerrar la caja</button>
-              <button type="button" className="btn-secundario" onClick={() => setCerrando(false)}>Volver sin cerrar</button>
-            </div>
-          </>
-        ) : (
-          <div className="fila-acciones">
-            <button type="button" className="btn-secundario" disabled={arqueo.enviando || contado === null}
-              onClick={() => void arqueo.ejecutar(false).then((r) => { if (r) { setNota(''); setContado(null) } })}>Guardar arqueo</button>
-            <button type="button" className="btn-primario" disabled={contado === null || abiertas.length > 0} onClick={() => setCerrando(true)}>Cerrar caja</button>
-          </div>
-        )}
+        <div className="fila-acciones">
+          <button type="button" className="btn-secundario" disabled={arqueo.enviando || contado === null}
+            onClick={() => void arqueo.ejecutar().then((r) => { if (r) { setNota(''); setContado(null) } })}>Guardar arqueo</button>
+          <button type="button" className="btn-primario" disabled={arqueo.enviando} onClick={() => setCerrando(true)}>Cerrar caja</button>
+        </div>
+        {cerrando && <ConfirmarCierre caja={caja} contado={contado} nota={nota} alVolver={() => setCerrando(false)} alCerrar={alCerrar} />}
       </div>
 
       {(caja.movimientos?.length ?? 0) > 0 && (
@@ -1013,7 +1009,7 @@ function EstadoCaja({ caja, alCerrar }: { caja: TipoCaja; alCerrar: (c: TipoCaja
 function ResumenCierre({ caja, alAbrirOtra }: { caja: TipoCaja | CajaSinImportes; alAbrirOtra: () => void }) {
   const hora = caja.cerradaEn ? fechaHoraPY(caja.cerradaEn).slice(11) : ''
   const titulo = `Cierre de la caja ${caja.puntoNombre}`
-  // El vendedor cerró marcando la hora: no hay importes que mostrar ni comprobante que imprimir.
+  // La comparación del recuento es privada de Administración.
   if (!conImportes(caja)) {
     return (
       <div className="tarjeta">
@@ -1046,33 +1042,97 @@ function ResumenCierre({ caja, alAbrirOtra }: { caja: TipoCaja | CajaSinImportes
   )
 }
 
-// ---------- Cajas anteriores (administrador) ----------
+// ---------- Historial de cajas ----------
+
+function RevisionEfectivo({ caja, alGuardar, recargar }: { caja: TipoCaja; alGuardar: () => void; recargar: () => void }) {
+  const puede = usePuede()
+  const [importe, setImporte] = useState<number | null>(null)
+  const revisada = !!caja.revisadaEn
+  const entregado = revisada ? caja.entregadoEfectivo : importe
+  const declarado = caja.contadoEfectivo
+  const diferencia = entregado !== null && declarado !== null ? entregado - declarado : null
+  const revision = useAccion(() => patch<TipoCaja>(`/cajas/${caja.id}/revision`, {
+    revisada: !revisada, entregado: revisada ? undefined : importe,
+  }), 'caja')
+  const guardar = async () => {
+    if (await revision.ejecutar()) alGuardar()
+    else recargar()
+  }
+  return (
+    <div className="revision-efectivo">
+      <div>Declarado al cierre: <strong>{declarado === null ? 'Sin declaración' : gs(declarado)}</strong></div>
+      {revisada ? <div>Efectivo entregado: <strong>{entregado === null ? 'Sin registro' : gs(entregado)}</strong></div>
+        : puede('caja.revisar') && <EfectivoContado entrega valor={importe} cambiar={setImporte} />}
+      <div aria-live="polite">
+        {diferencia !== null && <strong className={claseDiferencia(diferencia)}>
+          {diferencia === 0 ? 'Coincide con lo declarado' : `${textoDiferencia(diferencia)} respecto de lo declarado`}
+        </strong>}
+        {entregado !== null && entregado !== caja.esperadoEfectivo && caja.esperadoEfectivo !== declarado && (
+          <div className="chico">{textoDiferencia(entregado - caja.esperadoEfectivo)} respecto del efectivo esperado</div>
+        )}
+      </div>
+      <Aviso>{revision.error}</Aviso>
+      {puede('caja.revisar') && <button type="button" disabled={revision.enviando || (!revisada && importe === null)}
+        className={revisada ? 'btn-secundario' : 'btn-primario'} onClick={() => void guardar()}>
+        {revisada ? 'Devolver a pendientes' : 'Guardar revisión'}
+      </button>}
+    </div>
+  )
+}
 
 function Historial() {
-  const cajas = useConsulta<TipoCaja[]>('/cajas')
+  const [desde, setDesde] = useState('')
+  const [hasta, setHasta] = useState('')
+  const [punto, setPunto] = useState('')
+  const [buscar, setBuscar] = useState('')
+  const [revisadas, setRevisadas] = useState(false)
   const [abierta, setAbierta] = useState<string | null>(null)
+  const cajas = useConsulta<TipoCaja[]>('/cajas', { cerradas: 1, desde, hasta, punto })
+
+  const palabras = normalizar(buscar).split(/\s+/).filter(Boolean)
+  const filtradas = (cajas.datos ?? []).filter((c) => {
+    const texto = normalizar([c.puntoNombre, c.abiertaPorNombre, c.cerradaPorNombre, c.revisadaPorNombre, c.notaCierre, diaLegible(c.dia)].join(' '))
+    return palabras.every((p) => texto.includes(p))
+  })
+  const pendientes = filtradas.filter((c) => !c.revisadaEn)
+  const verificadas = filtradas.filter((c) => c.revisadaEn)
+  const lista = revisadas ? verificadas : pendientes
+
   return (
-    <ConDatos consulta={cajas}>
-      {(lista) => lista.length ? (
+    <>
+      <div className="tarjeta filtros filtros-historial-cajas">
+        <label className="campo"><span>Buscar</span>
+          <input type="search" placeholder="Caja, responsable o nota" value={buscar} onChange={(e) => setBuscar(e.target.value)} />
+        </label>
+        <RangoFechas desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} />
+        <FiltroCaja valor={punto} elegir={setPunto} />
+        {(buscar || desde || hasta || punto) && <button type="button" className="btn-secundario btn-accion"
+          onClick={() => { setDesde(''); setHasta(''); setPunto(''); setBuscar('') }}>Limpiar</button>}
+      </div>
+      <div className="segmentado" role="group" aria-label="Estado de revisión">
+        <button type="button" aria-pressed={!revisadas} className={!revisadas ? 'activo' : ''}
+          onClick={() => { setRevisadas(false); setAbierta(null) }}>Pendientes de revisión ({pendientes.length})</button>
+        <button type="button" aria-pressed={revisadas} className={revisadas ? 'activo' : ''}
+          onClick={() => { setRevisadas(true); setAbierta(null) }}>Revisadas ({verificadas.length})</button>
+      </div>
+      <ConDatos consulta={cajas}>{() => lista.length ? (
         <div className="lista">
           {lista.map((c) => (
-            <div key={c.id} className="item">
-              <button type="button" className="compra-cabeza" onClick={() => setAbierta(abierta === c.id ? null : c.id)}>
-                <span><strong>{diaLegible(c.dia)}</strong> · {c.puntoNombre} · {c.abiertaPorNombre}{c.cerradaPorNombre && ` / cerró ${c.cerradaPorNombre}`}</span>
-                <span className="compra-cifras">
-                  <strong>{gs(c.totalVentas)}</strong>
-                  <span className={`etq-compra ${c.abierta ? 'abierta' : 'cerrada'}`}>{c.abierta ? 'Abierta' : 'Cerrada'}</span>
-                </span>
-                <span className="suave chico">
-                  {c.cantidadVentas} {c.cantidadVentas === 1 ? 'venta' : 'ventas'} · fondo {gs(c.fondoInicial)}
-                  {c.diferencia !== null ? <> · <span className={claseDiferencia(c.diferencia)}>{textoDiferencia(c.diferencia)}</span></> : !c.abierta && ' · cerrada sin arqueo'}
-                </span>
+            <div key={c.id} className="item compra-item">
+              <button type="button" className="compra-cabeza" aria-expanded={abierta === c.id} onClick={() => setAbierta(abierta === c.id ? null : c.id)}>
+                <span className="compra-cifras"><strong>{c.puntoNombre}</strong> · {diaLegible(c.dia)} · {textoVentas(c)} <span aria-hidden="true">{abierta === c.id ? '▴' : '▾'}</span></span>
+                <span className="suave chico">Abrió {c.abiertaPorNombre} a las {fechaHoraPY(c.abiertaEn).slice(11)} · Cerró {c.cerradaPorNombre} {c.cerradaEn && fechaHoraPY(c.cerradaEn)}</span>
+                {c.revisadaEn && <span className="suave chico">Revisó {c.revisadaPorNombre} · {fechaHoraPY(c.revisadaEn)}</span>}
               </button>
-              {abierta === c.id && <TablaTotales caja={c} />}
+              {abierta === c.id && <div className="detalle-compra">
+                <TablaTotales caja={c} />
+                {c.notaCierre && <div>Nota: {c.notaCierre}</div>}
+                <RevisionEfectivo caja={c} alGuardar={() => setAbierta((id) => id === c.id ? null : id)} recargar={cajas.recargar} />
+              </div>}
             </div>
           ))}
         </div>
-      ) : <p className="suave">Todavía no hay cajas.</p>}
-    </ConDatos>
+      ) : <p className="suave">{revisadas ? 'No hay cajas revisadas.' : 'No hay cajas pendientes de revisión.'}</p>}</ConDatos>
+    </>
   )
 }

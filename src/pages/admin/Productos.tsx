@@ -1,6 +1,4 @@
-// B01: productos de todos los sectores en una tabla paginada (10 por página). La columna Sector dice quién lo elabora
-// (lo elaborado) o qué sectores lo compran y usan (lo comprado: los que tienen habilitada su categoría).
-// Arriba a la izquierda el filtro, arriba a la derecha «+ Nuevo producto»; la descarga (PDF o CSV) va sobre la tabla.
+// Productos de todos los sectores. El sector se usa para filtrar, sin ocupar una columna en pantalla.
 // Crear y editar se hace en un modal: en la tabla no se cambia nada directo (ni el tipo ni el precio).
 // El producto define el umbral de alerta; los saldos se llevan por depósito.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -12,10 +10,11 @@ import { useDepositos, useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { nombreSeguro, imprimir } from '../../cliente/imprimir'
 import {
-  aCSV, descargarTexto, ENCABEZADOS_EXPORTACION, filasExportacion, filtrarProductos, FILTRO_VACIO, hayFiltro, paginar, productoConCodigo,
-  TIPO_CORTO, textoSectores, type EstadoFiltro, type FiltroProductos, type Nombres,
+  aCSV, descargarTexto, detalleFiltrosPDF, ENCABEZADOS_EXPORTACION, ENCABEZADOS_PDF, filaPDF, filasExportacion,
+  filtrarProductos, FILTRO_VACIO, hayFiltro, paginar, productoConCodigo,
+  TIPO_CORTO, type EstadoFiltro, type FiltroProductos, type Nombres,
 } from '../../cliente/productos'
-import BotonIcono, { Acciones } from '../../components/BotonIcono'
+import BotonIcono from '../../components/BotonIcono'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { Icono } from '../../components/Iconos'
 import { EncabezadoImpresion } from '../../components/Impresion'
@@ -58,7 +57,6 @@ export default function Productos() {
 
   const listaCategorias = categorias.datos ?? []
   const nombres: Nombres = {
-    deposito: id => ubicaciones.get(id) ?? '',
     sector: (id) => sectores.nombre(id),
     categoria: (id) => (id === null ? '' : listaCategorias.find((k) => k.id === id)?.nombre ?? ''),
     sectoresCategoria: (id) => listaCategorias.find((k) => k.id === id && k.activo)?.sectores ?? [],
@@ -75,16 +73,12 @@ export default function Productos() {
 
   const archivo = nombreSeguro(`Productos Chipa Tía ${diaPY()}`)
   const exportarCSV = () => descargarTexto(`${archivo}.csv`, aCSV(ENCABEZADOS_EXPORTACION, filasExportacion(filtrados, nombres)))
-  const detalleFiltro = hayFiltro(filtro) ? `${filtrados.length} productos (con filtro)` : `${filtrados.length} productos`
+  const detallePDF = [`Total de productos: ${filtrados.length}`, detalleFiltrosPDF(filtro, nombres)].filter(Boolean).join(' · ')
 
   return (
     <div className="prod-pagina">
-      <div className="prod-barra no-imprimir">
-        <FiltroTabla filtro={filtro} cambiar={cambiarFiltro} sectores={sectores.lista} categorias={listaCategorias} />
-        <button type="button" className="btn-primario prod-nuevo" onClick={() => { setOk(null); setModal({ tipo: 'nuevo' }) }}>
-          <Icono nombre="mas" /> Nuevo producto
-        </button>
-      </div>
+      <FiltroTabla filtro={filtro} cambiar={cambiarFiltro} sectores={sectores.lista} categorias={listaCategorias}
+        alNuevo={() => { setOk(null); setModal({ tipo: 'nuevo' }) }} />
       {ok && <div className="no-imprimir"><Aviso tipo="ok">{ok}</Aviso></div>}
 
       <ConDatos consulta={c}>
@@ -103,7 +97,7 @@ export default function Productos() {
                 <table className="tabla tabla-tarjetas prod-catalogo">
                   <thead>
                     <tr>
-                      <th>Producto</th><th>Sector</th><th>Tipo</th><th>Categoría</th><th>Depósito predeterminado</th>
+                      <th>Producto</th><th>Tipo</th><th>Categoría</th>
                       <th className="num">Precio frente</th><th className="num">Precio comedor</th>
                       <th className="num">Precio mayorista</th><th className="num">Precio eventos</th>
                       <th className="num">Cantidad de alerta</th><th>Estado</th>
@@ -131,12 +125,16 @@ export default function Productos() {
 
             {/* PDF: al imprimir se ve solo esto, con la lista completa (todas las páginas) del filtro. */}
             <div className="solo-impresion">
-              <EncabezadoImpresion titulo="Productos" detalle={detalleFiltro} />
+              <EncabezadoImpresion titulo="Productos" detalle={detallePDF} />
               <table className="tabla prod-impresion">
-                <thead><tr>{ENCABEZADOS_PDF.map((h) => <th key={h}>{h}</th>)}</tr></thead>
+                <thead><tr>{ENCABEZADOS_PDF.map((h) => (
+                  h === 'Precio de venta' || h === 'Cantidad de alerta'
+                    ? <th key={h} className="prod-col-corta">{h.replace(' de ', '\nde ')}</th>
+                    : <th key={h}>{h}</th>
+                ))}</tr></thead>
                 <tbody>
-                  {filasExportacion(filtrados, nombres).map((f, i) => (
-                    <tr key={filtrados[i].id}>{COLUMNAS_PDF.map((col) => <td key={col}>{f[col]}</td>)}</tr>
+                  {filtrados.map((p) => (
+                    <tr key={p.id}>{filaPDF(p, nombres.categoria).map((valor, i) => <td key={ENCABEZADOS_PDF[i]}>{valor}</td>)}</tr>
                   ))}
                 </tbody>
               </table>
@@ -156,21 +154,17 @@ export default function Productos() {
   )
 }
 
-/** En el PDF van las columnas que entran en una hoja A4 (el CSV lleva todas). */
-// En el PDF no entran todas: sin «Tipo», «Unidad» ni «Stock», para que quepa en una hoja apaisada.
-const COLUMNAS_PDF = ENCABEZADOS_EXPORTACION.flatMap((h, i) => ['Tipo', 'Unidad', 'Stock'].includes(h) ? [] : [i])
-const ENCABEZADOS_PDF = COLUMNAS_PDF.map((i) => ENCABEZADOS_EXPORTACION[i])
-
 // ---------- Filtro ----------
 
-function FiltroTabla({ filtro, cambiar, sectores, categorias }: {
+function FiltroTabla({ filtro, cambiar, sectores, categorias, alNuevo }: {
+  alNuevo: () => void
   filtro: FiltroProductos
   cambiar: (c: Partial<FiltroProductos>) => void
   sectores: { id: SectorId; nombre: string }[]
   categorias: Categoria[]
 }) {
   return (
-    <div className="prod-filtro" role="search">
+    <div className="prod-filtro no-imprimir" role="search">
       <label className="campo prod-buscar">
         <span className="solo-lector">Buscar producto</span>
         <span className="prod-lupa" aria-hidden="true">
@@ -181,6 +175,9 @@ function FiltroTabla({ filtro, cambiar, sectores, categorias }: {
           onChange={(e) => cambiar({ texto: e.target.value })}
         />
       </label>
+      <button type="button" className="btn-primario prod-nuevo" onClick={alNuevo}>
+        <Icono nombre="mas" /> Nuevo producto
+      </button>
       <label className="campo">
         <span className="solo-lector">Sector</span>
         <select value={filtro.sector} onChange={(e) => cambiar({ sector: e.target.value as SectorId | '' })}>
@@ -267,22 +264,21 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
   const [confirmando, setConfirmando] = useState(false)
   const nada = <span className="suave">—</span>
   const categoria = nombres.categoria(p.categoriaId)
+  const menuId = `acciones-producto-${p.id}`
   return (
     <>
       <tr className={p.activo ? '' : 'apagado'}>
         <td data-etiqueta="Producto">
           <strong>{p.nombre}</strong>
           {!p.activo && <span className="etiqueta apagada">Desactivado</span>}
-          {(p.codigo || p.subcategoria || p.unidad !== 'unidades' || p.sinStock) && (
-            <span className="prod-sub suave chico">
-              {[p.subcategoria, p.codigo && `Código ${p.codigo}`, p.unidad !== 'unidades' && `en ${p.unidad}`, p.sinStock && 'solo ventas, sin stock'].filter(Boolean).join(' · ')}
-            </span>
-          )}
+          <span className="prod-sub suave chico">
+            {[p.subcategoria, p.codigo && `Código ${p.codigo}`, p.unidad === 'unidades' ? 'und' : p.unidad, p.sinStock && 'solo ventas, sin stock'].filter(Boolean).join(' · ')}
+          </span>
         </td>
-        <td data-etiqueta="Sector" title={p.tipo === 'elaborado' ? 'Lo elabora' : 'Lo compran y usan (según su categoría)'}>{textoSectores(p, nombres)}</td>
+
         <td data-etiqueta="Tipo" className="sin-cortar"><span className={`prod-tipo tipo-${p.tipo}`}>{TIPO_CORTO[p.tipo]}</span></td>
         <td data-etiqueta="Categoría" className={categoria ? undefined : 'vacia'}>{categoria || nada}</td>
-        <td data-etiqueta="Depósito predeterminado">{(p.depositoDefaultId && nombres.deposito?.(p.depositoDefaultId)) || nada}</td>
+
         <td data-etiqueta="Precio frente" className="num">{p.precioVenta === null ? <span className="suave">No se vende</span> : gs(p.precioVenta)}</td>
         <td data-etiqueta="Precio comedor" className="num">{p.precioComedor === null ? <span className="suave">No se vende</span> : gs(p.precioComedor)}</td>
         <td data-etiqueta="Precio mayorista" className="num">{p.precioMayorista === null ? nada : gs(p.precioMayorista)}</td>
@@ -292,7 +288,8 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
           {p.activo ? <span className="prod-estado activo">Activo</span> : <span className="prod-estado">Desactivado</span>}
         </td>
         <td className="acciones">
-          <Acciones>
+          <button type="button" className="btn-icono-accion prod-puntos" aria-label={`Acciones de ${p.nombre}`} popoverTarget={menuId}>⋮</button>
+          <div id={menuId} popover="auto" className="prod-opciones" onClick={(e) => e.currentTarget.hidePopover()}>
             {permiteConsumo && <BotonIcono icono="ajustes" texto={`Registrar consumo de ${p.nombre}`} palabra="Consumir" onClick={() => setConsumiendo(true)} />}
             <BotonIcono icono="editar" texto={`Editar ${p.nombre}`} palabra="Editar" onClick={alEditar} />
             {administra && (
@@ -302,7 +299,7 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
                 onClick={() => { activar.limpiarError(); if (p.activo) setConfirmando(true); else void activar.ejecutar(true) }}
               />
             )}
-          </Acciones>
+          </div>
           {permiteConsumo && consumiendo && <ConsumoInterno p={p} cerrar={() => setConsumiendo(false)} />}
           {administra && confirmando && (
             <Modal titulo="Desactivar producto" alCerrar={() => { if (!activar.enviando) setConfirmando(false) }}>
@@ -323,7 +320,7 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
         </td>
       </tr>
       {activar.error && !confirmando && (
-        <tr className="fila-detalle"><td colSpan={11}><Aviso>{activar.error}</Aviso></td></tr>
+        <tr className="fila-detalle"><td colSpan={10}><Aviso>{activar.error}</Aviso></td></tr>
       )}
     </>
   )
@@ -555,7 +552,7 @@ function ModalProducto({ modo, ubicaciones, almacenes, categorias, sectores, pro
           {d.tipo === 'materia_prima' && (
             <div className="campo">
               <span>Lote de materia prima</span>
-              <p className="prod-fijo">Entra con el lote del proveedor (ej. LAC-261218-1)</p>
+              <p className="prod-fijo">Lote del proveedor</p>
             </div>
           )}
           <label className="campo">
@@ -602,9 +599,7 @@ function ModalProducto({ modo, ubicaciones, almacenes, categorias, sectores, pro
               {Array.from(ubicaciones).filter(([id]) => d.tipo !== 'insumo_interno' || almacenes.includes(id)).map(([id, etiqueta]) => <option key={id} value={id}>{etiqueta}</option>)}
             </select>
           </label>
-          <p className="pista-campo ancho">
-            La categoría agrupa los productos en Depósitos y dice qué sectores la pueden comprar y usar. «Otros» es para los que no entran en ninguna.
-          </p>
+
         </div>
 
         <fieldset className="prod-grupo">
@@ -622,7 +617,7 @@ function ModalProducto({ modo, ubicaciones, almacenes, categorias, sectores, pro
               {(foto || (foto === undefined && original?.imagen)) && (
                 <button type="button" className="btn-discreto" onClick={() => setFoto(null)}>Quitar foto</button>
               )}
-              <p className="pista-campo">Se ve en Producción, con el nombre abajo. Sin foto, se muestran las iniciales.</p>
+
               {errorFoto && <p className="error chico">{errorFoto}</p>}
             </div>
           </div>
@@ -650,16 +645,10 @@ function ModalProducto({ modo, ubicaciones, almacenes, categorias, sectores, pro
             </label>
             <label className="check ancho">
               <input type="checkbox" checked={d.sinStock} disabled={!ponePrecio} onChange={(e) => set({ sinStock: e.target.checked })} />
-              Sin stock: solo se registra lo que se vende (por ejemplo, el buffet por kilo)
+              Sin stock
             </label>
             {!ponePrecio && <p className="pista-campo ancho">Solo el administrador cambia los precios, el IVA y la opción «Sin stock».</p>}
-            <p className="pista-campo ancho">
-              {d.sinStock
-                ? 'No se lleva cuánto hay: en Depósitos aparece solo lo vendido.'
-                : d.tipo === 'materia_prima'
-                  ? 'Materia prima con precio (por ejemplo, la leche): se vende en caja y se descuenta del depósito «Materia prima». Sin precio no se vende.'
-                  : 'Cada caja cobra su precio y descuenta de su depósito: la del frente de «Venta frente» y la del comedor de «Venta comedor». Ejemplo: 3 leches a 5.000 en el frente y 6.000 en el comedor.'}
-            </p>
+
           </div>
         </fieldset>
 
@@ -675,7 +664,7 @@ function ModalProducto({ modo, ubicaciones, almacenes, categorias, sectores, pro
               <input value={d.precioEventos} inputMode="numeric" disabled={!ponePrecio} onChange={(e) => set({ precioEventos: e.target.value })} maxLength={15} placeholder="Opcional" />
             </label>
           </div>
-          <p className="pista-campo">El precio mayorista se aplica a envíos a sucursales y a ventas directas a clientes mayoristas. El precio de eventos solo se guarda como referencia.</p>
+
         </fieldset>
 
         </>}

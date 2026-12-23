@@ -1,6 +1,13 @@
 /* Pantallas de Usuarios y Catálogos (administrador). Reusa variables y clases de src/styles.css.
    Esta hoja se carga antes que styles.css: para pisar una regla global hace falta más especificidad. */
 
+.cat-cabecera { justify-content: space-between; }
+.cat-cabecera .btn-primario { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0 0 0 auto; min-height: 44px; }
+.cat-alta { display: grid; gap: 1rem; }
+.cat-alta fieldset { margin: 0; min-width: 0; padding: 0.5rem 0.8rem; border: 1px solid var(--borde); border-radius: 12px; }
+.cat-alta legend { font-weight: 600; padding-inline: 0.3rem; }
+.cat-alta .botones-cat { justify-content: flex-end; }
+
 .lista-cat { display: grid; gap: 0.5rem; margin-bottom: 0.75rem; }
 .fila-cat {
   /* Nombre y acciones en la misma línea si entran; si no, las acciones bajan. Editor y avisos ocupan todo el ancho. */

@@ -139,6 +139,51 @@ describe('mesas y puntos de venta', () => {
     expect((await pedir(comedor, 'GET', '/ventas')).body).toHaveLength(1)
   })
 
+  it.each(['comedor', 'comedor-2'])('reúne cargas de las dos cajas en una sola venta y factura en %s', async (punto) => {
+    const { pedir, entrar, sql } = await nuevaPrueba()
+    const dev = await entrar('dev')
+    const uno = await entrar('comedor')
+    const dos = await entrar('comedor2')
+    const primera = ok(await pedir<CajaSinImportes>(uno, 'POST', '/caja/abrir?punto=comedor', { fondoInicial: 0 }))
+    const segunda = ok(await pedir<CajaSinImportes>(dos, 'POST', '/caja/abrir?punto=comedor-2', { fondoInicial: 0 }))
+    const productoId = 'prod-cocina-02'
+    ok(await pedir(dev, 'PATCH', `/productos/${productoId}`, { precioComedor: 8000 }))
+    const mesa = ok(await pedir<Mesa>(dev, 'POST', '/mesas', { nombre: 'Mesa 3' }))
+    const ruta = `/mesas/${mesa.id}`
+    const plato = { productoId: BUFFET, pesoGramos: 400 }
+    const extras = [{ productoId: ENSALADAS, pesoGramos: 250 }, { productoId, cantidad: 2 }]
+    const abierta = ok(await pedir<CuentaMesa>(uno, 'POST', `${ruta}/items?punto=comedor`, {
+      cuentaId: null, subtotal: 30_000, items: [plato],
+    }))
+    const cuentaId = ok(await pedir<CuentaMesa>(dos, 'GET', `${ruta}/cuenta`)).id
+    expect(cuentaId).toBe(abierta.id)
+    const cuenta = ok(await pedir<CuentaMesa>(dos, 'POST', `${ruta}/items?punto=comedor-2`, {
+      cuentaId, subtotal: 26_000, items: extras,
+    }))
+    expect(cuenta).toMatchObject({ id: cuentaId, total: 56_000, pagado: 0, items: [plato, ...extras] })
+    expect(ok(await pedir(uno, 'GET', `${ruta}/cuenta`))).toEqual(cuenta)
+    expect(await sql('SELECT id FROM ventas')).toEqual([])
+
+    const [cobra, otro] = punto === 'comedor' ? [uno, dos] : [dos, uno]
+    const cajaId = punto === 'comedor' ? primera.id : segunda.id
+    const pago = { cuentaId, pagos: [{ medio: 'efectivo', importe: 56_000 }], recibido: 56_000, vuelto: 0 }
+    const fin = ok(await pedir<ResultadoPagoMesa>(cobra, 'POST', `${ruta}/pagos?punto=${punto}`, pago))
+    expect(fin.cuenta).toBeNull()
+    expect(fin.venta).toMatchObject({ cajaId, punto, mesa: mesa.nombre, total: 56_000, items: [plato, ...extras], factura: null })
+    expect(ok(await pedir(otro, 'GET', `${ruta}/cuenta`))).toBeNull()
+    expect((await pedir(otro, 'POST', `${ruta}/pagos`, pago)).status).toBe(409)
+    const ventaId = fin.venta!.id
+    const imprimir = async () => ok(await pedir<{ venta: Venta }>(cobra, 'POST', `/ventas/${ventaId}/factura`)).venta
+    const impresa = await imprimir()
+    expect(impresa).toMatchObject({ id: ventaId, total: 56_000, items: [plato, ...extras], factura: { talonario: 'comedor' } })
+    expect(impresa.factura?.numeroCompleto).toBeTruthy()
+    expect((await imprimir()).factura?.numeroCompleto).toBe(impresa.factura!.numeroCompleto)
+    expect(await sql('SELECT id, caja_id FROM ventas')).toEqual([{ id: ventaId, caja_id: cajaId }])
+    expect(await sql('SELECT venta_id FROM facturas')).toEqual([{ venta_id: ventaId }])
+    expect(await sql('SELECT caja_id, importe FROM mesa_pagos')).toEqual([{ caja_id: cajaId, importe: 56_000 }])
+    expect(await sql('SELECT cantidad FROM movimientos WHERE venta_id = ?', ventaId)).toEqual([{ cantidad: -2 }])
+  })
+
   it('factura solo los renglones elegidos una vez, mantiene el resto abierto y libera la mesa al terminar', async () => {
     const prueba = await nuevaPrueba()
     const { pedir, entrar, sql } = prueba
@@ -350,7 +395,7 @@ describe('mesas y puntos de venta', () => {
     expect((await pedir<Mesa[]>(comedor, 'GET', '/mesas')).body).toMatchObject([{ id: mesa.body.id, cuenta: null }])
   })
 
-  it('al cerrar se transfieren solo las mesas sin pagos; los parciales se completan en la caja que cobró', async () => {
+  it('los parciales se completan en la caja que cobró; sin pagos la mesa sobrevive incluso al cierre de ambos puntos', async () => {
     const { pedir, entrar, sql } = await nuevaPrueba()
     const dev = await entrar('dev')
     const uno = await entrar('comedor')
@@ -371,17 +416,22 @@ describe('mesas y puntos de venta', () => {
     expect(await pedir(uno, 'POST', pagos, saldo)).toMatchObject({
       status: 409, body: { error: { codigo: 'mesa_en_otra_caja' } },
     })
-    expect(await pedir(dos, 'POST', '/caja/cerrar', {})).toMatchObject({
+    expect(await pedir(dos, 'POST', '/caja/cerrar', { contado: 30_000 })).toMatchObject({
       status: 409, body: { error: { codigo: 'mesas_abiertas' } },
     })
     const fin = await pedir<ResultadoPagoMesa>(dos, 'POST', pagos, saldo)
     expect(fin.body.venta).toMatchObject({ cajaId: segunda.body.id, total: 45_000 })
+    expect(await sql('SELECT caja_id, importe FROM mesa_pagos WHERE cuenta_id = ? AND anulado_en IS NULL ORDER BY importe DESC', parcial.body.cuenta!.id))
+      .toEqual([{ caja_id: segunda.body.id, importe: 30_000 }, { caja_id: segunda.body.id, importe: 15_000 }])
 
-    expect((await pedir(uno, 'POST', '/caja/cerrar', {})).status).toBe(200)
-    expect(await sql('SELECT mesa_id, caja_id FROM mesa_cuentas WHERE cerrada_en IS NULL'))
-      .toEqual([{ mesa_id: libreDePagos.id, caja_id: segunda.body.id }])
-    expect((await pedir(dos, 'POST', '/caja/cerrar', {})).status).toBe(409)
-    await pedir(dos, 'POST', `/mesas/${libreDePagos.id}/pagos`, { medio: 'efectivo' })
-    expect((await pedir(dos, 'POST', '/caja/cerrar', {})).status).toBe(200)
+    expect((await pedir(uno, 'POST', '/caja/cerrar', { contado: 0 })).status).toBe(200)
+    const admin = await entrar('admin')
+    expect((await pedir(admin, 'POST', '/caja/cerrar?punto=comedor-2', { contado: 45_000 })).status).toBe(200)
+    const salon = ok(await pedir<Mesa[]>(admin, 'GET', '/mesas'))
+    expect(salon.find((m) => m.id === libreDePagos.id)?.cuenta).toMatchObject({ total: 7500, pagado: 0 })
+    const nueva = ok(await pedir<CajaSinImportes>(dos, 'POST', '/caja/abrir', { fondoInicial: 0 }))
+    const cobro = ok(await pedir<ResultadoPagoMesa>(dos, 'POST', `/mesas/${libreDePagos.id}/pagos`, { medio: 'efectivo' }))
+    expect(cobro.venta).toMatchObject({ cajaId: nueva.id, total: 7500 })
+    expect((await pedir(dos, 'POST', '/caja/cerrar', { contado: 7500 })).status).toBe(200)
   })
 })

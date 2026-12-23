@@ -1,7 +1,7 @@
 // Pantalla de productos: filtro, páginas de la tabla y exportación (CSV y PDF). Funciones puras, probadas en
 // tests/productos-tabla.test.ts; la pantalla está en src/pages/admin/Productos.tsx.
 import { normalizar } from '../components/Buscador'
-import { cifra, gs } from '../shared/dinero'
+import { cifra, gs, miles } from '../shared/dinero'
 import { NOMBRE_IVA, type Producto, type SectorId, type TipoProducto } from '../shared/tipos'
 
 // Mantener la comparación de SQLite NOCASE (A-Z) y los ceros iniciales del escáner.
@@ -58,7 +58,6 @@ export const hayFiltro = (f: FiltroProductos) =>
   Boolean(f.texto.trim() || f.sector || f.tipo || f.categoria || f.estado !== FILTRO_VACIO.estado)
 
 export interface Nombres {
-  deposito?: (id: string) => string
   sector: (id: SectorId) => string
   categoria: (id: string | null) => string
   /** Sectores que tienen habilitada la categoría (los que compran y usan lo comprado de esa categoría). */
@@ -127,9 +126,35 @@ export function botonesPagina(actual: number, paginas: number): (number | null)[
   return r
 }
 
+export function detalleFiltrosPDF(f: FiltroProductos, n: Nombres): string {
+  const detalle: string[] = []
+  if (f.sector) detalle.push(`Sector: ${n.sector(f.sector)}`)
+  if (f.tipo) detalle.push(`Tipo: ${TIPO_CORTO[f.tipo]}`)
+  if (f.categoria) detalle.push(f.categoria === 'ninguna' ? 'Sin categoría' : `Categoría: ${n.categoria(f.categoria)}`)
+  if (f.estado !== 'todos') detalle.push(`Estado: ${f.estado === 'activos' ? 'Activos' : 'Desactivados'}`)
+  if (f.texto.trim()) detalle.push(`Búsqueda: ${f.texto.trim()}`)
+  return detalle.join(' · ')
+}
+
+export const ENCABEZADOS_PDF = [
+  'Producto', 'Código', 'Categoría', 'Unidad', 'Precio de venta', 'Cantidad de alerta', 'IVA', 'Estado',
+]
+
+export function filaPDF(p: Producto, categoria: Nombres['categoria']): string[] {
+  const habitual = p.precioVenta !== null && p.precioComedor !== null
+    ? Math.max(p.precioVenta, p.precioComedor)
+    : p.precioVenta ?? p.precioComedor
+  const precio = habitual ?? p.precioEventos ?? p.precioMayorista
+  return [
+    p.nombre, p.codigo, categoria(p.categoriaId), p.unidad === 'unidades' ? 'und' : p.unidad,
+    precio === null ? '' : miles(precio), cifra(p.cantidadAlerta),
+    precio === null ? '' : NOMBRE_IVA[p.iva], p.activo ? 'Activo' : 'Desactivado',
+  ]
+}
+
 export const ENCABEZADOS_EXPORTACION = [
-  'Producto', 'Código', 'Sector', 'Tipo', 'Categoría', 'Subcategoría', 'Unidad', 'Stock', 'Precio frente', 'Precio comedor',
-  'Precio mayorista', 'Precio eventos', 'Cantidad de alerta', 'Depósito predeterminado', 'IVA', 'Estado',
+  'Producto', 'Código', 'Tipo', 'Categoría', 'Subcategoría', 'Unidad', 'Stock', 'Precio frente', 'Precio comedor',
+  'Precio mayorista', 'Precio eventos', 'Cantidad de alerta', 'IVA', 'Estado',
 ]
 
 /** Una fila por producto, con las mismas columnas que ENCABEZADOS_EXPORTACION. */
@@ -137,7 +162,6 @@ export function filasExportacion(lista: Producto[], n: Nombres): string[][] {
   return lista.map((p) => [
     p.nombre,
     p.codigo,
-    textoSectores(p, n),
     TIPO_CORTO[p.tipo],
     n.categoria(p.categoriaId),
     p.subcategoria,
@@ -148,7 +172,6 @@ export function filasExportacion(lista: Producto[], n: Nombres): string[][] {
     p.precioMayorista === null ? '' : gs(p.precioMayorista),
     p.precioEventos === null ? '' : gs(p.precioEventos),
     cifra(p.cantidadAlerta),
-    p.depositoDefaultId ? n.deposito?.(p.depositoDefaultId) ?? '' : '',
     [p.precioVenta, p.precioComedor, p.precioMayorista, p.precioEventos].some((precio) => precio !== null) ? NOMBRE_IVA[p.iva] : '',
     p.activo ? 'Activo' : 'Desactivado',
   ])

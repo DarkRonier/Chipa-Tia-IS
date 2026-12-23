@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { ENCABEZADOS_EXPORTACION, filasExportacion, indexarCaja, productoConCodigo } from '../src/cliente/productos'
+import { detalleFiltrosPDF, ENCABEZADOS_EXPORTACION, ENCABEZADOS_PDF, FILTRO_VACIO, filasExportacion, filaPDF, indexarCaja, productoConCodigo } from '../src/cliente/productos'
 import type { Categoria, Maquina, Producto, ProductoVenta } from '../src/shared/tipos'
 import { JPEG_1PX, nuevaPrueba, ok } from './ayuda'
 
 describe('catálogos', () => {
+  it('el encabezado del PDF solo identifica los filtros activos', () => {
+    const nombres = { sector: () => 'Cocina', categoria: () => 'Bebidas', sectoresCategoria: () => [] }
+    expect(detalleFiltrosPDF(FILTRO_VACIO, nombres)).toBe('')
+    expect(detalleFiltrosPDF({ ...FILTRO_VACIO, tipo: 'materia_prima' }, nombres)).toBe('Tipo: Materia prima')
+    expect(detalleFiltrosPDF({ ...FILTRO_VACIO, categoria: 'ninguna', texto: '  ' }, nombres)).toBe('Sin categoría')
+    expect(detalleFiltrosPDF({ sector: 'cocina', tipo: 'reventa', categoria: 'beb', estado: 'activos', texto: ' agua ' }, nombres))
+      .toBe('Sector: Cocina · Tipo: Venta directa · Categoría: Bebidas · Estado: Activos · Búsqueda: agua')
+  })
+
   it('habilita las nuevas categorías comerciales solo en el frente y deja los insumos fuera de venta', async () => {
     const { sql } = await nuevaPrueba()
     const filas = await sql(`SELECT c.nombre, d.deposito_id AS deposito FROM categorias c
@@ -15,6 +24,22 @@ describe('catálogos', () => {
       { nombre: 'Insumos internos', deposito: null }, { nombre: 'Kiosco', deposito: 'venta' },
       { nombre: 'Tabaco y vapeadores', deposito: 'venta' },
     ])
+  })
+
+  it('el PDF separa la unidad y prioriza el mayor precio habitual, eventos y mayorista', async () => {
+    const { entrar, pedir } = await nuevaPrueba()
+    const [p] = ok(await pedir<Producto[]>(await entrar('admin'), 'GET', '/productos'))
+    expect(ENCABEZADOS_PDF).toEqual(['Producto', 'Código', 'Categoría', 'Unidad', 'Precio de venta', 'Cantidad de alerta', 'IVA', 'Estado'])
+    const casos: [number | null, number | null, number | null, number | null, string][] = [
+      [5000, 3000, 9000, 10000, '5.000'], [3000, 5000, null, null, '5.000'],
+      [null, 3000, 9000, null, '3.000'], [0, null, 9000, null, '0'],
+      [null, null, 4000, 6000, '4.000'], [null, null, null, 6000, '6.000'], [null, null, null, null, ''],
+    ]
+    for (const [precioVenta, precioComedor, precioEventos, precioMayorista, esperado] of casos) {
+      const fila = filaPDF({ ...p, unidad: 'kg', precioVenta, precioComedor, precioEventos, precioMayorista }, () => 'Prueba')
+      expect(fila).toHaveLength(ENCABEZADOS_PDF.length)
+      expect(fila.slice(2, 5)).toEqual(['Prueba', 'kg', esperado])
+    }
   })
 
   it('exporta los precios especiales y la cantidad de alerta sin confundir cero con vacío', async () => {
