@@ -1,20 +1,17 @@
 /* Pantalla de productos (pages/admin/Productos.tsx). Reusa .tabla y .tabla-tarjetas (compras.css). */
 
-/* Barra de arriba: filtro a la izquierda, «Nuevo producto» a la derecha. */
-.prod-barra { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.75rem; margin-bottom: 0.75rem; }
-.prod-barra > .prod-filtro { flex: 1 1 520px; }
-.prod-barra > .prod-nuevo { flex: none; width: auto; min-height: 44px; padding: 0.55rem 1.1rem; display: inline-flex; align-items: center; gap: 0.4rem; margin-left: auto; }
+/* Buscador y alta arriba; los cuatro filtros comparten la fila siguiente. */
+.prod-filtro { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; margin-bottom: 0.75rem; }
+.prod-filtro .prod-nuevo { min-height: 44px; padding: 0.55rem; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; margin: 0; }
 .prod-nuevo svg { font-size: 1.15rem; }
 
-.prod-filtro { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-.prod-filtro .campo { flex: 0 1 auto; }
-.prod-filtro select, .prod-filtro input { min-height: 44px; padding: 0.5rem 0.7rem; width: auto; }
-.prod-filtro select { max-width: 13rem; }
-.prod-buscar { position: relative; flex: 1 1 260px !important; min-width: 220px; }
-.prod-buscar input { width: 100%; padding-left: 2.3rem; }
+.prod-filtro .campo { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.prod-filtro select, .prod-filtro input { min-height: 44px; padding: 0.5rem 0.7rem; width: 100%; min-width: 0; }
+.prod-buscar { position: relative; grid-column: 1 / -2; }
+.prod-buscar input { padding-left: 2.3rem; }
 .prod-lupa { position: absolute; left: 0.75rem; top: 50%; transform: translateY(-50%); display: grid; color: var(--suave); pointer-events: none; }
 .prod-lupa svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-.prod-limpiar { min-height: 44px; }
+.prod-limpiar { min-height: 44px; justify-self: start; }
 
 /* Sobre la tabla: cuántos se ven a la izquierda, la descarga a la derecha. */
 .prod-sobre-tabla { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.4rem; }
@@ -34,6 +31,19 @@
 
 /* Tabla. */
 .prod-listado { min-width: 0; overflow-x: auto; }
+.prod-catalogo .prod-puntos { font-size: 1.4rem; line-height: 1; }
+.prod-opciones {
+  padding: 0.35rem; background: var(--superficie); border: 1px solid var(--borde);
+  border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.prod-opciones:popover-open { display: grid; gap: 0.25rem; }
+.prod-opciones .btn-icono-accion { width: 100%; justify-content: flex-start; min-height: 44px; }
+@supports (top: anchor(bottom)) {
+  .prod-opciones {
+    position-anchor: auto; inset: auto; top: anchor(bottom); right: anchor(right);
+    margin: 4px 0; width: max-content; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
 .tabla.prod-catalogo th.num { white-space: normal; }
 .prod-catalogo strong { font-weight: 700; }
 .prod-sub { display: block; margin-top: 0.1rem; }
@@ -74,9 +84,8 @@
 .prod-form-botones button { width: auto; min-height: 48px; margin: 0; }
 
 @media (max-width: 720px) {
-  .prod-barra > .prod-nuevo { order: -1; width: 100%; justify-content: center; margin-left: 0; }
-  .prod-filtro select { flex: 1 1 45%; max-width: none; width: 100%; }
-  .prod-filtro .campo:not(.prod-buscar) { flex: 1 1 45%; }
+  .prod-filtro { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .prod-buscar, .prod-nuevo { grid-column: 1 / -1; }
   .prod-form-botones button { flex: 1 1 auto; }
 }
 
