@@ -1,9 +1,78 @@
 import { describe, expect, it } from 'vitest'
-import { indexarCaja, productoConCodigo } from '../src/cliente/productos'
+import { ENCABEZADOS_EXPORTACION, filasExportacion, indexarCaja, productoConCodigo } from '../src/cliente/productos'
 import type { Categoria, Maquina, Producto, ProductoVenta } from '../src/shared/tipos'
 import { JPEG_1PX, nuevaPrueba, ok } from './ayuda'
 
 describe('catálogos', () => {
+  it('habilita las nuevas categorías comerciales solo en el frente y deja los insumos fuera de venta', async () => {
+    const { sql } = await nuevaPrueba()
+    const filas = await sql(`SELECT c.nombre, d.deposito_id AS deposito FROM categorias c
+      LEFT JOIN deposito_categorias d ON d.categoria_id = c.id
+      WHERE c.activo = 1 AND c.nombre IN ('Kiosco', 'Almacén', 'Tabaco y vapeadores', 'Bazar y recuerdos', 'Insumos internos')
+      ORDER BY c.nombre`)
+    expect(filas).toEqual([
+      { nombre: 'Almacén', deposito: 'venta' }, { nombre: 'Bazar y recuerdos', deposito: 'venta' },
+      { nombre: 'Insumos internos', deposito: null }, { nombre: 'Kiosco', deposito: 'venta' },
+      { nombre: 'Tabaco y vapeadores', deposito: 'venta' },
+    ])
+  })
+
+  it('exporta los precios especiales y la cantidad de alerta sin confundir cero con vacío', async () => {
+    const { entrar, pedir } = await nuevaPrueba()
+    const p = ok(await pedir<Producto>(await entrar('admin'), 'POST', '/productos', {
+      sector: 'cocina', nombre: 'Masa de prueba', precioMayorista: 0, precioEventos: 15000, cantidadAlerta: 2.5,
+    }))
+    const [fila] = filasExportacion([p], { sector: id => id, categoria: id => id ?? '', sectoresCategoria: () => [] })
+    expect(fila).toHaveLength(ENCABEZADOS_EXPORTACION.length)
+    expect(Object.fromEntries(ENCABEZADOS_EXPORTACION.map((h, i) => [h, fila[i]]))).toMatchObject({
+      'Precio mayorista': 'Gs. 0', 'Precio eventos': 'Gs. 15.000', 'Cantidad de alerta': '2,5', 'Precio frente': '', IVA: 'IVA 10 %',
+    })
+  })
+
+  it('la alerta admite fracciones, se desactiva con cero y nunca puede ser negativa', async () => {
+    const { entrar, pedir, sql } = await nuevaPrueba()
+    const admin = await entrar('admin')
+    const datos = { sector: 'cocina', nombre: 'Masa por kilo', unidad: 'kg' }
+    const lista = async () => ok(await pedir<Producto[]>(admin, 'GET', '/productos'))
+    expect((await lista())[0]).toMatchObject({ cantidadAlerta: 0, precioMayorista: null, precioEventos: null })
+    expect((await pedir(admin, 'POST', '/productos', { ...datos, cantidadAlerta: -1 })).status).toBe(400)
+    const p = ok(await pedir<Producto>(admin, 'POST', '/productos', { ...datos, cantidadAlerta: 2.5 }))
+    const ruta = `/productos/${p.id}`
+    expect((await lista()).find(x => x.id === p.id)?.cantidadAlerta).toBe(2.5)
+    ok(await pedir(admin, 'PATCH', ruta, { cantidadAlerta: 0.001 }))
+    for (const cantidadAlerta of [-0.1, 0.0001, null, 'abc']) {
+      expect((await pedir(admin, 'PATCH', ruta, { cantidadAlerta })).status).toBe(400)
+    }
+    await expect(sql('UPDATE productos SET cantidad_alerta = -1 WHERE id = ?', p.id)).rejects.toThrow(/CHECK/)
+    ok(await pedir(admin, 'PATCH', ruta, { cantidadAlerta: 0 }))
+    expect((await lista()).find(x => x.id === p.id)?.cantidadAlerta).toBe(0)
+  })
+
+  it('guarda precios especiales solo con permiso de administración y no habilita las cajas', async () => {
+    const { entrar, pedir } = await nuevaPrueba()
+    const admin = await entrar('admin')
+    const supervisor = await entrar('supervisor')
+    const datos = { sector: 'cocina', nombre: 'Bandeja especial' }
+    const precios = { precioMayorista: 12000, precioEventos: 15000 }
+    for (const campo of Object.keys(precios)) {
+      expect((await pedir(supervisor, 'POST', '/productos', { ...datos, [campo]: 0 })).status).toBe(403)
+    }
+    const p = ok(await pedir<Producto>(admin, 'POST', '/productos', { ...datos, ...precios, precioMayorista: '12.000' }))
+    expect(p).toMatchObject({ ...precios, precioVenta: null, precioComedor: null })
+    const ruta = `/productos/${p.id}`
+    for (const campo of Object.keys(precios)) {
+      expect((await pedir(supervisor, 'PATCH', ruta, { [campo]: null })).status).toBe(403)
+      expect((await pedir(admin, 'PATCH', ruta, { [campo]: -1 })).status).toBe(400)
+      expect((await pedir(admin, 'PATCH', ruta, { [campo]: 1.5 })).status).toBe(400)
+    }
+    ok(await pedir(supervisor, 'PATCH', ruta, { ...precios, unidad: 'paquetes' }))
+    const listar = async () => ok(await pedir<Producto[]>(admin, 'GET', '/productos')).find(x => x.id === p.id)
+    expect(await listar()).toMatchObject(precios)
+    expect(ok(await pedir<ProductoVenta[]>(await entrar('cajero'), 'GET', '/ventas/productos')).some(x => x.id === p.id)).toBe(false)
+    ok(await pedir(admin, 'PATCH', ruta, { precioMayorista: null, precioEventos: '' }))
+    expect(await listar()).toMatchObject({ precioMayorista: null, precioEventos: null })
+  })
+
   it('admin y dev cambian la portada de la categoría; caja la ve y el supervisor no la edita', async () => {
     const { entrar, pedir } = await nuevaPrueba()
     const admin = await entrar('admin')

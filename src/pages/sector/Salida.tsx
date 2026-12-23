@@ -65,10 +65,10 @@ type ProductoSalida = ProductoSelector & { unidad: string; tipo: Producto['tipo'
 
 /** El catálogo omite los desactivados, pero el stock restante todavía se puede enviar. */
 export function catalogoEnvio(productos: Producto[], stock: StockFila[]): ProductoSalida[] {
-  const lista: ProductoSalida[] = productos.filter((p) => !p.sinStock && p.tipo !== 'materia_prima')
+  const lista: ProductoSalida[] = productos.filter((p) => !p.sinStock && p.tipo !== 'materia_prima' && p.tipo !== 'insumo_interno')
   const ids = new Set(productos.map((p) => p.id))
   for (const f of stock) {
-    if (f.activo || ids.has(f.productoId) || f.categoriaId === CATEGORIA_MATERIA_PRIMA) continue
+    if (f.activo || f.tipoProducto === 'insumo_interno' || ids.has(f.productoId) || f.categoriaId === CATEGORIA_MATERIA_PRIMA) continue
     lista.push({ id: f.productoId, nombre: f.productoNombre, unidad: f.unidad, categoriaId: f.categoriaId,
       imagen: null, codigo: '', tipo: null })
   }
@@ -118,7 +118,7 @@ export function TableroSalida({ envio }: { envio?: EnvioSucursal }) {
   const saldos = useMemo(() => new Map((stock.datos ?? []).map((f) => [f.productoId, f])), [stock.datos])
   const otros = categorias.lista.find((c) => c.sistema)?.id ?? ''
   const almacenes = depositos.almacenes.filter((d) => d.id !== DEPOSITO.materiaPrima)
-  const catalogo = useMemo(() => (productos.datos ?? []).filter((p) => !p.sinStock), [productos.datos])
+  const catalogo = useMemo(() => (productos.datos ?? []).filter((p) => !p.sinStock && p.tipo !== 'insumo_interno'), [productos.datos])
   const ventas = envio ? [] : depositos.venta.filter((d) => catalogo.some((p) => d.categorias.includes(p.categoriaId ?? otros)))
   const venta = ventas.find((d) => d.id === hacia) ?? (hacia ? undefined : ventas[0])
   const destinos = envio ? (sucursales.datos ?? []).filter((s) => s.activo) : ventas

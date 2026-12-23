@@ -48,7 +48,7 @@
 .frente-selector .prod-cuadro-nombre { font-size: clamp(0.95rem, 2.4cqi, 1.1rem); font-weight: 600; }
 .frente-selector .prod-cuadro .chico { font-size: clamp(0.82rem, 2.1cqi, 0.95rem); }
 .frente-selector .prod-cuadro .chico:empty { display: none; }
-.frente-selector .frente-stock { padding: 0.65rem 0.9rem; border-top: 1px solid var(--borde); margin: 0; }
+
 .frente-par { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; overflow-wrap: anywhere; }
 .pos-frente .pos-carrito { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr auto; gap: 0; box-shadow: none; font-variant-numeric: tabular-nums; }
 .pos-frente h2, .frente-recientes h2 { margin: 0; }

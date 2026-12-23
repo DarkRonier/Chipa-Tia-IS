@@ -292,6 +292,7 @@ function ListaDepositos({ depositos, stock, alElegir, alCrear }: {
                 <strong>{d.nombre}</strong>
                 <Flecha derecha />
               </span>
+              {d.codigo && d.codigo !== d.nombre && <span className="suave chico">Código: {d.codigo}</span>}
               {d.descripcion && <span className="suave chico">{d.descripcion}</span>}
               <span className="chico">{conStock === 0 ? 'Vacío' : conStock === 1 ? '1 producto con stock' : `${conStock} productos con stock`}</span>
               {d.tipo === 'venta' && (
@@ -385,9 +386,9 @@ function DepositoElegido({ deposito, stock, alBorrar }: {
       <div className="stk-cabeza no-imprimir">
         <div>
           <h2>{deposito.nombre} <span className="etiqueta stk-tipo-etiqueta">{NOMBRE_TIPO_DEPOSITO[deposito.tipo]}</span></h2>
-          {(deposito.descripcion || esVenta) && (
+          {(deposito.codigo || deposito.descripcion || esVenta) && (
             <p className="suave chico">
-              {deposito.descripcion}
+              {[deposito.codigo && `Código: ${deposito.codigo}`, deposito.descripcion].filter(Boolean).join(' · ')}
               {esVenta && ' Se registra cuánto hay y cuánto se vende.'}
             </p>
           )}
@@ -977,6 +978,7 @@ function SucursalElegida({ sucursal, alBorrar, hoy }: { sucursal: Sucursal; alBo
 
 function EditarDeposito({ deposito, alCerrar }: { deposito: Deposito; alCerrar: () => void }) {
   const [nombre, setNombre] = useState(deposito.nombre)
+  const [codigo, setCodigo] = useState(deposito.codigo ?? '')
   const [descripcion, setDescripcion] = useState(deposito.descripcion)
   const [maquinaId, setMaquinaId] = useState(deposito.maquina?.id ?? '')
   const [cats, setCats] = useState<string[]>(deposito.categorias)
@@ -987,12 +989,13 @@ function EditarDeposito({ deposito, alCerrar }: { deposito: Deposito; alCerrar: 
   return (
     <Modal titulo={`Editar «${deposito.nombre}»`} alCerrar={alCerrar}>
       <label className="campo"><span>Nombre</span><input value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={60} /></label>
+      <label className="campo"><span>Código comercial (opcional)</span><input value={codigo} onChange={(e) => setCodigo(e.target.value)} maxLength={30} /></label>
       <label className="campo"><span>Descripción (opcional)</span><input value={descripcion} onChange={(e) => setDescripcion(e.target.value)} maxLength={200} /></label>
       {deposito.tipo === 'almacen' && <ElegirMaquina valor={maquinaId} onChange={setMaquinaId} />}
       {esVenta && <ElegirCategorias lista={categorias.lista} elegidas={cats} alternar={alternar} />}
       <Aviso>{guardar.error}</Aviso>
       <button className="btn-primario" disabled={guardar.enviando || !nombre.trim()} onClick={async () => {
-        const b: Record<string, unknown> = { nombre: nombre.trim(), descripcion: descripcion.trim() }
+        const b: Record<string, unknown> = { nombre: nombre.trim(), codigo: codigo.trim() || null, descripcion: descripcion.trim() }
         if (deposito.tipo === 'almacen') b.maquinaId = maquinaId || null
         if (esVenta) b.categorias = cats
         if (await guardar.ejecutar(b)) alCerrar()
@@ -1040,6 +1043,7 @@ function ElegirCategorias({ lista, elegidas, alternar }: { lista: Categoria[]; e
 }
 
 function NuevoFrio({ alCerrar, alCrear }: { alCerrar: () => void; alCrear: (d: Deposito) => void }) {
+  const [codigo, setCodigo] = useState('')
   const [nombre, setNombre] = useState('')
   const [descripcion, setDescripcion] = useState('')
   const [maquinaId, setMaquinaId] = useState('')
@@ -1048,11 +1052,12 @@ function NuevoFrio({ alCerrar, alCrear }: { alCerrar: () => void; alCrear: (d: D
     <Modal titulo="Nuevo depósito" alCerrar={alCerrar}>
       <p className="suave chico">Un lugar más donde guardar, con su propio stock: por ejemplo «Cámara 2», «Freezer del fondo» o «Depósito seco».</p>
       <label className="campo"><span>Nombre</span><input value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={60} placeholder="Ej.: Cámara 2" autoFocus /></label>
+      <label className="campo"><span>Código comercial (opcional)</span><input value={codigo} onChange={(e) => setCodigo(e.target.value)} maxLength={30} /></label>
       <label className="campo"><span>Descripción (opcional)</span><input value={descripcion} onChange={(e) => setDescripcion(e.target.value)} maxLength={200} /></label>
       <ElegirMaquina valor={maquinaId} onChange={setMaquinaId} />
       <Aviso>{crear.error}</Aviso>
       <button className="btn-primario" disabled={crear.enviando || !nombre.trim()} onClick={async () => {
-        const d = await crear.ejecutar({ nombre: nombre.trim(), descripcion: descripcion.trim(), maquinaId: maquinaId || null })
+        const d = await crear.ejecutar({ nombre: nombre.trim(), codigo: codigo.trim() || null, descripcion: descripcion.trim(), maquinaId: maquinaId || null })
         if (d) alCrear(d)
       }}>{crear.enviando ? 'Creando…' : 'Crear depósito'}</button>
     </Modal>

@@ -2,13 +2,13 @@
 // (lo elaborado) o qué sectores lo compran y usan (lo comprado: los que tienen habilitada su categoría).
 // Arriba a la izquierda el filtro, arriba a la derecha «+ Nuevo producto»; la descarga (PDF o CSV) va sobre la tabla.
 // Crear y editar se hace en un modal: en la tabla no se cambia nada directo (ni el tipo ni el precio).
-// Los productos no tienen campos de stock: el stock se lleva por depósito (pantalla Stock).
+// El producto define el umbral de alerta; los saldos se llevan por depósito.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import Paginacion from '../../components/Paginacion'
 import { api, patch, post, put } from '../../cliente/api'
 import { achicarFoto } from '../../cliente/foto'
 import ImagenProducto, { SinFoto } from '../../components/ImagenProducto'
-import { useSectores } from '../../cliente/catalogo'
+import { useDepositos, useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { nombreSeguro, imprimir } from '../../cliente/imprimir'
 import {
@@ -22,10 +22,10 @@ import { EncabezadoImpresion } from '../../components/Impresion'
 import Modal from '../../components/Modal'
 import { useSector } from '../../components/Layout'
 import { usePuede } from '../../cliente/sesion'
-import { gs, miles } from '../../shared/dinero'
+import { cifra, gs, miles } from '../../shared/dinero'
 import { diaPY } from '../../shared/hora'
 import {
-  CATEGORIA_MATERIA_PRIMA, IVAS, NOMBRE_IVA, NOMBRE_TIPO_PRODUCTO, TIPOS_PRODUCTO, type Categoria, type Iva, type Producto, type Sector, type SectorId, type TipoProducto,
+  CATEGORIA_MATERIA_PRIMA, IVAS, NOMBRE_IVA, NOMBRE_TIPO_PRODUCTO, TIPOS_PRODUCTO, type Categoria, type Iva, type Producto, type Sector, type SectorId, type StockFila, type TipoProducto,
 } from '../../shared/tipos'
 import '../../styles/compras.css'
 import '../../styles/controles.css'
@@ -47,6 +47,10 @@ export default function Productos() {
   const c = useConsulta<Producto[]>('/productos', { todos: true })
   const categorias = useConsulta<Categoria[]>('/categorias', { todos: true })
   const sectores = useSectores()
+  const depositos = useDepositos()
+  const ubicaciones = new Map(depositos.lista.filter(d => d.activo).map(d => [d.id,
+    d.codigo && d.codigo !== d.nombre ? `${d.codigo} · ${d.nombre}` : d.nombre,
+  ]))
   const [filtro, setFiltro] = useState<FiltroProductos>(FILTRO_VACIO)
   const [pagina, setPagina] = useState(1)
   const [modal, setModal] = useState<Modo | null>(null)
@@ -54,6 +58,7 @@ export default function Productos() {
 
   const listaCategorias = categorias.datos ?? []
   const nombres: Nombres = {
+    deposito: id => ubicaciones.get(id) ?? '',
     sector: (id) => sectores.nombre(id),
     categoria: (id) => (id === null ? '' : listaCategorias.find((k) => k.id === id)?.nombre ?? ''),
     sectoresCategoria: (id) => listaCategorias.find((k) => k.id === id && k.activo)?.sectores ?? [],
@@ -94,12 +99,14 @@ export default function Productos() {
             </div>
 
             {vista.total ? (
-              <div className="no-imprimir">
-                <table className="tabla tabla-tarjetas prod-tabla">
+              <div className="no-imprimir prod-listado">
+                <table className="tabla tabla-tarjetas prod-catalogo">
                   <thead>
                     <tr>
-                      <th>Producto</th><th>Sector</th><th>Tipo</th><th>Categoría</th>
-                      <th className="num">Precio frente</th><th className="num">Precio comedor</th><th>Estado</th>
+                      <th>Producto</th><th>Sector</th><th>Tipo</th><th>Categoría</th><th>Depósito predeterminado</th>
+                      <th className="num">Precio frente</th><th className="num">Precio comedor</th>
+                      <th className="num">Precio mayorista</th><th className="num">Precio eventos</th>
+                      <th className="num">Cantidad de alerta</th><th>Estado</th>
                       <th className="acciones"><span className="solo-lector">Acciones</span></th>
                     </tr>
                   </thead>
@@ -140,7 +147,7 @@ export default function Productos() {
 
       {modal && (
         <ModalProducto
-          modo={modal} categorias={listaCategorias} sectores={sectores.lista} productos={c.datos ?? []}
+          modo={modal} ubicaciones={ubicaciones} almacenes={depositos.almacenes.map((d) => d.id)} categorias={listaCategorias} sectores={sectores.lista} productos={c.datos ?? []}
           alCerrar={() => setModal(null)}
           alGuardar={(texto) => { setModal(null); setOk(texto) }}
         />
@@ -151,7 +158,7 @@ export default function Productos() {
 
 /** En el PDF van las columnas que entran en una hoja A4 (el CSV lleva todas). */
 // En el PDF no entran todas: sin «Tipo», «Unidad» ni «Stock», para que quepa en una hoja apaisada.
-const COLUMNAS_PDF = [0, 1, 2, 4, 5, 8, 9, 10, 11]
+const COLUMNAS_PDF = ENCABEZADOS_EXPORTACION.flatMap((h, i) => ['Tipo', 'Unidad', 'Stock'].includes(h) ? [] : [i])
 const ENCABEZADOS_PDF = COLUMNAS_PDF.map((i) => ENCABEZADOS_EXPORTACION[i])
 
 // ---------- Filtro ----------
@@ -253,6 +260,8 @@ function MenuDescarga({ cantidad, conFiltro, alPDF, alCSV }: { cantidad: number;
 
 function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres; alEditar: () => void }) {
   const administra = usePuede()('catalogos.editar')
+  const permiteConsumo = usePuede()('stock.ajustar') && p.tipo === 'insumo_interno'
+  const [consumiendo, setConsumiendo] = useState(false)
   const activar = useAccion((activo: boolean) => patch<Producto>(`/productos/${p.id}`, { activo }))
   // M12: desactivar pide confirmación (deja de aparecer en la caja y en compras); activar va directo.
   const [confirmando, setConfirmando] = useState(false)
@@ -273,13 +282,18 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
         <td data-etiqueta="Sector" title={p.tipo === 'elaborado' ? 'Lo elabora' : 'Lo compran y usan (según su categoría)'}>{textoSectores(p, nombres)}</td>
         <td data-etiqueta="Tipo" className="sin-cortar"><span className={`prod-tipo tipo-${p.tipo}`}>{TIPO_CORTO[p.tipo]}</span></td>
         <td data-etiqueta="Categoría" className={categoria ? undefined : 'vacia'}>{categoria || nada}</td>
+        <td data-etiqueta="Depósito predeterminado">{(p.depositoDefaultId && nombres.deposito?.(p.depositoDefaultId)) || nada}</td>
         <td data-etiqueta="Precio frente" className="num">{p.precioVenta === null ? <span className="suave">No se vende</span> : gs(p.precioVenta)}</td>
         <td data-etiqueta="Precio comedor" className="num">{p.precioComedor === null ? <span className="suave">No se vende</span> : gs(p.precioComedor)}</td>
+        <td data-etiqueta="Precio mayorista" className="num">{p.precioMayorista === null ? nada : gs(p.precioMayorista)}</td>
+        <td data-etiqueta="Precio eventos" className="num">{p.precioEventos === null ? nada : gs(p.precioEventos)}</td>
+        <td data-etiqueta="Cantidad de alerta" className="num">{p.cantidadAlerta ? cifra(p.cantidadAlerta) : <span className="suave">0</span>}</td>
         <td data-etiqueta="Estado">
           {p.activo ? <span className="prod-estado activo">Activo</span> : <span className="prod-estado">Desactivado</span>}
         </td>
         <td className="acciones">
           <Acciones>
+            {permiteConsumo && <BotonIcono icono="ajustes" texto={`Registrar consumo de ${p.nombre}`} palabra="Consumir" onClick={() => setConsumiendo(true)} />}
             <BotonIcono icono="editar" texto={`Editar ${p.nombre}`} palabra="Editar" onClick={alEditar} />
             {administra && (
               <BotonIcono
@@ -289,6 +303,7 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
               />
             )}
           </Acciones>
+          {permiteConsumo && consumiendo && <ConsumoInterno p={p} cerrar={() => setConsumiendo(false)} />}
           {administra && confirmando && (
             <Modal titulo="Desactivar producto" alCerrar={() => { if (!activar.enviando) setConfirmando(false) }}>
               <p><strong>¿Desactivar «{p.nombre}»?</strong> Deja de aparecer en la caja y en compras.</p>
@@ -308,7 +323,7 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
         </td>
       </tr>
       {activar.error && !confirmando && (
-        <tr className="fila-detalle"><td colSpan={7}><Aviso>{activar.error}</Aviso></td></tr>
+        <tr className="fila-detalle"><td colSpan={11}><Aviso>{activar.error}</Aviso></td></tr>
       )}
     </>
   )
@@ -330,6 +345,10 @@ interface Datos {
   sinStock: boolean
   precioVenta: string
   precioComedor: string
+  precioMayorista: string
+  precioEventos: string
+  depositoDefaultId: string
+  cantidadAlerta: string
   iva: Iva
 }
 
@@ -348,6 +367,10 @@ const datosDe = (p: Producto): Datos => ({
   sinStock: p.sinStock,
   precioVenta: p.precioVenta === null ? '' : miles(p.precioVenta),
   precioComedor: p.precioComedor === null ? '' : miles(p.precioComedor),
+  precioMayorista: p.precioMayorista === null ? '' : miles(p.precioMayorista),
+  precioEventos: p.precioEventos === null ? '' : miles(p.precioEventos),
+  depositoDefaultId: p.depositoDefaultId ?? '',
+  cantidadAlerta: String(p.cantidadAlerta).replace('.', ','),
   iva: p.iva,
 })
 
@@ -363,11 +386,58 @@ function cuerpo(d: Datos) {
     sinStock: d.sinStock,
     precioVenta: d.precioVenta.trim() || null,
     precioComedor: d.precioComedor.trim() || null,
+    precioMayorista: d.precioMayorista.trim() || null,
+    precioEventos: d.precioEventos.trim() || null,
+    depositoDefaultId: d.depositoDefaultId || null,
+    cantidadAlerta: Number(d.cantidadAlerta.replace(',', '.')),
     iva: d.iva,
   }
 }
 
-function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuardar }: {
+function ConsumoInterno({ p, cerrar }: { p: Producto; cerrar: () => void }) {
+  const stock = useConsulta<StockFila[]>('/stock')
+  const depositos = useDepositos()
+  const saldos = stock.datos?.find((f) => f.productoId === p.id)?.porDeposito ?? {}
+  const opciones = depositos.almacenes.filter((d) => d.activo && saldos[d.id] > 0)
+  const [elegido, elegir] = useState('')
+  const [cantidad, cambiarCantidad] = useState('')
+  const [motivo, cambiarMotivo] = useState('')
+  const depositoId = elegido || (opciones.length === 1 ? opciones[0].id : '')
+  const n = Number(cantidad.replace(',', '.'))
+  const guardar = useAccion(() => post('/ajustes', { tipo: 'consumo_interno', productoId: p.id, depositoId, cantidad: n, motivo }), 'inventario')
+  const valido = n > 0 && n <= saldos[depositoId] && motivo.trim() !== ''
+  return (
+    <Modal titulo={`Consumo interno · ${p.nombre}`} alCerrar={() => { if (!guardar.enviando) cerrar() }}>
+      <form className="prod-form" onSubmit={(e) => {
+        e.preventDefault()
+        if (valido && !guardar.enviando) void guardar.ejecutar().then((r) => { if (r) cerrar() })
+      }}>
+        <label className="campo">Almacén de origen
+          <select value={depositoId} onChange={(e) => elegir(e.target.value)} required>
+            <option value="">{stock.datos && depositos.datos && !opciones.length ? 'Sin stock disponible' : 'Elegí el almacén'}</option>
+            {opciones.map((d) => <option key={d.id} value={d.id}>{d.nombre} · {cifra(saldos[d.id])} {p.unidad}</option>)}
+          </select>
+        </label>
+        <label className="campo">Cantidad usada ({p.unidad})
+          <input inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,3})?" title="Hasta tres decimales" value={cantidad} onChange={(e) => cambiarCantidad(e.target.value)} required />
+        </label>
+        {n > saldos[depositoId] && <p className="error">La cantidad supera el saldo del almacén.</p>}
+        <label className="campo">Motivo
+          <input value={motivo} onChange={(e) => cambiarMotivo(e.target.value)} maxLength={280} placeholder="Ej.: limpieza de cocina" required />
+        </label>
+        <Aviso>{guardar.error ?? stock.error ?? depositos.error}</Aviso>
+        <div className="prod-form-botones">
+          <button type="button" className="btn-secundario" disabled={guardar.enviando} onClick={cerrar}>Cancelar</button>
+          <button className="btn-primario" disabled={!valido || guardar.enviando}>Registrar consumo</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function ModalProducto({ modo, ubicaciones, almacenes, categorias, sectores, productos, alCerrar, alGuardar }: {
+  almacenes: string[]
+  ubicaciones: Map<string, string>
   modo: Modo
   categorias: Categoria[]
   sectores: Sector[]
@@ -382,7 +452,8 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
   const original = modo.tipo === 'editar' ? modo.producto : null
   const [d, setD] = useState<Datos>(() => original ? datosDe(original) : {
     sector: sectorArriba, conLote: false, nombre: '', codigo: '', tipo: 'elaborado', categoriaId: categorias.find((k) => k.sistema)?.id ?? '',
-    subcategoria: '', unidad: 'unidades', sinStock: false, precioVenta: '', precioComedor: '', iva: 10,
+    subcategoria: '', unidad: 'unidades', sinStock: false, precioVenta: '', precioComedor: '',
+    precioMayorista: '', precioEventos: '', cantidadAlerta: '0', depositoDefaultId: '', iva: 10,
   })
   const set = (c: Partial<Datos>) => setD((x) => ({ ...x, ...c }))
   // En un producto nuevo, la categoría acompaña al tipo: materia prima va a «Materia prima»; si deja de serlo, vuelve a
@@ -390,6 +461,13 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
   const otros = categorias.find((k) => k.sistema)?.id ?? ''
   const materiaPrima = categorias.find((k) => k.id === CATEGORIA_MATERIA_PRIMA && k.activo)?.id
   const cambiarTipo = (tipo: TipoProducto) => setD((x) => {
+    const internos = categorias.find((k) => k.activo && k.nombre.toLowerCase() === 'insumos internos')?.id
+    if (tipo === 'insumo_interno') return {
+      ...x, tipo, sinStock: false, precioVenta: '', precioComedor: '', precioMayorista: '', precioEventos: '',
+      depositoDefaultId: almacenes.includes(x.depositoDefaultId) ? x.depositoDefaultId : '',
+      categoriaId: !original && internos && (!x.categoriaId || x.categoriaId === otros || x.categoriaId === materiaPrima) ? internos : x.categoriaId,
+    }
+    if (!original && x.categoriaId === internos) return { ...x, tipo, categoriaId: tipo === 'materia_prima' && materiaPrima ? materiaPrima : otros }
     if (original || !materiaPrima) return { ...x, tipo }
     if (tipo === 'materia_prima' && (x.categoriaId === otros || !x.categoriaId)) return { ...x, tipo, categoriaId: materiaPrima }
     if (tipo !== 'materia_prima' && x.categoriaId === materiaPrima) return { ...x, tipo, categoriaId: otros }
@@ -448,7 +526,7 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
   }
 
   const unidades = UNIDADES.includes(d.unidad) || !d.unidad ? UNIDADES : [...UNIDADES, d.unidad]
-  const seVende = d.precioVenta.trim() !== '' || d.precioComedor.trim() !== ''
+  const seVende = [d.precioVenta, d.precioComedor, d.precioMayorista, d.precioEventos].some((precio) => precio.trim() !== '')
   const visibles = categorias.filter((k) => k.activo || k.id === d.categoriaId)
   const subcategorias = [...new Set(productos.filter((p) => p.categoriaId === d.categoriaId && p.subcategoria).map((p) => p.subcategoria))]
     .sort((a, b) => a.localeCompare(b, 'es'))
@@ -511,6 +589,19 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
               {unidades.map((u) => <option key={u} value={u}>{u}</option>)}
             </select>
           </label>
+          <label className="campo">
+            <span>Cantidad de alerta ({d.unidad})</span>
+            <input inputMode="decimal" value={d.cantidadAlerta} onChange={(e) => set({ cantidadAlerta: e.target.value })}
+              pattern="[0-9]+([.,][0-9]{1,3})?" title="Usá una cantidad no negativa con hasta tres decimales, por ejemplo 2,5" placeholder="0" aria-describedby="ayuda-alerta" />
+          </label>
+          <p id="ayuda-alerta" className="pista-campo ancho">Con 0 se desactiva la alerta de stock.</p>
+          <label className="campo ancho">
+            <span>Depósito predeterminado</span>
+            <select value={d.depositoDefaultId} onChange={(e) => set({ depositoDefaultId: e.target.value })}>
+              <option value="">Sin asignar</option>
+              {Array.from(ubicaciones).filter(([id]) => d.tipo !== 'insumo_interno' || almacenes.includes(id)).map(([id, etiqueta]) => <option key={id} value={id}>{etiqueta}</option>)}
+            </select>
+          </label>
           <p className="pista-campo ancho">
             La categoría agrupa los productos en Depósitos y dice qué sectores la pueden comprar y usar. «Otros» es para los que no entran en ninguna.
           </p>
@@ -537,6 +628,9 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
           </div>
         </fieldset>
 
+        {d.tipo === 'insumo_interno' ? (
+          <p className="pista-campo">Se compra y se consume desde Productos. No se vende, no se produce ni se envía a sucursales.</p>
+        ) : <>
         <fieldset className="prod-grupo">
           <legend>Venta en caja</legend>
           <div className="prod-form-grilla">
@@ -569,6 +663,22 @@ function ModalProducto({ modo, categorias, sectores, productos, alCerrar, alGuar
           </div>
         </fieldset>
 
+        <fieldset className="prod-grupo">
+          <legend>Precios especiales</legend>
+          <div className="prod-form-grilla">
+            <label className="campo">
+              <span>Precio mayorista (Gs.)</span>
+              <input value={d.precioMayorista} inputMode="numeric" disabled={!ponePrecio} onChange={(e) => set({ precioMayorista: e.target.value })} maxLength={15} placeholder="Opcional" />
+            </label>
+            <label className="campo">
+              <span>Precio eventos (Gs.)</span>
+              <input value={d.precioEventos} inputMode="numeric" disabled={!ponePrecio} onChange={(e) => set({ precioEventos: e.target.value })} maxLength={15} placeholder="Opcional" />
+            </label>
+          </div>
+          <p className="pista-campo">El precio mayorista se aplica a envíos a sucursales y a ventas directas a clientes mayoristas. El precio de eventos solo se guarda como referencia.</p>
+        </fieldset>
+
+        </>}
         <Aviso>{guardar.error}</Aviso>
         <div className="prod-form-botones">
           <button type="button" className="btn-secundario" onClick={alCerrar}>Cancelar</button>

@@ -19,34 +19,26 @@ export const CatalogoFrente = memo(function CatalogoFrente({ productos, carrito,
   agregar: (producto: ProductoVenta) => void
 }) {
   const categorias = useCategorias()
-  const [mostrarSinStock, setMostrarSinStock] = useState(false)
-  // La caja admite vender algo que ya se entregó pero aún no se cargó en stock.
-  const { visibles, conProductos, hayOcultos } = useMemo(() => {
-    const disponibles = productos.filter((p) => p.porKilo || p.sinStock || p.stock > 0)
-    const lista = mostrarSinStock ? productos : disponibles
+  // En ambas cajas el saldo es informativo: nunca oculta ni bloquea una venta.
+  const { visibles, conProductos } = useMemo(() => {
     const activas = categorias.lista.filter((c) => c.activo)
     const ids = new Set(activas.map((c) => c.id))
-    const visibles = lista.map((p) => p.categoriaId && !ids.has(p.categoriaId) ? { ...p, categoriaId: null } : p)
+    const visibles = productos.map((p) => p.categoriaId && !ids.has(p.categoriaId) ? { ...p, categoriaId: null } : p)
     const usadas = new Set(visibles.map((p) => p.categoriaId))
     const conProductos = activas.filter((c) => usadas.has(c.id) || (c.sistema && usadas.has(null)))
-    return { visibles, conProductos, hayOcultos: disponibles.length < productos.length }
-  }, [productos, categorias.lista, mostrarSinStock])
+    return { visibles, conProductos }
+  }, [productos, categorias.lista])
   const quedan = (p: ProductoVenta) => p.stock - (carrito.get(p.id) ?? 0)
   return (
     <section className="prod-selector frente-selector" aria-label="Productos">
       <ConDatos consulta={categorias}>{() => (
-        !visibles.length ? <p className="prod-tabla-nota">No hay productos con stock en esta caja.</p> : (
+        !visibles.length ? <p className="prod-tabla-nota">No hay productos habilitados para esta caja.</p> : (
           <SelectorProductos conPortadas categorias={conProductos} productos={visibles} elegir={agregar} buscarGlobal
             marca={(id) => carrito.has(id) ? `× ${carrito.get(id)}` : null}
-            detalle={(p) => p.porKilo ? 'Por kilo' : p.sinStock ? '' : quedan(p) > 0 ? `Quedan ${miles(quedan(p))}` : 'Sin stock cargado'} />
+            detalle={(p) => p.porKilo ? 'Por kilo' : p.sinStock ? '' : `Saldo: ${miles(quedan(p))}`} />
         )
       )}</ConDatos>
-      {hayOcultos && (
-        <label className="check frente-stock">
-          <input type="checkbox" checked={mostrarSinStock} onChange={(e) => setMostrarSinStock(e.target.checked)} />
-          Mostrar también productos sin stock cargado
-        </label>
-      )}
+
     </section>
   )
 })

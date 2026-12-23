@@ -1,7 +1,7 @@
 // Pantalla de productos: filtro, páginas de la tabla y exportación (CSV y PDF). Funciones puras, probadas en
 // tests/productos-tabla.test.ts; la pantalla está en src/pages/admin/Productos.tsx.
 import { normalizar } from '../components/Buscador'
-import { gs } from '../shared/dinero'
+import { cifra, gs } from '../shared/dinero'
 import { NOMBRE_IVA, type Producto, type SectorId, type TipoProducto } from '../shared/tipos'
 
 // Mantener la comparación de SQLite NOCASE (A-Z) y los ceros iniciales del escáner.
@@ -36,6 +36,7 @@ export const POR_PAGINA = 10
 export const TIPO_CORTO: Record<TipoProducto, string> = {
   elaborado: 'Elaborado',
   materia_prima: 'Materia prima',
+  insumo_interno: 'Insumo interno',
   reventa: 'Venta directa',
 }
 
@@ -57,6 +58,7 @@ export const hayFiltro = (f: FiltroProductos) =>
   Boolean(f.texto.trim() || f.sector || f.tipo || f.categoria || f.estado !== FILTRO_VACIO.estado)
 
 export interface Nombres {
+  deposito?: (id: string) => string
   sector: (id: SectorId) => string
   categoria: (id: string | null) => string
   /** Sectores que tienen habilitada la categoría (los que compran y usan lo comprado de esa categoría). */
@@ -126,7 +128,8 @@ export function botonesPagina(actual: number, paginas: number): (number | null)[
 }
 
 export const ENCABEZADOS_EXPORTACION = [
-  'Producto', 'Código', 'Sector', 'Tipo', 'Categoría', 'Subcategoría', 'Unidad', 'Stock', 'Precio frente', 'Precio comedor', 'IVA', 'Estado',
+  'Producto', 'Código', 'Sector', 'Tipo', 'Categoría', 'Subcategoría', 'Unidad', 'Stock', 'Precio frente', 'Precio comedor',
+  'Precio mayorista', 'Precio eventos', 'Cantidad de alerta', 'Depósito predeterminado', 'IVA', 'Estado',
 ]
 
 /** Una fila por producto, con las mismas columnas que ENCABEZADOS_EXPORTACION. */
@@ -142,7 +145,11 @@ export function filasExportacion(lista: Producto[], n: Nombres): string[][] {
     p.sinStock ? 'Solo ventas' : 'Con stock',
     p.precioVenta === null ? '' : gs(p.precioVenta),
     p.precioComedor === null ? '' : gs(p.precioComedor),
-    p.precioVenta === null && p.precioComedor === null ? '' : NOMBRE_IVA[p.iva],
+    p.precioMayorista === null ? '' : gs(p.precioMayorista),
+    p.precioEventos === null ? '' : gs(p.precioEventos),
+    cifra(p.cantidadAlerta),
+    p.depositoDefaultId ? n.deposito?.(p.depositoDefaultId) ?? '' : '',
+    [p.precioVenta, p.precioComedor, p.precioMayorista, p.precioEventos].some((precio) => precio !== null) ? NOMBRE_IVA[p.iva] : '',
     p.activo ? 'Activo' : 'Desactivado',
   ])
 }

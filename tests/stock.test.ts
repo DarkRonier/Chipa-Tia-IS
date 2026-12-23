@@ -84,7 +84,7 @@ it('«seguir» respeta la reserva del lote fijo y un envío repartido se factura
   const nuevo = 'CH-261218-1'
   await inicial(p, admin, CHIPA, 6, 'frio', nuevo)
   await inicial(p, admin, CHIPA, 8, 'frio', viejo)
-  expect((await p.pedir(admin, 'PATCH', `/productos/${CHIPA}`, { precioVenta: 3000, iva: 10 })).status).toBe(200)
+  expect((await p.pedir(admin, 'PATCH', `/productos/${CHIPA}`, { precioMayorista: 3000, iva: 10 })).status).toBe(200)
   const enviar = (cantidad: number) => p.pedir(chiperia, 'POST', '/envios', {
     sucursalId: 'suc-centro', desde: 'frio', items: [
       { productoId: CHIPA, cantidad, seguir: true }, { productoId: CHIPA, lote: viejo, cantidad: 2 },
@@ -111,10 +111,33 @@ it('«seguir» respeta la reserva del lote fijo y un envío repartido se factura
   expect((await stock(p, chiperia, CHIPA)).lotes).toEqual([{ lote: nuevo, cantidad: 2, porDeposito: { frio: 2 } }])
 })
 
+it('factura el envío al mayorista y conserva el importe impreso aunque cambie el catálogo', async () => {
+  const p = await nuevaPrueba()
+  const admin = await p.entrar('admin')
+  await inicial(p, admin, CHIPA, 6, 'frio', 'CH-261217-1')
+  const cambiar = (precioMayorista: number) => p.pedir(admin, 'PATCH', `/productos/${CHIPA}`, {
+    precioVenta: 4000, precioMayorista, precioEventos: 5000,
+  })
+  expect((await p.pedir(admin, 'PATCH', `/productos/${CHIPA}`, { precioVenta: 4000, precioMayorista: null })).status).toBe(200)
+  const envio = await p.pedir(await p.entrar('chiperia'), 'POST', '/envios', {
+    sucursalId: 'suc-centro', desde: 'frio', items: [{ productoId: CHIPA, cantidad: 2, lote: 'CH-261217-1' }],
+  })
+  expect(envio.status).toBe(200)
+  const ruta = `/envios/${envio.body.envioId}/factura`
+  expect((await p.pedir(admin, 'POST', ruta)).body.error.mensaje).toContain('precio mayorista')
+  expect(await p.sql('SELECT id FROM facturas WHERE envio_id = ?', envio.body.envioId)).toEqual([])
+  expect((await cambiar(3200)).status).toBe(200)
+  expect((await p.pedir(admin, 'GET', ruta)).body.venta.total).toBe(6400)
+  expect((await p.pedir(admin, 'POST', ruta)).body.venta.total).toBe(6400)
+  expect((await cambiar(3500)).status).toBe(200)
+  expect((await p.pedir(admin, 'POST', ruta)).body.venta).toMatchObject({ total: 6400, items: [{ precioUnitario: 3200 }] })
+})
+
 it('a medianoche de Paraguay cambia el límite de siete días para historial y factura de producción', async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-26T15:00:00Z') })
   const p = await nuevaPrueba()
   await inicial(p, await p.entrar('admin'), EMPANADA, 10, 'frio')
+  await p.pedir(await p.entrar('admin'), 'PATCH', `/productos/${EMPANADA}`, { precioMayorista: 3000 })
   const enviar = async (cantidad: number) => {
     const r = await p.pedir(await p.entrar('cocina'), 'POST', '/envios', {
       sucursalId: 'suc-centro', desde: 'frio', items: [{ productoId: EMPANADA, cantidad }],
