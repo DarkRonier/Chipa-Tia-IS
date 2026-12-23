@@ -1,6 +1,4 @@
-// B01: productos de todos los sectores en una tabla paginada (10 por página). La columna Sector dice quién lo elabora
-// (lo elaborado) o qué sectores lo compran y usan (lo comprado: los que tienen habilitada su categoría).
-// Arriba a la izquierda el filtro, arriba a la derecha «+ Nuevo producto»; la descarga (PDF o CSV) va sobre la tabla.
+// Productos de todos los sectores. El sector se usa para filtrar, sin ocupar una columna en pantalla.
 // Crear y editar se hace en un modal: en la tabla no se cambia nada directo (ni el tipo ni el precio).
 // El producto define el umbral de alerta; los saldos se llevan por depósito.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -13,9 +11,9 @@ import { useAccion, useConsulta } from '../../cliente/consultas'
 import { nombreSeguro, imprimir } from '../../cliente/imprimir'
 import {
   aCSV, descargarTexto, ENCABEZADOS_EXPORTACION, filasExportacion, filtrarProductos, FILTRO_VACIO, hayFiltro, paginar, productoConCodigo,
-  TIPO_CORTO, textoSectores, type EstadoFiltro, type FiltroProductos, type Nombres,
+  TIPO_CORTO, type EstadoFiltro, type FiltroProductos, type Nombres,
 } from '../../cliente/productos'
-import BotonIcono, { Acciones } from '../../components/BotonIcono'
+import BotonIcono from '../../components/BotonIcono'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { Icono } from '../../components/Iconos'
 import { EncabezadoImpresion } from '../../components/Impresion'
@@ -79,12 +77,8 @@ export default function Productos() {
 
   return (
     <div className="prod-pagina">
-      <div className="prod-barra no-imprimir">
-        <FiltroTabla filtro={filtro} cambiar={cambiarFiltro} sectores={sectores.lista} categorias={listaCategorias} />
-        <button type="button" className="btn-primario prod-nuevo" onClick={() => { setOk(null); setModal({ tipo: 'nuevo' }) }}>
-          <Icono nombre="mas" /> Nuevo producto
-        </button>
-      </div>
+      <FiltroTabla filtro={filtro} cambiar={cambiarFiltro} sectores={sectores.lista} categorias={listaCategorias}
+        alNuevo={() => { setOk(null); setModal({ tipo: 'nuevo' }) }} />
       {ok && <div className="no-imprimir"><Aviso tipo="ok">{ok}</Aviso></div>}
 
       <ConDatos consulta={c}>
@@ -103,7 +97,7 @@ export default function Productos() {
                 <table className="tabla tabla-tarjetas prod-catalogo">
                   <thead>
                     <tr>
-                      <th>Producto</th><th>Sector</th><th>Tipo</th><th>Categoría</th><th>Depósito predeterminado</th>
+                      <th>Producto</th><th>Tipo</th><th>Categoría</th>
                       <th className="num">Precio frente</th><th className="num">Precio comedor</th>
                       <th className="num">Precio mayorista</th><th className="num">Precio eventos</th>
                       <th className="num">Cantidad de alerta</th><th>Estado</th>
@@ -163,14 +157,15 @@ const ENCABEZADOS_PDF = COLUMNAS_PDF.map((i) => ENCABEZADOS_EXPORTACION[i])
 
 // ---------- Filtro ----------
 
-function FiltroTabla({ filtro, cambiar, sectores, categorias }: {
+function FiltroTabla({ filtro, cambiar, sectores, categorias, alNuevo }: {
+  alNuevo: () => void
   filtro: FiltroProductos
   cambiar: (c: Partial<FiltroProductos>) => void
   sectores: { id: SectorId; nombre: string }[]
   categorias: Categoria[]
 }) {
   return (
-    <div className="prod-filtro" role="search">
+    <div className="prod-filtro no-imprimir" role="search">
       <label className="campo prod-buscar">
         <span className="solo-lector">Buscar producto</span>
         <span className="prod-lupa" aria-hidden="true">
@@ -181,6 +176,9 @@ function FiltroTabla({ filtro, cambiar, sectores, categorias }: {
           onChange={(e) => cambiar({ texto: e.target.value })}
         />
       </label>
+      <button type="button" className="btn-primario prod-nuevo" onClick={alNuevo}>
+        <Icono nombre="mas" /> Nuevo producto
+      </button>
       <label className="campo">
         <span className="solo-lector">Sector</span>
         <select value={filtro.sector} onChange={(e) => cambiar({ sector: e.target.value as SectorId | '' })}>
@@ -267,22 +265,21 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
   const [confirmando, setConfirmando] = useState(false)
   const nada = <span className="suave">—</span>
   const categoria = nombres.categoria(p.categoriaId)
+  const menuId = `acciones-producto-${p.id}`
   return (
     <>
       <tr className={p.activo ? '' : 'apagado'}>
         <td data-etiqueta="Producto">
           <strong>{p.nombre}</strong>
           {!p.activo && <span className="etiqueta apagada">Desactivado</span>}
-          {(p.codigo || p.subcategoria || p.unidad !== 'unidades' || p.sinStock) && (
-            <span className="prod-sub suave chico">
-              {[p.subcategoria, p.codigo && `Código ${p.codigo}`, p.unidad !== 'unidades' && `en ${p.unidad}`, p.sinStock && 'solo ventas, sin stock'].filter(Boolean).join(' · ')}
-            </span>
-          )}
+          <span className="prod-sub suave chico">
+            {[p.subcategoria, p.codigo && `Código ${p.codigo}`, p.unidad === 'unidades' ? 'und' : p.unidad, p.sinStock && 'solo ventas, sin stock'].filter(Boolean).join(' · ')}
+          </span>
         </td>
-        <td data-etiqueta="Sector" title={p.tipo === 'elaborado' ? 'Lo elabora' : 'Lo compran y usan (según su categoría)'}>{textoSectores(p, nombres)}</td>
+
         <td data-etiqueta="Tipo" className="sin-cortar"><span className={`prod-tipo tipo-${p.tipo}`}>{TIPO_CORTO[p.tipo]}</span></td>
         <td data-etiqueta="Categoría" className={categoria ? undefined : 'vacia'}>{categoria || nada}</td>
-        <td data-etiqueta="Depósito predeterminado">{(p.depositoDefaultId && nombres.deposito?.(p.depositoDefaultId)) || nada}</td>
+
         <td data-etiqueta="Precio frente" className="num">{p.precioVenta === null ? <span className="suave">No se vende</span> : gs(p.precioVenta)}</td>
         <td data-etiqueta="Precio comedor" className="num">{p.precioComedor === null ? <span className="suave">No se vende</span> : gs(p.precioComedor)}</td>
         <td data-etiqueta="Precio mayorista" className="num">{p.precioMayorista === null ? nada : gs(p.precioMayorista)}</td>
@@ -292,7 +289,8 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
           {p.activo ? <span className="prod-estado activo">Activo</span> : <span className="prod-estado">Desactivado</span>}
         </td>
         <td className="acciones">
-          <Acciones>
+          <button type="button" className="btn-icono-accion prod-puntos" aria-label={`Acciones de ${p.nombre}`} popoverTarget={menuId}>⋮</button>
+          <div id={menuId} popover="auto" className="prod-opciones" onClick={(e) => e.currentTarget.hidePopover()}>
             {permiteConsumo && <BotonIcono icono="ajustes" texto={`Registrar consumo de ${p.nombre}`} palabra="Consumir" onClick={() => setConsumiendo(true)} />}
             <BotonIcono icono="editar" texto={`Editar ${p.nombre}`} palabra="Editar" onClick={alEditar} />
             {administra && (
@@ -302,7 +300,7 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
                 onClick={() => { activar.limpiarError(); if (p.activo) setConfirmando(true); else void activar.ejecutar(true) }}
               />
             )}
-          </Acciones>
+          </div>
           {permiteConsumo && consumiendo && <ConsumoInterno p={p} cerrar={() => setConsumiendo(false)} />}
           {administra && confirmando && (
             <Modal titulo="Desactivar producto" alCerrar={() => { if (!activar.enviando) setConfirmando(false) }}>
@@ -323,7 +321,7 @@ function FilaProducto({ p, nombres, alEditar }: { p: Producto; nombres: Nombres;
         </td>
       </tr>
       {activar.error && !confirmando && (
-        <tr className="fila-detalle"><td colSpan={11}><Aviso>{activar.error}</Aviso></td></tr>
+        <tr className="fila-detalle"><td colSpan={10}><Aviso>{activar.error}</Aviso></td></tr>
       )}
     </>
   )
