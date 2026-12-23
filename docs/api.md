@@ -443,9 +443,10 @@ parciales de esa caja sin resolver. Las mesas abiertas sin pagos pueden pasar a 
 | POST | `/caja/movimientos` | — | `403` siempre: en la caja no se cargan ingresos ni retiros a mano (los pagos van desde y hacia administración) |
 | POST | `/caja/movimientos/:id/anular` | `{ motivo }` (solo los cargados a mano que hayan quedado) · `caja.arquear` | `Caja` |
 | POST | `/caja/arqueos` | `{ contado, nota? }` (arqueo parcial, sin cerrar) · `caja.arquear` | `Caja` |
-| POST | `/caja/cerrar` | Administración: `{ contado, nota? }`. Vendedor: sin cuerpo; queda la hora y quién cerró, sin contar el efectivo (`contado` y `diferencia` en `null`; lo esperado se guarda para administración) | `Caja` cerrada con `diferencia`, o `CajaSinImportes` |
+| POST | `/caja/cerrar` | Vendedor: `{ contado }`; no ve el esperado. Administración: `{ contado, nota?, cajaId?, esperadoEfectivo? }`. No confirma la recepción. | `Caja` cerrada con `diferencia`, o `CajaSinImportes` |
 | GET | `/cajas` | `?desde&hasta` · admin | `Caja[]` |
 | GET | `/cajas/:id` | — · `caja.arquear` | `Caja` |
+| PATCH | `/cajas/:id/revision` | Admin y Dev (`caja.revisar`). Para confirmar recepción: `{ revisada: true, confirmada: true, entregado }`. Para volver a pendientes: `{ revisada: false }`. | `Caja`; una recepción no cambia el efectivo declarado al cierre. |
 | GET | `/ventas/productos` | `?punto` | `ProductoVenta[]` activos con precio de esa caja, `categoriaId`, referencia `imagen` y `stock` de su depósito. El frente excluye los productos por kilo. |
 | POST | `/ventas/clientes` | `?punto` · `{ buscar }` | Vendedor de Frente o Comedor: hasta 12 coincidencias por nombre y/o RUC del padrón y de ventas no anuladas de ese punto. Desde dos caracteres; devuelve nombre, RUC y dirección, sin el historial. |
 | POST | `/ventas/clientes/nuevo` | `?punto` · `{ nombre, ruc }` | Alta independiente del cobro en un punto autorizado y activo. RUC/CI único sin puntos, espacios ni guiones. `409` para duplicados o el documento `1` (Varios). |

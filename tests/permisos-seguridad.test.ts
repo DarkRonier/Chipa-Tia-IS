@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { menuDe } from '../src/cliente/menu'
-import { puede, type Permiso, type Quien } from '../src/shared/permisos'
+import { permisosDe, puede, type Permiso, type Quien } from '../src/shared/permisos'
 import type { Auditoria, Producto, Sucursal, Usuario } from '../src/shared/tipos'
 import { JPEG_1PX, nuevaPrueba } from './ayuda'
 
@@ -25,7 +25,8 @@ describe('permisos y seguridad', () => {
     expect(conAcceso('/admin/usuarios')).toEqual(conPermiso('usuarios.gestionar'))
     expect(conPermiso('clientes.gestionar')).toEqual(['dev', 'admin', 'supervisor'])
     expect(conAcceso('/admin/clientes')).toEqual(conPermiso('clientes.gestionar'))
-    expect(conPermiso('caja.revisar')).toEqual(['admin'])
+    expect(conPermiso('caja.revisar')).toEqual(['dev', 'admin'])
+    expect(permisosDe({ rol: 'dev' })).toEqual(expect.arrayContaining([...permisosDe({ rol: 'admin' })]))
     expect(conPermiso('trazabilidad.ver')).toEqual(['dev', 'admin', 'supervisor'])
     expect(conAcceso('/trazabilidad')).toEqual(conPermiso('trazabilidad.ver'))
     expect(conPermiso('produccion.cargar')).toEqual(['productor'])

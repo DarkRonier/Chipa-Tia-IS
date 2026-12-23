@@ -29,12 +29,7 @@
 .ctl-foto-vista .foto { max-height: 320px; }
 .ctl-foto-mini { background: none; border: none; padding: 0; cursor: zoom-in; display: block; }
 .ctl-foto-cargando { display: block; margin-top: 0.3rem; }
-.ctl-visor {
-  position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, 0.85);
-  display: grid; grid-template-rows: 1fr auto; gap: 0.75rem; padding: 1rem calc(1rem + env(safe-area-inset-right, 0px)) calc(1rem + env(safe-area-inset-bottom, 0px));
-}
-.ctl-visor img { max-width: 100%; max-height: 100%; object-fit: contain; align-self: center; justify-self: center; border-radius: 8px; }
-.ctl-visor .btn-primario { max-width: 420px; justify-self: center; }
+.ctl-visor-foto { display: block; max-width: 100%; max-height: 75dvh; object-fit: contain; margin-inline: auto; border-radius: 8px; }
 
 .ctl-guardado-rojo {
   background: var(--error-fondo); color: var(--error); border: 1px solid var(--error);

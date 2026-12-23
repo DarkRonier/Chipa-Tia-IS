@@ -12,6 +12,7 @@ import {
   claveBorradorVenta, descuentoFrente, guardarBorradorVenta, leerBorradorVenta, versionBorradorVenta, type BorradorVenta, type PlatoVenta,
 } from '../../cliente/borrador-venta'
 import { calcularCobroFrente } from '../../cliente/cobro-frente'
+import { estadoRecepcion } from '../../cliente/recepcionCaja'
 import Modal from '../../components/Modal'
 import { CantidadFrente, CatalogoFrente, ClienteFrente, DescuentoFrente, PagoFacturacion, varios, type EstadoCliente } from './VentaFrente'
 import { usePuntos } from '../../cliente/catalogo'
@@ -1047,12 +1048,13 @@ function ResumenCierre({ caja, alAbrirOtra }: { caja: TipoCaja | CajaSinImportes
 function RevisionEfectivo({ caja, alGuardar, recargar }: { caja: TipoCaja; alGuardar: () => void; recargar: () => void }) {
   const puede = usePuede()
   const [importe, setImporte] = useState<number | null>(null)
+  const [confirmando, setConfirmando] = useState(false)
   const revisada = !!caja.revisadaEn
-  const entregado = revisada ? caja.entregadoEfectivo : importe
   const declarado = caja.contadoEfectivo
-  const diferencia = entregado !== null && declarado !== null ? entregado - declarado : null
+  const otrosMedios = caja.totales.filter((t) => t.medio !== 'efectivo')
+  const otrosEsperados = otrosMedios.reduce((total, t) => total + t.esperado, 0)
   const revision = useAccion(() => patch<TipoCaja>(`/cajas/${caja.id}/revision`, {
-    revisada: !revisada, entregado: revisada ? undefined : importe,
+    revisada: !revisada, confirmada: !revisada, entregado: revisada ? undefined : importe,
   }), 'caja')
   const guardar = async () => {
     if (await revision.ejecutar()) alGuardar()
@@ -1060,22 +1062,57 @@ function RevisionEfectivo({ caja, alGuardar, recargar }: { caja: TipoCaja; alGua
   }
   return (
     <div className="revision-efectivo">
-      <div>Declarado al cierre: <strong>{declarado === null ? 'Sin declaración' : gs(declarado)}</strong></div>
-      {revisada ? <div>Efectivo entregado: <strong>{entregado === null ? 'Sin registro' : gs(entregado)}</strong></div>
-        : puede('caja.revisar') && <EfectivoContado entrega valor={importe} cambiar={setImporte} />}
-      <div aria-live="polite">
-        {diferencia !== null && <strong className={claseDiferencia(diferencia)}>
-          {diferencia === 0 ? 'Coincide con lo declarado' : `${textoDiferencia(diferencia)} respecto de lo declarado`}
-        </strong>}
-        {entregado !== null && entregado !== caja.esperadoEfectivo && caja.esperadoEfectivo !== declarado && (
-          <div className="chico">{textoDiferencia(entregado - caja.esperadoEfectivo)} respecto del efectivo esperado</div>
-        )}
-      </div>
-      <Aviso>{revision.error}</Aviso>
-      {puede('caja.revisar') && <button type="button" disabled={revision.enviando || (!revisada && importe === null)}
-        className={revisada ? 'btn-secundario' : 'btn-primario'} onClick={() => void guardar()}>
-        {revisada ? 'Devolver a pendientes' : 'Guardar revisión'}
+      <RecepcionCaja caja={caja} />
+      {!confirmando && <Aviso>{revision.error}</Aviso>}
+      {puede('caja.revisar') && <button type="button" disabled={revision.enviando}
+        className={revisada ? 'btn-secundario' : 'btn-primario'} onClick={() => {
+          revision.limpiarError()
+          if (revisada) void guardar()
+          else { setImporte(null); setConfirmando(true) }
+        }}>
+        {revisada ? 'Devolver a pendientes' : 'Marcar como recibida'}
       </button>}
+      {confirmando && !revisada && (
+        <Modal titulo={`Confirmar recepción · ${caja.puntoNombre}`} alCerrar={() => { if (!revision.enviando) setConfirmando(false) }} mostrarCerrar={!revision.enviando} compacto>
+          <div className="revision-efectivo">
+            <div>Efectivo que debe haber: <strong>{gs(caja.esperadoEfectivo)}</strong></div>
+            <div>Efectivo declarado por el cajero: <strong>{declarado === null ? 'Sin declaración' : gs(declarado)}</strong></div>
+            <div>Total esperado: <strong>{gs(caja.esperadoEfectivo + otrosEsperados)}</strong> · Ventas: <strong>{gs(caja.totalVentas)}</strong></div>
+            {otrosMedios.length > 0 && <div className="suave chico">{otrosMedios.map((t) => `${NOMBRE_MEDIO_PAGO[t.medio]}: ${gs(t.esperado)}`).join(' · ')}</div>}
+            <EfectivoContado entrega valor={importe} cambiar={setImporte} />
+            <div aria-live="polite">
+              {importe !== null && <>
+                <div>{textoDiferencia(importe - caja.esperadoEfectivo)} respecto del esperado.</div>
+                {declarado !== null && <div>{textoDiferencia(importe - declarado)} respecto de lo declarado.</div>}
+              </>}
+            </div>
+            <p>¿Confirmás la recepción con los importes indicados?</p>
+            <Aviso>{revision.error}</Aviso>
+            <div className="botones-par">
+              <button type="button" className="btn-secundario" disabled={revision.enviando} onClick={() => setConfirmando(false)}>Cancelar</button>
+              <button type="button" className="btn-primario" disabled={revision.enviando || importe === null}
+                onClick={() => void guardar()}>{revision.enviando ? 'Confirmando…' : 'Confirmar recepción'}</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+export function RecepcionCaja({ caja }: { caja: TipoCaja }) {
+  if (caja.abierta) return null
+  const declarado = caja.contadoEfectivo
+  const entregado = caja.entregadoEfectivo
+  return (
+    <div className="recepcion-caja">
+      <div>Efectivo esperado: <strong>{gs(caja.esperadoEfectivo)}</strong></div>
+      <div>Declarado al cierre: <strong>{declarado === null ? 'Sin declaración' : gs(declarado)}</strong></div>
+      <div>Efectivo recibido: <strong>{entregado === null ? estadoRecepcion(caja) : gs(entregado)}</strong></div>
+      {entregado !== null && <div className="chico">
+        <div className={claseDiferencia(entregado - caja.esperadoEfectivo)}>{textoDiferencia(entregado - caja.esperadoEfectivo)} respecto del esperado.</div>
+        {declarado !== null && <div className={claseDiferencia(entregado - declarado)}>{textoDiferencia(entregado - declarado)} respecto de lo declarado.</div>}
+      </div>}
     </div>
   )
 }
@@ -1085,7 +1122,7 @@ function Historial() {
   const [hasta, setHasta] = useState('')
   const [punto, setPunto] = useState('')
   const [buscar, setBuscar] = useState('')
-  const [revisadas, setRevisadas] = useState(false)
+  const [estado, setEstado] = useState<Exclude<ReturnType<typeof estadoRecepcion>, 'Abierta'>>('Pendiente de recepción')
   const [abierta, setAbierta] = useState<string | null>(null)
   const cajas = useConsulta<TipoCaja[]>('/cajas', { cerradas: 1, desde, hasta, punto })
 
@@ -1094,9 +1131,12 @@ function Historial() {
     const texto = normalizar([c.puntoNombre, c.abiertaPorNombre, c.cerradaPorNombre, c.revisadaPorNombre, c.notaCierre, diaLegible(c.dia)].join(' '))
     return palabras.every((p) => texto.includes(p))
   })
-  const pendientes = filtradas.filter((c) => !c.revisadaEn)
-  const verificadas = filtradas.filter((c) => c.revisadaEn)
-  const lista = revisadas ? verificadas : pendientes
+  const grupos = {
+    'Pendiente de recepción': filtradas.filter((c) => estadoRecepcion(c) === 'Pendiente de recepción'),
+    Recibida: filtradas.filter((c) => estadoRecepcion(c) === 'Recibida'),
+    'Revisión sin importe': filtradas.filter((c) => estadoRecepcion(c) === 'Revisión sin importe'),
+  }
+  const lista = grupos[estado]
 
   return (
     <>
@@ -1109,11 +1149,15 @@ function Historial() {
         {(buscar || desde || hasta || punto) && <button type="button" className="btn-secundario btn-accion"
           onClick={() => { setDesde(''); setHasta(''); setPunto(''); setBuscar('') }}>Limpiar</button>}
       </div>
-      <div className="segmentado" role="group" aria-label="Estado de revisión">
-        <button type="button" aria-pressed={!revisadas} className={!revisadas ? 'activo' : ''}
-          onClick={() => { setRevisadas(false); setAbierta(null) }}>Pendientes de revisión ({pendientes.length})</button>
-        <button type="button" aria-pressed={revisadas} className={revisadas ? 'activo' : ''}
-          onClick={() => { setRevisadas(true); setAbierta(null) }}>Revisadas ({verificadas.length})</button>
+      <div className="segmentado" role="group" aria-label="Estado de recepción">
+        <button type="button" aria-pressed={estado === 'Pendiente de recepción'} className={estado === 'Pendiente de recepción' ? 'activo' : ''}
+          onClick={() => { setEstado('Pendiente de recepción'); setAbierta(null) }}>Pendientes de recepción ({grupos['Pendiente de recepción'].length})</button>
+        <button type="button" aria-pressed={estado === 'Recibida'} className={estado === 'Recibida' ? 'activo' : ''}
+          onClick={() => { setEstado('Recibida'); setAbierta(null) }}>Recibidas ({grupos.Recibida.length})</button>
+        {(grupos['Revisión sin importe'].length > 0 || estado === 'Revisión sin importe') && (
+          <button type="button" aria-pressed={estado === 'Revisión sin importe'} className={estado === 'Revisión sin importe' ? 'activo' : ''}
+            onClick={() => { setEstado('Revisión sin importe'); setAbierta(null) }}>Revisiones sin importe ({grupos['Revisión sin importe'].length})</button>
+        )}
       </div>
       <ConDatos consulta={cajas}>{() => lista.length ? (
         <div className="lista">
@@ -1122,7 +1166,7 @@ function Historial() {
               <button type="button" className="compra-cabeza" aria-expanded={abierta === c.id} onClick={() => setAbierta(abierta === c.id ? null : c.id)}>
                 <span className="compra-cifras"><strong>{c.puntoNombre}</strong> · {diaLegible(c.dia)} · {textoVentas(c)} <span aria-hidden="true">{abierta === c.id ? '▴' : '▾'}</span></span>
                 <span className="suave chico">Abrió {c.abiertaPorNombre} a las {fechaHoraPY(c.abiertaEn).slice(11)} · Cerró {c.cerradaPorNombre} {c.cerradaEn && fechaHoraPY(c.cerradaEn)}</span>
-                {c.revisadaEn && <span className="suave chico">Revisó {c.revisadaPorNombre} · {fechaHoraPY(c.revisadaEn)}</span>}
+                {c.revisadaEn && <span className="suave chico">{c.entregadoEfectivo === null ? 'Revisó' : 'Recibió'} {c.revisadaPorNombre} · {fechaHoraPY(c.revisadaEn)}</span>}
               </button>
               {abierta === c.id && <div className="detalle-compra">
                 <TablaTotales caja={c} />
@@ -1132,7 +1176,7 @@ function Historial() {
             </div>
           ))}
         </div>
-      ) : <p className="suave">{revisadas ? 'No hay cajas revisadas.' : 'No hay cajas pendientes de revisión.'}</p>}</ConDatos>
+      ) : <p className="suave">No hay cajas con esos filtros.</p>}</ConDatos>
     </>
   )
 }

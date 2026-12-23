@@ -7,6 +7,7 @@ import { get, patch, post } from '../../cliente/api'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { celdaDia, descargarExcel, negrita, type Hoja } from '../../cliente/excel'
 import { usePuede } from '../../cliente/sesion'
+import { estadoRecepcion } from '../../cliente/recepcionCaja'
 import { RangoFechas, SelectorFecha, SelectorMes } from '../../components/Fecha'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { Icono } from '../../components/Iconos'
@@ -17,7 +18,7 @@ import {
   MEDIOS_PAGO, NOMBRE_MEDIO_PAGO,
   type GastoFijo, type GastoFijoMes, type MedioPago, type ReporteDetallado, type ResumenIE,
 } from '../../shared/tipos'
-import { TablaTotales, textoDiferencia } from '../caja/Caja'
+import { RecepcionCaja, TablaTotales } from '../caja/Caja'
 import '../../styles/compras.css'
 import BotonIcono, { Acciones } from '../../components/BotonIcono'
 
@@ -353,7 +354,7 @@ function ResumenCierres({ reporte }: { reporte: ReporteDetallado }) {
   return (
     <p className="suave">
       Cierres con arqueo: {conArqueo} de {conArqueo + sinArqueo}.
-      {reporte.diferenciasCaja !== null && ` Faltantes: ${gs(faltantes)} · Sobrantes: ${gs(sobrantes)} · Neto: ${gs(reporte.diferenciasCaja)}`}
+      {reporte.diferenciasCaja !== null && ` Diferencias de lo declarado al cierre: faltantes ${gs(faltantes)} · sobrantes ${gs(sobrantes)} · neto ${gs(reporte.diferenciasCaja)}.`}
     </p>
   )
 }
@@ -391,8 +392,8 @@ function Reporte({ desde, hasta }: { desde: string; hasta: string }) {
           ['Ventas (cantidad)', d.ventas.cantidad], ['Ventas brutas', d.ventas.bruto], ['Descuentos', d.ventas.descuentos], ['Ventas netas', d.ventas.total],
           ['Ticket promedio', d.ventas.ticketPromedio], ['Ventas anuladas', d.ventas.anuladas], ['Sin cobro', d.ventas.sinCobro],
           ['Cierres con arqueo', cierres.conArqueo], ['Cierres sin arqueo', cierres.sinArqueo],
-          ['Faltantes', cierres.conArqueo ? cierres.faltantes : null], ['Sobrantes', cierres.conArqueo ? cierres.sobrantes : null],
-          ['Diferencias de caja', d.diferenciasCaja ?? 'Sin arqueos'],
+          ['Faltantes según cierre declarado', cierres.conArqueo ? cierres.faltantes : null], ['Sobrantes según cierre declarado', cierres.conArqueo ? cierres.sobrantes : null],
+          ['Diferencia neta según cierre declarado', d.diferenciasCaja ?? 'Sin arqueos'],
           ['Ingresos', d.ie.ingresos], ['Egresos', d.ie.egresos], ['Resultado', d.ie.resultado],
           ['Sueldos pagados', d.sueldos.pagados], ['Sueldos pendientes', d.sueldos.pendientes],
           ['Gastos fijos pagados', d.gastosFijos.pagados], ['Gastos fijos pendientes', d.gastosFijos.pendientes],
@@ -405,9 +406,13 @@ function Reporte({ desde, hasta }: { desde: string; hasta: string }) {
       { nombre: 'Flujo diario', arriba, encabezados: ['Día', 'Ventas de cajas', 'Pagos a proveedores', 'Resultado'],
         filas: d.ie.porDia.map((x) => [celdaDia(x.dia), x.ingresos, x.egresos, x.ingresos - x.egresos]) },
       {
-        nombre: 'Cajas', arriba, encabezados: ['Día', 'Caja', 'Apertura', 'Abrió', 'Cerró', 'Fondo', 'Ventas', ...MEDIOS_PAGO.map((m) => `Esperado: ${NOMBRE_MEDIO_PAGO[m]}`), 'Contado', 'Diferencia'],
+        nombre: 'Cajas', arriba, encabezados: ['Día', 'Caja', 'Apertura', 'Abrió', 'Cerró', 'Fondo', 'Ventas', ...MEDIOS_PAGO.map((m) => `Esperado: ${NOMBRE_MEDIO_PAGO[m]}`),
+          'Declarado al cierre', 'Declarado − esperado', 'Recepción', 'Efectivo recibido', 'Recibido − esperado', 'Recibido − declarado'],
         filas: d.cajas.map((c) => [celdaDia(c.dia), c.puntoNombre, fechaHoraPY(c.abiertaEn), c.abiertaPorNombre, c.cerradaPorNombre ?? 'Abierta', c.fondoInicial, c.totalVentas,
-          ...MEDIOS_PAGO.map((m) => c.totales.find((t) => t.medio === m)?.esperado ?? 0), c.contadoEfectivo, c.diferencia]),
+          ...MEDIOS_PAGO.map((m) => m === 'efectivo' ? c.esperadoEfectivo : c.totales.find((t) => t.medio === m)?.esperado ?? 0), c.contadoEfectivo, c.diferencia,
+          estadoRecepcion(c), c.entregadoEfectivo,
+          c.entregadoEfectivo === null ? null : c.entregadoEfectivo - c.esperadoEfectivo,
+          c.entregadoEfectivo === null || c.contadoEfectivo === null ? null : c.entregadoEfectivo - c.contadoEfectivo]),
       },
       { nombre: 'Categorías I-E', arriba, encabezados: ['Tipo', 'Categoría', 'Importe'], filas: d.ie.porCategoria.map((k) => [k.tipo === 'ingreso' ? 'Ingreso' : 'Egreso', k.categoria, k.importe]) },
       {
@@ -451,8 +456,9 @@ function Reporte({ desde, hasta }: { desde: string; hasta: string }) {
                 <div className="lista">
                   {d.cajas.map((c) => (
                     <details key={c.id} className="item">
-                      <summary>{c.puntoNombre} · {fechaHoraPY(c.abiertaEn)} · {c.abiertaPorNombre} · efectivo esperado {gs(c.esperadoEfectivo)} · ventas {gs(c.totalVentas)} · {c.abierta ? 'abierta' : c.diferencia === null ? 'cerrada sin arqueo' : textoDiferencia(c.diferencia)}</summary>
+                      <summary>{c.puntoNombre} · {fechaHoraPY(c.abiertaEn)} · {c.abiertaPorNombre} · ventas {gs(c.totalVentas)} · {estadoRecepcion(c)}</summary>
                       <TablaTotales caja={c} />
+                      <RecepcionCaja caja={c} />
                     </details>
                   ))}
                 </div>

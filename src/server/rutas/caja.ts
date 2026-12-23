@@ -412,6 +412,7 @@ rutasCaja.patch('/cajas/:id/revision', requiere('caja.revisar'), async (c) => {
   const b = await cuerpo(c)
   const { revisada } = b
   if (typeof revisada !== 'boolean') throw invalido('Indicá el estado de revisión.')
+  if (revisada && b.confirmada !== true) throw invalido('Confirmá la recepción de la caja.')
   const entregado = revisada ? importeGs(b.entregado, 'el efectivo entregado', 0) : null
   const db = c.env.DB
   const id = c.req.param('id')
@@ -424,7 +425,7 @@ rutasCaja.patch('/cajas/:id/revision', requiere('caja.revisar'), async (c) => {
     sentenciaAuditoriaSi(db, {
       tabla: 'cajas', registroId: id, usuarioId, accion: revisada ? 'revisar' : 'pendiente',
       antes: { puntoNombre: caja.puntoNombre, dia: caja.dia, revisada: !revisada, declarado: caja.contadoEfectivo, entregado: caja.entregadoEfectivo },
-      despues: { revisada, entregado },
+      despues: { revisada, entregado, confirmada: revisada },
     }, `SELECT 1 FROM cajas WHERE ${condicion}`, id),
     sentencia(db, `UPDATE cajas SET revisada_por = ?, revisada_en = ?, entregado_efectivo = ? WHERE ${condicion}`,
       revisada ? usuarioId : null, revisada ? ahora().fecha : null, entregado, id),

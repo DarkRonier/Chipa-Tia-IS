@@ -157,7 +157,7 @@ function especial(a: Auditoria, antes: unknown, despues: unknown, sector: (s: Se
   const x = esObjeto(antes) ? antes : {}
   const y = esObjeto(despues) ? despues : {}
   if (a.tabla === 'cajas' && (a.accion === 'revisar' || a.accion === 'pendiente')) {
-    const accion = a.accion === 'revisar' ? 'Revisó' : 'Devolvió a pendientes'
+    const accion = a.accion === 'revisar' ? y.confirmada === true ? 'Confirmó la recepción' : 'Revisó' : 'Devolvió a pendientes'
     const entrega = a.accion === 'revisar' ? y.entregado : x.entregado
     const detalle = []
     if (typeof x.declarado === 'number') detalle.push(`Declarado al cierre: ${gs(x.declarado)}`)
