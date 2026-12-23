@@ -36,6 +36,28 @@ class Corte(unittest.TestCase):
         with self.assertRaises(ValueError):
             corte.preparar(self.db, self.rows)
 
+    def test_ensayo_autorizado_y_camara_preexistente(self):
+        from unittest.mock import patch
+        self.db.executemany("INSERT INTO productos(id,nombre,sector) VALUES(?,?,'cocina')",
+                            [(str(i), 'Prueba '+str(i)) for i in range(7)])
+        self.db.execute("UPDATE depositos SET id='c1',codigo=NULL WHERE id='frio'")
+        self.rows[0][12] = 'C1'
+        with patch.object(corte, 'ORIGEN_CONFIRMADO', corte.huella(self.db), create=True):
+            sql = corte.preparar(self.db, self.rows)
+            self.db.execute("UPDATE productos SET nombre='Cambio' WHERE id='0'")
+            with self.assertRaises(ValueError):
+                corte.preparar(self.db, self.rows)
+            self.db.execute("UPDATE productos SET nombre='Prueba 0' WHERE id='0'")
+            self.db.executescript(sql)
+            corte.verificar(self.db, self.rows)
+            self.assertEqual(self.db.execute("SELECT id FROM depositos WHERE codigo='C1'").fetchall(), [('c1',)])
+
+    def test_ubicacion_ambigua(self):
+        self.db.execute("UPDATE depositos SET codigo=NULL WHERE id='frio'")
+        self.db.execute("INSERT INTO depositos(id,nombre) VALUES('otro','Cámara 1')")
+        with self.assertRaises(ValueError):
+            corte.preparar(self.db, self.rows)
+
     def test_duplicado(self):
         self.rows[1][0] = self.rows[0][0]
         with self.assertRaises(ValueError):
