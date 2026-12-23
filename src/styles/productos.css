@@ -7,11 +7,13 @@
 
 .prod-filtro .campo { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .prod-filtro select, .prod-filtro input { min-height: 44px; padding: 0.5rem 0.7rem; width: 100%; min-width: 0; }
-.prod-buscar { position: relative; grid-column: 1 / -2; }
+.prod-buscar { position: relative; grid-column: 1 / 4; }
+.prod-nuevo { grid-column: 4 / -1; }
+.prod-filtro:has(.prod-limpiar) { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; }
 .prod-buscar input { padding-left: 2.3rem; }
 .prod-lupa { position: absolute; left: 0.75rem; top: 50%; transform: translateY(-50%); display: grid; color: var(--suave); pointer-events: none; }
 .prod-lupa svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-.prod-limpiar { min-height: 44px; justify-self: start; }
+.prod-filtro .prod-limpiar { min-height: 44px; margin: 0; align-self: stretch; }
 
 /* Sobre la tabla: cuántos se ven a la izquierda, la descarga a la derecha. */
 .prod-sobre-tabla { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.4rem; }
@@ -85,6 +87,8 @@
 
 @media (max-width: 720px) {
   .prod-filtro { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .prod-filtro:has(.prod-limpiar) { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
+  .prod-limpiar { grid-column: 3; grid-row: 3 / 5; }
   .prod-buscar, .prod-nuevo { grid-column: 1 / -1; }
   .prod-form-botones button { flex: 1 1 auto; }
 }
@@ -93,6 +97,8 @@
 @media print {
   .contenido .tabla.prod-impresion { font-size: 8pt; overflow-wrap: anywhere; }
   .contenido .tabla.prod-impresion th, .contenido .tabla.prod-impresion td { padding: 3px; white-space: normal; }
+  .contenido .tabla.prod-impresion th.prod-col-corta { width: 1%; white-space: pre; overflow-wrap: normal; line-height: 1.15; }
+  .contenido .tabla.prod-impresion td:is(:nth-child(5), :nth-child(6)) { white-space: nowrap; }
   .prod-impresion tr { break-inside: avoid; }
 }
 /* M12: confirmar «Desactivar». */
