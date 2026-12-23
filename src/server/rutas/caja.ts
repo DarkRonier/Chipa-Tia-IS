@@ -18,7 +18,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import type { Alerta } from '../../shared/alertas'
 import { diaLegible, diaPY } from '../../shared/hora'
 import { MAX_PESO_PLATO, montoPlato } from '../../shared/mesas'
-import { anulablePropiaHasta, limiteEnvios, MINUTOS_ANULAR_PROPIA, puede } from '../../shared/permisos'
+import { anulablePropiaHasta, esDev, limiteEnvios, MINUTOS_ANULAR_PROPIA, puede } from '../../shared/permisos'
 import {
   DEPOSITO, MEDIO_CON_BANCO, MEDIOS_PAGO, NOMBRE_TIPO_PUNTO, TALONARIOS, USOS_FACTURA, tipoDePunto,
   type Arqueo, type Caja, type CajaSinImportes, type ConfigFactura, type EnvioHoy, type Factura, type Iva, type MedioPago, type MovimientoCaja, type PartePago, type ProductoVenta,
@@ -31,7 +31,7 @@ import { conflicto, invalido, noEncontrado, prohibido } from '../errores'
 import { sqlMovimientoDelSector } from '../productosDelSector'
 import { requiere, sectorPara } from '../sesion'
 import { cuerpo, diaOpcional, texto, textoOpcional } from '../validar'
-import { leerPuntos, puntoDe, soloSuCaja, sqlEsComedor } from './puntos'
+import { leerPuntos, puntoDe, soloSuCaja } from './puntos'
 import { repartirPorLotes, sentenciaMovimiento } from './stock'
 
 export const rutasCaja = new Hono<Entorno>()
@@ -132,6 +132,9 @@ interface FilaCaja {
   fondo_inicial: number
   cerrada_por_nombre: string | null
   cerrada_en: string | null
+  revisada_por_nombre: string | null
+  revisada_en: string | null
+  entregado_efectivo: number | null
   contado_efectivo: number | null
   esperado_efectivo: number | null
   diferencia: number | null
@@ -139,8 +142,9 @@ interface FilaCaja {
 }
 
 const SQL_CAJA = `SELECT c.id, c.punto, pv.nombre AS punto_nombre, a.nombre AS abierta_por_nombre, c.abierta_en, c.dia, c.fondo_inicial, z.nombre AS cerrada_por_nombre,
-    c.cerrada_en, c.contado_efectivo, c.esperado_efectivo, c.diferencia, c.nota_cierre
-  FROM cajas c JOIN usuarios a ON a.id = c.abierta_por LEFT JOIN usuarios z ON z.id = c.cerrada_por LEFT JOIN puntos_venta pv ON pv.id = c.punto`
+    c.cerrada_en, c.contado_efectivo, c.esperado_efectivo, c.diferencia, c.nota_cierre, c.revisada_en, r.nombre AS revisada_por_nombre, c.entregado_efectivo
+  FROM cajas c JOIN usuarios a ON a.id = c.abierta_por LEFT JOIN usuarios z ON z.id = c.cerrada_por LEFT JOIN puntos_venta pv ON pv.id = c.punto
+  LEFT JOIN usuarios r ON r.id = c.revisada_por`
 
 /** Totales por medio de varias cajas: fondo (efectivo) + ventas + ingresos − retiros. */
 async function totalesDe(db: BaseD1, cajas: FilaCaja[]): Promise<Map<string, { totales: TotalesMedio[]; cantidad: number; sinCobro: number; ventas: number }>> {
@@ -199,6 +203,9 @@ export async function leerCajas(db: BaseD1, where = '', ...params: ValorSQL[]): 
       fondoInicial: f.fondo_inicial,
       cerradaPorNombre: f.cerrada_por_nombre,
       cerradaEn: f.cerrada_en,
+      revisadaPorNombre: f.revisada_por_nombre,
+      revisadaEn: f.revisada_en,
+      entregadoEfectivo: f.entregado_efectivo,
       cantidadVentas: t.cantidad,
       ventasSinCobro: t.sinCobro,
       totalVentas: t.ventas,
@@ -245,45 +252,27 @@ async function cajaAbiertaObligatoria(db: BaseD1, punto: PuntoCaja | PuntoVenta)
   return c
 }
 
-/**
- * Al cerrar una caja del comedor (hay varias, una al lado de la otra; Mati 2026-12-18):
- * - No se cierra con pagos parciales que recibió ella en mesas todavía abiertas: esa plata ya está en su cajón pero
- *   todavía no es una venta. Esas mesas se terminan de cobrar en esta caja (o se anulan los pagos) antes de cerrar.
- * - Las mesas abiertas sin pagos en esta caja pasan a otra caja del comedor abierta (la cuenta sigue igual). Si no hay
- *   otra abierta, se cobran o se liberan antes de cerrar, como siempre.
- * Devuelve las sentencias que pasan las mesas a la otra caja (van en el mismo batch que el cierre).
- */
-async function mesasAlCerrar(db: BaseD1, cajaId: string): Promise<SentenciaD1[]> {
-  const abiertas = await todas<{ id: string; nombre: string; caja_id: string; total: number; pagado: number; pagado_aca: number }>(
+/** La mesa sigue abierta en el salón aunque cierren todas las cajas. Solo un cobro parcial
+ * pendiente de facturar impide cerrar el cajón que recibió ese dinero. */
+async function verificarPagosDeMesas(db: BaseD1, cajaId: string) {
+  const conPagos = await todas<{ nombre: string; total: number; pagado: number }>(
     db,
-    `SELECT mc.id, m.nombre, mc.caja_id,
+    `SELECT m.nombre,
             COALESCE((SELECT SUM(i.subtotal) FROM mesa_items i WHERE i.cuenta_id = mc.id AND i.quitado_en IS NULL), 0) AS total,
-            COALESCE((SELECT SUM(p.importe * p.signo) FROM mesa_pagos p WHERE p.cuenta_id = mc.id AND p.anulado_en IS NULL), 0) AS pagado,
-            COALESCE((SELECT SUM(p.importe * p.signo) FROM mesa_pagos p WHERE p.cuenta_id = mc.id AND p.anulado_en IS NULL AND p.caja_id = ?), 0) AS pagado_aca
+            SUM(p.importe * p.signo) AS pagado
        FROM mesa_cuentas mc JOIN mesas m ON m.id = mc.mesa_id
-      WHERE mc.cerrada_en IS NULL AND (mc.caja_id = ? OR EXISTS (SELECT 1 FROM mesa_pagos p WHERE p.cuenta_id = mc.id AND p.anulado_en IS NULL AND p.caja_id = ?))
+       JOIN mesa_pagos p ON p.cuenta_id = mc.id AND p.anulado_en IS NULL
+      WHERE mc.cerrada_en IS NULL AND p.caja_id = ?
+      GROUP BY mc.id HAVING SUM(p.importe * p.signo) > 0
       ORDER BY m.orden, m.nombre`,
-    cajaId, cajaId, cajaId,
+    cajaId,
   )
-  if (!abiertas.length) return []
-  const conPagos = abiertas.filter((x) => x.pagado_aca > 0)
   if (conPagos.length) {
     const lista = conPagos.map((x) => x.nombre).join(', ')
     throw conflicto('mesas_abiertas', conPagos.length === 1
-      ? `No se puede cerrar la caja: la ${lista} sigue abierta con un pago parcial de ${gs(conPagos[0].pagado_aca)} cobrado en esta caja (faltan ${gs(conPagos[0].total - conPagos[0].pagado)}). Terminá de cobrarla acá, o anulá ese pago, antes de cerrar.`
+      ? `La ${lista} tiene un pago parcial de ${gs(conPagos[0].pagado)} en esta caja. Cobrá el saldo de ${gs(conPagos[0].total - conPagos[0].pagado)} o anulá el pago antes de cerrar.`
       : `No se puede cerrar la caja: ${conPagos.length} mesas (${lista}) siguen abiertas con pagos parciales cobrados en esta caja. Terminá de cobrarlas acá, o anulá esos pagos, antes de cerrar.`)
   }
-  const otra = await una<{ id: string }>(
-    db,
-    `SELECT c.id FROM cajas c WHERE c.cerrada_en IS NULL AND c.id <> ? AND ${sqlEsComedor('c.punto')}
-      ORDER BY c.abierta_en LIMIT 1`,
-    cajaId,
-  )
-  if (otra) return [sentencia(db, 'UPDATE mesa_cuentas SET caja_id = ? WHERE caja_id = ? AND cerrada_en IS NULL', otra.id, cajaId)]
-  const lista = abiertas.map((x) => x.nombre).join(', ')
-  throw conflicto('mesas_abiertas', abiertas.length === 1
-    ? `No se puede cerrar la caja: la ${lista} sigue abierta. Cobrala o liberala antes de cerrar.`
-    : `No se puede cerrar la caja: hay ${abiertas.length} mesas abiertas (${lista}). Cobralas o liberalas antes de cerrar.`)
 }
 
 const SOLO_CAJA = 'La caja la manejan los vendedores y el administrador.'
@@ -358,10 +347,15 @@ async function arquear(db: BaseD1, punto: PuntoVenta, usuarioId: string, b: Reco
   // Sin importe no se guarda un arqueo de Gs. 0 por un toque accidental (I10); contar 0 a propósito sí se puede.
   if (vacio(b.contado)) throw invalido('Cargá cuánto efectivo contaste.')
   const contado = importeGs(b.contado, 'el efectivo contado', 0)
-  const pasarMesas = esCierre && punto.tipo === 'comedor' ? await mesasAlCerrar(db, caja.id) : []
+  if (esCierre && punto.tipo === 'comedor') await verificarPagosDeMesas(db, caja.id)
   const nota = textoOpcional(b.nota, 'La nota', 300) ?? ''
   const [actual] = await leerCajas(db, 'WHERE c.id = ?', caja.id)
   const esperado = actual.esperadoEfectivo
+  // Durante la confirmación pueden haber reabierto el punto o cobrado otra venta.
+  if (esCierre && ((b.cajaId !== undefined && b.cajaId !== caja.id) ||
+    (b.esperadoEfectivo !== undefined && b.esperadoEfectivo !== esperado))) {
+    throw conflicto('caja_modificada', 'La caja cambió. Actualizá los datos y revisá el cierre.')
+  }
   const diferencia = contado - esperado
   const { fecha } = ahora()
   const sentencias: SentenciaD1[] = [
@@ -374,7 +368,6 @@ async function arquear(db: BaseD1, punto: PuntoVenta, usuarioId: string, b: Reco
         `UPDATE cajas SET cerrada_por = ?, cerrada_en = ?, esperado_efectivo = ?, contado_efectivo = ?, diferencia = ?, resumen_cierre = ?, nota_cierre = ?
           WHERE id = ? AND cerrada_en IS NULL`,
         usuarioId, fecha, esperado, contado, diferencia, JSON.stringify(actual.totales), nota, caja.id),
-      ...pasarMesas,
       sentenciaAuditoria(db, { tabla: 'cajas', registroId: caja.id, accion: 'cerrar', usuarioId, antes: actual, despues: { esperado, contado, diferencia, nota } }),
     )
   }
@@ -387,27 +380,6 @@ async function arquear(db: BaseD1, punto: PuntoVenta, usuarioId: string, b: Reco
   return detalleCaja(db, caja.id)
 }
 
-/**
- * Cierre del vendedor (Mati, 20/12): queda la hora y quién cerró, sin contar el efectivo. Lo esperado se guarda para
- * administración y no se le informa.
- */
-async function cerrarSinContar(db: BaseD1, punto: PuntoVenta, u: UsuarioSesion) {
-  const caja = await cajaAbiertaObligatoria(db, punto)
-  const pasarMesas = punto.tipo === 'comedor' ? await mesasAlCerrar(db, caja.id) : []
-  const [actual] = await leerCajas(db, 'WHERE c.id = ?', caja.id)
-  const esperado = actual.esperadoEfectivo
-  const [, cierre] = await db.batch([
-    // Antes del cierre y solo si sigue abierta: dos cierres a la vez dejan una sola línea.
-    sentenciaAuditoriaSi(db, { tabla: 'cajas', registroId: caja.id, accion: 'cerrar', usuarioId: u.id, antes: actual, despues: { esperado, contado: null, diferencia: null, nota: '' } },
-      'SELECT 1 FROM cajas WHERE id = ? AND cerrada_en IS NULL', caja.id),
-    sentencia(db, 'UPDATE cajas SET cerrada_por = ?, cerrada_en = ?, esperado_efectivo = ?, resumen_cierre = ? WHERE id = ? AND cerrada_en IS NULL',
-      u.id, ahora().fecha, esperado, JSON.stringify(actual.totales), caja.id),
-    ...pasarMesas,
-  ])
-  if (!cierre.meta.changes) throw cajaCerradaError()
-  return paraQuien(u, await detalleCaja(db, caja.id))
-}
-
 rutasCaja.post('/caja/arqueos', requiere('caja.arquear', SOLO_ADMIN), async (c) => {
   return c.json<Caja>(await arquear(c.env.DB, await puntoDelPedido(c), c.get('usuario').id, await cuerpo(c), false))
 })
@@ -415,8 +387,10 @@ rutasCaja.post('/caja/arqueos', requiere('caja.arquear', SOLO_ADMIN), async (c) 
 rutasCaja.post('/caja/cerrar', requiere('caja.operar', SOLO_CAJA), async (c) => {
   const u = c.get('usuario')
   const punto = await puntoDelPedido(c)
-  if (!puede(u, 'caja.arquear')) return c.json(await cerrarSinContar(c.env.DB, punto, u))
-  return c.json<Caja>(await arquear(c.env.DB, punto, u.id, await cuerpo(c), true))
+  const b = await cuerpo(c)
+  // Quien vende no puede consultar ni contrastar el esperado, solo declarar el efectivo.
+  const cierre = puede(u, 'caja.arquear') ? b : { cajaId: b.cajaId, contado: b.contado }
+  return c.json(paraQuien(u, await arquear(c.env.DB, punto, u.id, cierre, true)))
 })
 
 /** Historial de cajas (administrador). */
@@ -428,7 +402,35 @@ rutasCaja.get('/cajas', requiere('reportes.detallados', 'El historial de cajas l
   const params: ValorSQL[] = []
   if (desde) { partes.push('c.dia >= ?'); params.push(desde) }
   if (hasta) { partes.push('c.dia <= ?'); params.push(hasta) }
+  if (desde && hasta && desde > hasta) throw invalido('La fecha desde no puede ser posterior a la fecha hasta.')
+  if (q.cerradas === '1') partes.push('c.cerrada_en IS NOT NULL')
+  if (q.punto) { partes.push('c.punto = ?'); params.push(q.punto) }
   return c.json<Caja[]>(await leerCajas(c.env.DB, partes.length ? `WHERE ${partes.join(' AND ')}` : '', ...params))
+})
+
+rutasCaja.patch('/cajas/:id/revision', requiere('caja.revisar'), async (c) => {
+  const b = await cuerpo(c)
+  const { revisada } = b
+  if (typeof revisada !== 'boolean') throw invalido('Indicá el estado de revisión.')
+  const entregado = revisada ? importeGs(b.entregado, 'el efectivo entregado', 0) : null
+  const db = c.env.DB
+  const id = c.req.param('id')
+  const usuarioId = c.get('usuario').id
+  const [caja] = await leerCajas(db, 'WHERE c.id = ?', id)
+  if (!caja) throw noEncontrado('No se encontró esa caja.')
+  if (caja.abierta) throw conflicto('caja_abierta', 'La caja todavía está abierta.')
+  const condicion = `id = ? AND cerrada_en IS NOT NULL AND revisada_en IS ${revisada ? '' : 'NOT '}NULL`
+  const [, cambio] = await db.batch([
+    sentenciaAuditoriaSi(db, {
+      tabla: 'cajas', registroId: id, usuarioId, accion: revisada ? 'revisar' : 'pendiente',
+      antes: { puntoNombre: caja.puntoNombre, dia: caja.dia, revisada: !revisada, declarado: caja.contadoEfectivo, entregado: caja.entregadoEfectivo },
+      despues: { revisada, entregado },
+    }, `SELECT 1 FROM cajas WHERE ${condicion}`, id),
+    sentencia(db, `UPDATE cajas SET revisada_por = ?, revisada_en = ?, entregado_efectivo = ? WHERE ${condicion}`,
+      revisada ? usuarioId : null, revisada ? ahora().fecha : null, entregado, id),
+  ])
+  if (!cambio.meta.changes) throw conflicto('revision_modificada', 'El estado de revisión ya cambió.')
+  return c.json<Caja>(await detalleCaja(db, id))
 })
 
 rutasCaja.get('/cajas/:id', requiere('caja.arquear', SOLO_ADMIN), async (c) => {
@@ -669,30 +671,89 @@ async function puntoClientes(c: Context<Entorno>) {
 
 const documentoVenta = "replace(replace(replace(v.cliente_ruc, '-', ''), '.', ''), ' ', '')"
 
-rutasCaja.post('/ventas/clientes/nuevo', requiere('ventas.registrar'), async (c) => {
-  const punto = await puntoClientes(c)
-  const b = await cuerpo(c)
-  if ('mayorista' in b) throw prohibido('La tarifa la asigna Administración.')
-  const nombre = texto(b.nombre, 'el nombre', { max: 120 })
-  const ruc = texto(b.ruc, 'el RUC o CI', { max: 30 })
+function documentoCliente(valor: unknown) {
+  const ruc = texto(valor, 'el RUC o CI', { max: 30 })
   const documento = ruc.replace(/[. -]/g, '')
   if (!/^\d+$/.test(documento)) throw invalido('RUC o CI inválido.')
   if (documento === '1') throw conflicto('documento_reservado', 'El RUC 1 está reservado para Varios.')
-  // Una sola operación: también se consideran los clientes anteriores al padrón, sin tocar las ventas.
+  return { ruc, documento }
+}
+
+function datosCliente(b: Record<string, unknown>) {
+  const nombre = texto(b.nombre, 'el nombre', { max: 120 })
+  const direccion = textoOpcional(b.direccion, 'La dirección', 120) ?? ''
+  return { nombre, direccion, ...documentoCliente(b.ruc) }
+}
+
+const clienteDuplicado = () => conflicto('cliente_duplicado', 'El RUC o CI ya está registrado.')
+
+function tarifaCliente(c: Context<Entorno>, b: Record<string, unknown>) {
+  if (!('mayorista' in b)) return null
+  if (!puede(c.get('usuario'), 'clientes.mayorista')) throw prohibido('La tarifa la asigna Administración.')
+  if (typeof b.mayorista !== 'boolean') throw invalido('Indicá si el cliente es mayorista.')
+  return Number(b.mayorista)
+}
+
+// Un documento histórico sigue ocupado salvo que haya sido retirado explícitamente del padrón.
+const libreEnHistorial = `(EXISTS (SELECT 1 FROM clientes_retirados WHERE documento = ?)
+  OR NOT EXISTS (SELECT 1 FROM ventas v
+    WHERE v.anulada_en IS NULL AND v.cliente_nombre <> '' AND ${documentoVenta} = ?))`
+
+async function crearCliente(c: Context<Entorno>) {
+  const punto = await puntoClientes(c)
+  const b = await cuerpo(c)
+  const mayorista = tarifaCliente(c, b) ?? 0
+  const { nombre, ruc, documento, direccion } = datosCliente(b)
   const resultado = await ejecutar(c.env.DB, `
-    INSERT INTO clientes (documento, nombre, ruc, punto, usuario_id, creado_en)
-    SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
-      SELECT 1 FROM ventas v
-      WHERE v.anulada_en IS NULL AND v.cliente_nombre <> '' AND ${documentoVenta} = ?
-    ) ON CONFLICT(documento) DO NOTHING`,
-    documento, nombre, ruc, punto, c.get('usuario').id, ahora().fecha, documento)
-  if (!resultado.meta.changes) throw conflicto('cliente_duplicado', 'El RUC o CI ya está registrado.')
-  return c.json({ nombre, ruc, direccion: '' })
+    INSERT INTO clientes (documento, nombre, ruc, direccion, punto, usuario_id, creado_en, mayorista)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${libreEnHistorial} ON CONFLICT(documento) DO NOTHING`,
+    documento, nombre, ruc, direccion, punto, c.get('usuario').id, ahora().fecha, mayorista, documento, documento)
+  if (!resultado.meta.changes) throw clienteDuplicado()
+  return c.json({ nombre, ruc, direccion })
+}
+
+rutasCaja.post('/ventas/clientes/nuevo', requiere('ventas.registrar'), crearCliente)
+rutasCaja.post('/clientes', requiere('clientes.gestionar'), crearCliente)
+
+// El punto de origen no cambia. Sin permiso de tarifa tampoco se puede trasladar un precio
+// mayorista a otro documento. Validar todo en la escritura por si otra caja acaba de darlo de alta.
+rutasCaja.patch('/clientes', requiere('clientes.gestionar'), async (c) => {
+  const b = await cuerpo(c)
+  const mayorista = tarifaCliente(c, b)
+  const anterior = documentoCliente(b.rucAnterior).documento
+  const { nombre, ruc, documento, direccion } = datosCliente(b)
+  const puedeTrasladar = anterior === documento || puede(c.get('usuario'), 'clientes.mayorista')
+  const cambio = await ejecutar(c.env.DB, `
+    UPDATE clientes SET nombre = ?, ruc = ?, documento = ?, direccion = ?, mayorista = coalesce(?, mayorista)
+    WHERE documento = ? AND (? OR mayorista = 0)
+      AND (documento = ? OR (NOT EXISTS (SELECT 1 FROM clientes WHERE documento = ?) AND ${libreEnHistorial}))`,
+    nombre, ruc, documento, direccion, mayorista, anterior, puedeTrasladar, documento, documento, documento, documento)
+  if (!cambio.meta.changes) {
+    const actual = await una<{ mayorista: number }>(c.env.DB, 'SELECT mayorista FROM clientes WHERE documento = ?', anterior)
+    if (!actual) throw noEncontrado('No se encontró ese cliente.')
+    if (!puedeTrasladar && actual.mayorista) throw prohibido('Pedile a Administración que cambie este RUC o CI.')
+    throw clienteDuplicado()
+  }
+  return c.json({ nombre, ruc, direccion })
+})
+
+rutasCaja.delete('/clientes', requiere('clientes.gestionar'), async (c) => {
+  const { documento } = documentoCliente((await cuerpo(c)).ruc)
+  const cambio = await ejecutar(c.env.DB, 'DELETE FROM clientes WHERE documento = ?', documento)
+  if (!cambio.meta.changes) throw noEncontrado('No se encontró ese cliente.')
+  return c.json({ borrado: true })
 })
 
 // POST para no dejar documentos en la URL. SQLite solo pasa a minúsculas las letras ASCII.
 const nombreBuscable = [...'áéíóúüñÁÉÍÓÚÜÑ'].reduce((sql, letra) =>
   `replace(${sql}, '${letra}', '${letra.normalize('NFD')[0]}')`, 'nombre')
+
+rutasCaja.get('/clientes', requiere('clientes.gestionar'), async (c) => {
+  const tarifa = puede(c.get('usuario'), 'clientes.mayorista')
+  const filas = await todas<{ nombre: string; ruc: string; direccion: string; punto: string; mayorista: number }>(c.env.DB, `
+    SELECT nombre, ruc, direccion, punto, mayorista FROM clientes ORDER BY lower(${nombreBuscable}), documento`)
+  return c.json(filas.map(({ mayorista, ...cliente }) => tarifa ? { ...cliente, mayorista: !!mayorista } : cliente))
+})
 
 // Padrón global: el documento es único incluso entre puntos. No exponer la marca en la búsqueda del vendedor.
 rutasCaja.post('/clientes/buscar', requiere('clientes.mayorista'), async (c) => {
@@ -722,12 +783,13 @@ rutasCaja.post('/ventas/clientes', requiere('ventas.registrar'), async (c) => {
   if (palabras.join('').length < 2) return c.json([])
   const clientes = await todas<ReturnType<typeof leerCliente>>(c.env.DB, `
     WITH datos AS (
-      SELECT nombre, ruc, '' AS direccion, documento, 1 AS registrado, 0 AS numero FROM clientes WHERE punto = ?
+      SELECT nombre, ruc, direccion, documento, 1 AS registrado, 0 AS numero FROM clientes WHERE punto = ?
       UNION ALL
       SELECT v.cliente_nombre, v.cliente_ruc, v.cliente_direccion, ${documentoVenta}, 0, v.numero
       FROM ventas v JOIN cajas k ON k.id = v.caja_id
       WHERE k.punto = ? AND v.anulada_en IS NULL AND v.cliente_nombre <> ''
         AND (lower(v.cliente_nombre) <> 'varios' OR v.cliente_ruc <> '')
+        AND NOT EXISTS (SELECT 1 FROM clientes_retirados r WHERE r.documento = ${documentoVenta})
     ), ultimos AS (
       SELECT *, lower(${nombreBuscable}) AS nombre_busca, row_number() OVER (
         PARTITION BY coalesce(nullif(documento, ''), 'nombre:' || nombre || direccion)
@@ -861,8 +923,13 @@ rutasCaja.get('/ventas', verVentas, async (c) => {
   const hasta = diaOpcional(q.hasta, 'La fecha hasta')
   if (desde) { partes.push('v.dia >= ?'); params.push(desde) }
   if (hasta) { partes.push('v.dia <= ?'); params.push(hasta) }
-  // El administrador filtra todas las ventas por quién vendió y por caja (Mati, 2026-12-18).
+  // El origen abarca todas las aperturas del período, también las ya cerradas.
   if (todasLasCajas) {
+    if (!vacio(q.tipoPunto)) {
+      if (q.tipoPunto !== 'comedor' && q.tipoPunto !== 'frente') throw invalido('Origen incorrecto.')
+      partes.push('pv.tipo = ?')
+      params.push(q.tipoPunto)
+    }
     if (!vacio(q.usuario)) { partes.push('v.usuario_id = ?'); params.push(texto(q.usuario, 'el usuario', { max: 100 })) }
     if (!vacio(q.cajaDe)) { partes.push('k.punto = ?'); params.push(texto(q.cajaDe, 'la caja', { max: 100 })) }
   }
@@ -1125,7 +1192,20 @@ function mm(v: unknown, campo: string, max = 400): number {
   return Math.round(v * 10) / 10
 }
 
-function leerConfig(b: Record<string, unknown>, actual: ConfigFactura): ConfigFactura {
+/** Administración puede reenviar la configuración completa si solo cambia la numeración. */
+function exigirFormatoSinCambios(b: Record<string, unknown>, actual?: ConfigFactura) {
+  for (const k of Object.keys(FORMATO_OFICIO) as (keyof typeof FORMATO_OFICIO)[]) {
+    const enviado = b[k]
+    const guardado = actual?.[k]
+    if (enviado === undefined || enviado === guardado) continue
+    if (typeof guardado === 'object' && enviado && typeof enviado === 'object' && 'x' in enviado && 'y' in enviado &&
+      enviado.x === guardado.x && enviado.y === guardado.y) continue
+    throw prohibido('Solo Dev puede calibrar la impresión de facturas.')
+  }
+}
+
+function leerConfig(b: Record<string, unknown>, actual: ConfigFactura, puedeCalibrar: boolean): ConfigFactura {
+  if (!puedeCalibrar) exigirFormatoSinCambios(b, actual)
   const r: ConfigFactura = { ...actual }
   if (b.timbrado !== undefined) r.timbrado = textoOpcional(b.timbrado, 'El timbrado', 20) ?? ''
   if (b.prefijo !== undefined) {
@@ -1150,6 +1230,7 @@ function leerConfig(b: Record<string, unknown>, actual: ConfigFactura): ConfigFa
     if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw invalido('El vencimiento del timbrado va como fecha (AAAA-MM-DD).')
     r.venceTimbrado = v
   }
+  if (!puedeCalibrar) return r
   for (const k of ['margenIzquierdo', 'margenSuperior', 'altoRenglon', 'columnaCodigo', 'columnaCantidad', 'columnaDescripcion',
     'columnaPrecio', 'columnaExentas', 'columna5', 'columna10'] as const) {
     if (b[k] !== undefined) r[k] = mm(b[k], k)
@@ -1179,11 +1260,11 @@ rutasCaja.get('/factura/proxima', requiere('facturas.configurar'), async (c) => 
   return c.json({ numero, numeroCompleto: numeroFactura(config.prefijo, numero) })
 })
 
-rutasCaja.put('/factura/config', requiere('facturas.configurar', 'El formato de la factura lo configura el administrador.'), async (c) => {
+rutasCaja.put('/factura/config', requiere('facturas.configurar', 'La numeración de la factura la configura Administración.'), async (c) => {
   const db = c.env.DB
   const talonario = talonarioDelPedido(c)
   const antes = await leerConfigFactura(db, talonario)
-  const despues = leerConfig(await cuerpo(c), antes)
+  const despues = leerConfig(await cuerpo(c), antes, esDev(c.get('usuario')))
   despues.talonario = talonario
   const clave = claveFactura(talonario)
   await db.batch([
@@ -1198,6 +1279,7 @@ rutasCaja.get('/factura/usos', requiere('facturas.generar'), async (c) => c.json
 rutasCaja.put('/factura/usos', requiere('facturas.configurar', 'Qué talonario usa cada caja lo elige el administrador.'), async (c) => {
   const db = c.env.DB
   const b = await cuerpo(c)
+  if (!esDev(c.get('usuario'))) exigirFormatoSinCambios(b)
   const antes = await leerUsosFactura(db)
   const despues = { ...antes }
   for (const uso of USOS_FACTURA) if (b[uso] !== undefined) despues[uso] = leerTalonario(b[uso])

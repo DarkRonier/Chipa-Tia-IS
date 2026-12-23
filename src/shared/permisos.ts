@@ -83,6 +83,7 @@ export type Permiso =
   /** Configurar y probar el resumen por correo. */
   | 'reportes.correo'
   // Administración
+  | 'clientes.gestionar'
   | 'clientes.mayorista'
   | 'catalogos.editar'
   /** Ver la lista de productos y crear o editar productos (precio, categoría, tipo…). */
@@ -103,8 +104,10 @@ export type Permiso =
   // Caja, ventas y facturas (M11–M13)
   /** Abrir y cerrar la caja. */
   | 'caja.operar'
-  /** Ver cuánto dinero debería haber en una caja, arquearla y cerrarla contando el efectivo. Solo administración (Mati, 20/12). */
+  /** Ver el efectivo esperado y hacer arqueos. El vendedor solo declara su recuento al cerrar. */
   | 'caja.arquear'
+  /** Validar cierres o devolverlos a pendientes. Exclusivo de Administración. */
+  | 'caja.revisar'
   /** Registrar ventas (con la caja abierta). Solo el cajero y la caja del comedor. */
   | 'ventas.registrar'
   /** Anular cualquier venta de la caja abierta. Solo el administrador. */
@@ -131,9 +134,9 @@ export const PERMISOS: readonly Permiso[] = [
   'limpieza.ver', 'limpieza.cargar', 'limpieza.controlar',
   'lotes.ver', 'lotes.bloquear', 'trazabilidad.ver',
   'reportes.ver', 'reportes.correo',
-  'clientes.mayorista', 'catalogos.editar', 'productos.editar', 'usuarios.gestionar', 'datos.gestionar',
+  'clientes.gestionar', 'clientes.mayorista', 'catalogos.editar', 'productos.editar', 'usuarios.gestionar', 'datos.gestionar',
   'compras.registrar', 'compras.anular', 'compras.pagar', 'proveedores.gestionar', 'reportes.compras',
-  'caja.operar', 'caja.arquear', 'ventas.registrar', 'ventas.anular', 'ventas.anular_propia', 'mesas.operar', 'facturas.generar', 'facturas.configurar',
+  'caja.operar', 'caja.arquear', 'caja.revisar', 'ventas.registrar', 'ventas.anular', 'ventas.anular_propia', 'mesas.operar', 'facturas.generar', 'facturas.configurar',
   'ie.egresos_proveedores', 'ie.completo', 'reportes.detallados',
 ]
 
@@ -158,14 +161,14 @@ const DE_CAJA: Permiso[] = ['caja.operar', 'ventas.registrar', 'ventas.anular_pr
 const DE_ADMIN: Permiso[] = PERMISOS.filter((p) => p !== 'ventas.registrar' && p !== 'mesas.operar' && p !== 'produccion.cargar' && p !== 'produccion.corregir_propia')
 
 const TABLA: Record<Exclude<Rol, 'vendedor' | 'productor'>, readonly Permiso[]> = {
-  // Lo mismo que el administrador: lo propio del Dev (crear mesas, máquinas, depósitos fríos y sucursales) va aparte, con
-  // `esDev` (en el servidor, `soloDev`).
-  dev: DE_ADMIN,
+  // Dev puede consultar el historial pero no certificar cierres por Administración.
+  dev: DE_ADMIN.filter((p) => p !== 'caja.revisar'),
   // Todo menos vender (las ventas las registra solo el vendedor) y registrar producción (cada productor carga la suya;
   // Mati, 2026-11-30). El administrador sigue viendo y corrigiendo la producción de todos.
   // Tampoco cobra mesas (`mesas.operar`): mira el tablero del comedor, pero no vende.
   admin: DE_ADMIN,
   supervisor: [
+    'clientes.gestionar',
     'produccion.ver',
     // Mati, 10/12: el supervisor también registra mermas y vencimientos (no ajustes libres ni stock inicial).
     'stock.ver', 'stock.merma', 'historial.ver',

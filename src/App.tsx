@@ -34,6 +34,7 @@ const Compras = lazy(() => import('./pages/compras/Compras'))
 const NuevaCompra = lazy(() => import('./pages/compras/Compras').then((m) => ({ default: m.NuevaCompra })))
 const PaginaCuentaProveedor = lazy(() => import('./pages/compras/Compras').then((m) => ({ default: m.PaginaCuentaProveedor })))
 const PaginaProveedores = lazy(() => import('./pages/compras/Compras').then((m) => ({ default: m.PaginaProveedores })))
+const Clientes = lazy(() => import('./pages/caja/Clientes'))
 
 export default function App() {
   const { usuario, cargando } = useSesion()
@@ -83,6 +84,7 @@ export default function App() {
         <Route path="configuracion" element={<Configuracion />} />
         {ruta('admin', 'reportes.ver', <Resumen />)}
         {ruta('admin/usuarios', 'usuarios.gestionar', <Usuarios />)}
+        {admin('admin/clientes', 'clientes.gestionar', <Clientes />)}
         {ruta('admin/productos', 'productos.editar', <PaginaProductos />)}
         {ruta('admin/catalogos', 'catalogos.editar', <Catalogos />)}
         {ruta('admin/mantenimiento', 'catalogos.editar', <Mantenimiento />)}

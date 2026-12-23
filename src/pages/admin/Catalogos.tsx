@@ -9,11 +9,12 @@ import { useSectores } from '../../cliente/catalogo'
 import { useAccion, useConsulta } from '../../cliente/consultas'
 import { achicarFoto } from '../../cliente/foto'
 import BotonIcono from '../../components/BotonIcono'
+import { Icono } from '../../components/Iconos'
 import { Aviso, ConDatos } from '../../components/Estado'
 import { PortadaCategoria, SinFoto } from '../../components/ImagenProducto'
 import Modal from '../../components/Modal'
 import { SECTOR_IDS, type Categoria, type Sector, type SectorId } from '../../shared/tipos'
-import { FilaEditable, FormAlta, ListaConInactivos, SectoresCheck } from './piezasCatalogo'
+import { FilaEditable, ListaConInactivos, SectoresCheck } from './piezasCatalogo'
 import '../../styles/catalogos.css'
 import '../../styles/controles.css'
 
@@ -37,7 +38,6 @@ export default function Catalogos() {
         <Link className="btn-discreto chico" to="/depositos">Depósitos</Link>. Ahí también se elige qué categorías recibe
         Venta frente y cuáles Venta comedor.
       </p>
-      <h2>Categorías de productos</h2>
       <Categorias sectores={sectores.lista} />
     </>
   )
@@ -48,26 +48,18 @@ export default function Catalogos() {
 function Categorias({ sectores }: { sectores: Sector[] }) {
   const c = useConsulta<Categoria[]>('/categorias', { todos: true })
   const [portada, setPortada] = useState<Categoria | null>(null)
-  const [nombre, setNombre] = useState('')
-  const [elegidos, setElegidos] = useState<SectorId[]>(SECTOR_IDS)
+  const [nueva, setNueva] = useState(false)
   const [ok, setOk] = useState<string | null>(null)
-  const crear = useAccion(() => post<Categoria>('/categorias', { nombre, sectores: elegidos }))
-  const agregar = async () => {
-    setOk(null)
-    const k = await crear.ejecutar()
-    if (k) {
-      setOk(`«${k.nombre}» agregada. Asignala a los productos en la pantalla Productos.`)
-      setNombre('')
-      setElegidos(SECTOR_IDS)
-    }
-  }
   const nombres = (ids: SectorId[]) => ids.map((id) => sectores.find((s) => s.id === id)?.nombre ?? id).join(', ')
   return (
     <>
-      <p className="suave">
-        Por defecto, los cuatro sectores pueden recibir compras de cualquier categoría. Desmarcá un sector si querés
-        restringirlo. Administración y Supervisión pueden registrar compras de todas las categorías.
-      </p>
+      <div className="fila-acciones cat-cabecera">
+        <h2>Categorías de productos</h2>
+        <button type="button" className="btn-primario" onClick={() => { setOk(null); setNueva(true) }}>
+          <Icono nombre="mas" /> Nueva categoría
+        </button>
+      </div>
+      {ok && <Aviso tipo="ok">{ok}</Aviso>}
       <ConDatos consulta={c}>
         {(lista) => (
           <ListaConInactivos
@@ -78,6 +70,7 @@ function Categorias({ sectores }: { sectores: Sector[] }) {
               <FilaEditable
                 key={k.id}
                 titulo={k.nombre}
+                menuAcciones
                 prefijo={<span className="cat-miniatura" aria-hidden="true"><PortadaCategoria categoria={k} /></span>}
                 accionExtra={<BotonIcono icono="foto" texto={`Portada de ${k.nombre}`} palabra="Portada" onClick={() => setPortada(k)} />}
                 detalle={<>{k.sectores.length ? `Compran: ${nombres(k.sectores)}` : 'Ningún sector la compra (solo supervisor y admin)'}{k.sistema && <span className="etiqueta">Para los que no entran en otra</span>}</>}
@@ -92,17 +85,41 @@ function Categorias({ sectores }: { sectores: Sector[] }) {
         )}
       </ConDatos>
       {portada && <EditarPortada categoria={portada} alCerrar={() => setPortada(null)} />}
-      <FormAlta titulo="Nueva categoría" enviando={crear.enviando} error={crear.error} ok={ok} alEnviar={() => void agregar()}>
+      {nueva && <NuevaCategoria sectores={sectores} alCerrar={() => setNueva(false)}
+        alCrear={(k) => { setNueva(false); setOk(`«${k.nombre}» agregada.`) }} />}
+    </>
+  )
+}
+
+function NuevaCategoria({ sectores, alCerrar, alCrear }: {
+  sectores: Sector[]; alCerrar: () => void; alCrear: (k: Categoria) => void
+}) {
+  const [nombre, setNombre] = useState('')
+  const [elegidos, setElegidos] = useState<SectorId[]>(SECTOR_IDS)
+  const crear = useAccion(() => post<Categoria>('/categorias', { nombre: nombre.trim(), sectores: elegidos }))
+  return (
+    <Modal titulo="Nueva categoría" alCerrar={() => { if (!crear.enviando) alCerrar() }} mostrarCerrar={!crear.enviando}>
+      <form className="cat-alta" onSubmit={async (e) => {
+        e.preventDefault()
+        if (!nombre.trim() || crear.enviando) return
+        const k = await crear.ejecutar()
+        if (k) alCrear(k)
+      }}>
         <label className="campo">
           <span>Nombre</span>
-          <input value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={60} placeholder="Bebidas" />
+          <input autoFocus required value={nombre} disabled={crear.enviando} onChange={(e) => setNombre(e.target.value)} maxLength={60} />
         </label>
-        <div className="ancho">
-          <span className="chico">Sectores que pueden comprarla</span>
+        <fieldset disabled={crear.enviando}>
+          <legend>Sectores que pueden comprarla</legend>
           <SectoresCheck elegidos={elegidos} sectores={sectores} alCambiar={setElegidos} permitirVacio />
+        </fieldset>
+        <Aviso>{crear.error}</Aviso>
+        <div className="botones-cat">
+          <button type="button" className="btn-secundario" disabled={crear.enviando} onClick={alCerrar}>Cancelar</button>
+          <button type="submit" className="btn-primario" disabled={crear.enviando || !nombre.trim()}>{crear.enviando ? 'Guardando…' : 'Guardar'}</button>
         </div>
-      </FormAlta>
-    </>
+      </form>
+    </Modal>
   )
 }
 

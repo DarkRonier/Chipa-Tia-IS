@@ -1,10 +1,23 @@
 // Piezas que comparten las pantallas de catálogo (Catálogos y Mantenimiento): fila editable, lista con los
 // desactivados plegados, formulario de alta y elección de sectores.
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import { useAccion } from '../../cliente/consultas'
 import { Aviso } from '../../components/Estado'
 import BotonIcono from '../../components/BotonIcono'
 import { SECTOR_IDS, type Sector, type SectorId } from '../../shared/tipos'
+
+function AccionesFila({ titulo, children }: { titulo?: string; children: ReactNode }) {
+  const id = useId()
+  if (!titulo) return <div className="acciones-cat con-botones">{children}</div>
+  return (
+    <div className="acciones-cat con-botones">
+      <button type="button" className="btn-icono-accion prod-puntos" aria-label={`Acciones de ${titulo}`} popoverTarget={id}>⋮</button>
+      <div id={id} popover="auto" className="prod-opciones" onClick={(e) => e.currentTarget.hidePopover()}>
+        {children}
+      </div>
+    </div>
+  )
+}
 
 export interface Campo {
   clave: string
@@ -17,8 +30,9 @@ export interface Campo {
  * Fila de catálogo: nombre, detalle y acciones. "Renombrar" abre la edición en línea de `campos`;
  * `guardar` recibe solo lo que cambió. Con `cambiarActivo` muestra Desactivar / Activar.
  */
-export function FilaEditable({ titulo, prefijo, detalle, activo = true, campos, guardar, cambiarActivo, textoEditar = 'Renombrar', debajo, accionExtra }: {
+export function FilaEditable({ titulo, prefijo, detalle, activo = true, campos, guardar, cambiarActivo, textoEditar = 'Renombrar', debajo, accionExtra, menuAcciones }: {
   titulo: string
+  menuAcciones?: boolean
   prefijo?: ReactNode
   accionExtra?: ReactNode
   detalle?: ReactNode
@@ -58,7 +72,7 @@ export function FilaEditable({ titulo, prefijo, detalle, activo = true, campos, 
         {!editando && debajo}
       </div>
       {!editando && (
-        <div className="acciones-cat con-botones">
+        <AccionesFila titulo={menuAcciones ? titulo : undefined}>
           {accionExtra}
           <BotonIcono icono="editar" texto={`${textoEditar} ${titulo}`} palabra={textoEditar} onClick={abrir} />
           {cambiarActivo && (
@@ -67,7 +81,7 @@ export function FilaEditable({ titulo, prefijo, detalle, activo = true, campos, 
               disabled={accion.enviando} onClick={() => void accion.ejecutar(() => cambiarActivo(!activo))}
             />
           )}
-        </div>
+        </AccionesFila>
       )}
       {editando && (
         <form className="editor" onSubmit={enviar}>

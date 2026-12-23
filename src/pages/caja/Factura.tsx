@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Keyb
 import { createPortal } from 'react-dom'
 import { api, post, put } from '../../cliente/api'
 import { mensajeDe, useAccion, useConsulta } from '../../cliente/consultas'
+import { useEsDev } from '../../cliente/sesion'
 import { Aviso, ConDatos } from '../../components/Estado'
 import Modal from '../../components/Modal'
 import { conCorrimiento, describirCorrimiento, guardarCorrimiento, leerCorrimiento } from '../../cliente/corrimiento'
@@ -192,7 +193,7 @@ export function AjusteRapido({ valor, alCambiar }: { valor: PosicionFactura; alC
       <div className="calibrar">
         <p className="suave chico">
           Mové toda la factura hacia donde tienen que ir las letras. Queda guardado en esta computadora para las próximas
-          facturas. Si solo un dato cae mal, el administrador lo ajusta en Caja → Factura.
+          facturas. Si solo un dato cae mal, avisá a soporte.
         </p>
         <div className="segmentado chico" role="group" aria-label="De a cuántos milímetros">
           {[0.5, 1].map((p) => (
@@ -289,7 +290,7 @@ export function useFactura() {
   return { imprimir, vista, error: errorVer, enviando: pidiendo || confirmar.enviando, ultima }
 }
 
-// ---------- Formato y calibración (administrador) ----------
+// ---------- Asignación de talonarios y calibración (solo Dev calibra) ----------
 
 const VENTA_PRUEBA: Venta = {
   id: 'prueba', numero: 0, cajaId: '', clienteNombre: 'Cliente de prueba S.A.', clienteRuc: '80000000-1', clienteDireccion: 'Ruta 1 km 300, Coronel Bogado',
@@ -344,11 +345,20 @@ const aNumero = (s: string) => Number(s.replace(',', '.'))
 const redondo = (n: number) => Math.round(n * 10) / 10
 
 export function ConfigurarFactura() {
+  const esDev = useEsDev()
+  return (
+    <>
+      <UsosTalonarios />
+      {esDev && <CalibrarFactura />}
+    </>
+  )
+}
+
+function CalibrarFactura() {
   const [talonario, setTalonario] = useState<TalonarioId>('frente')
   const c = useConsulta<ConfigFactura>('/factura/config', { talonario })
   return (
     <>
-      <UsosTalonarios />
       <h2>Talonario</h2>
       <div className="segmentado" role="tablist" aria-label="Talonario">
         {TALONARIOS.map((t) => (

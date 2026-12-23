@@ -21,7 +21,7 @@ export const SIGLA_SECTOR: Record<SectorId, string> = { chiperia: 'CP', chipitas
 
 /** Rutas de la vista de un sector que no son de una opción propia del menú (Lotes y Máquinas tienen la suya). */
 export function esVistaDeSector(ruta: string) {
-  return (ruta === '/sector' || ruta.startsWith('/sector/')) && !ruta.startsWith('/sector/lotes') && !ruta.startsWith('/sector/maquinas')
+  return (ruta === '/sector' || ruta.startsWith('/sector/')) && ruta !== '/sector/envio' && !ruta.startsWith('/sector/lotes') && !ruta.startsWith('/sector/maquinas')
 }
 
 export type GrupoMenu = { titulo: string; opciones: OpcionMenu[] }
@@ -57,6 +57,7 @@ export function menuDe(quien: Quien, conLotes: boolean, sectores: { id: SectorId
     agregar('Producción', [
       p('produccion.ver') && { a: '/admin/registros', texto: 'Producción', icono: 'produccion' },
       p('stock.ver') && { a: '/depositos', texto: 'Depósitos', icono: 'stock' },
+      p('stock.mover') && { a: '/sector/envio', texto: 'Envío a sucursal', icono: 'envio' },
       p('historial.ver') && { a: '/admin/historial', texto: 'Salidas', icono: 'historial' },
       p('maquinas.ver') && { a: '/sector/maquinas', texto: 'Máquinas', icono: 'maquinas' },
       p('limpieza.controlar') && { a: '/admin/controles', texto: 'Limpieza y temperatura', icono: 'limpieza' },
@@ -65,6 +66,7 @@ export function menuDe(quien: Quien, conLotes: boolean, sectores: { id: SectorId
     ])
     agregar('Ventas y compras', [
       p('caja.operar') && { a: '/caja', texto: 'Caja', icono: 'caja' },
+      p('clientes.gestionar') && { a: '/admin/clientes', texto: 'Clientes', icono: 'usuarios' },
       p('compras.registrar') && { a: '/compras', texto: 'Compras', icono: 'compras' },
       p('proveedores.gestionar') && { a: '/proveedores', texto: 'Proveedores', icono: 'proveedores' },
       p('ie.completo')

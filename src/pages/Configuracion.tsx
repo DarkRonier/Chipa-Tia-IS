@@ -71,8 +71,7 @@ export default function Configuracion() {
       )}
       {administra && (
         <div className="tarjeta">
-          <p className="suave chico">Dónde cae cada dato sobre la hoja preimpresa, la numeración y el timbrado.</p>
-          <Link className="btn-discreto" to="/caja?ver=factura">Factura preimpresa: márgenes y numeración</Link>
+          <Link className="btn-discreto" to="/caja?ver=factura">{esDev ? 'Talonarios y ajuste de impresión' : 'Talonarios de factura'}</Link>
         </div>
       )}
       {esDev && <HerramientasDev />}

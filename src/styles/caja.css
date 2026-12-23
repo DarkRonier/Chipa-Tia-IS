@@ -205,8 +205,28 @@
   .pos-frente .frente-columnas > :nth-child(2) { display: none; }
 }
 
-/* ---------- Avisos de la caja ---------- */
-.aviso-mesas { background: var(--aviso); color: var(--texto); border-radius: 10px; padding: 0.6rem 0.8rem; }
+/* ---------- Ventas e historial ---------- */
+.revision-efectivo { display: grid; gap: 0.6rem; margin-top: 0.75rem; grid-template-columns: minmax(0, 1fr); }
+.revision-efectivo .campo { width: min(100%, 19rem); }
+.revision-efectivo > button { width: fit-content; margin: 0; }
+.revision-efectivo [aria-live]:empty { display: none; }
+.filtros.filtros-ventas, .filtros.filtros-historial-cajas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:is(.filtros-ventas, .filtros-historial-cajas) .campo { min-width: 0; }
+:is(.filtros-ventas, .filtros-historial-cajas) :is(.cal-abrir, .btn-accion) { min-height: 48px; margin: 0; }
+.filtros-historial-cajas .campo:first-child, .filtros-ventas .campo:has(select), .acciones-ventas { grid-column: 1 / -1; }
+.acciones-ventas { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; }
+.acciones-ventas .btn-discreto { min-height: 48px; }
+.acciones-ventas .btn-accion { width: auto; gap: 0.35rem; padding-inline: 0.9rem; }
+.acciones-ventas .suave { margin-right: auto; }
+@media (max-width: 560px) {
+  .acciones-ventas .suave { flex: 1 1 45%; }
+  .acciones-ventas .btn-accion { flex: 1 1 40%; padding-inline: 0.4rem; }
+}
+@media (min-width: 760px) {
+  .filtros.filtros-ventas { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .filtros.filtros-historial-cajas { grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)) auto; }
+  .filtros-historial-cajas .campo:first-child, .filtros-ventas .campo:has(select) { grid-column: auto; }
+}
 .filtros.anular > span { flex-basis: 100%; }
 
 /* ---------- Resumen del cierre (I11) ---------- */
@@ -220,10 +240,6 @@
   .resumen-cierre .tarjeta { border: none; padding: 0; }
   .resumen-cierre .solo-impresion { margin-top: 2.5rem; }
 }
-
-/* ---------- Precios del comedor ---------- */
-.precios-kilo { list-style: none; padding: 0; margin: 0.5rem 0; }
-.precios-kilo li { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.3rem 0; border-bottom: 1px solid var(--borde); }
 
 /* ---------- Tablero de mesas ---------- */
 .tablero-mesas { display: grid; gap: 0.75rem; align-items: start; }
@@ -331,8 +347,7 @@ label.renglon-mesa:has(:checked) { background: var(--marca-claro); box-shadow: i
 @media (max-width: 360px) { .fin-cobro button svg { display: none; } }
 
 /* ---------- Administrador ---------- */
-.ajustes-comedor summary { cursor: pointer; font-weight: 700; }
-.ajustes-comedor .filtros { align-items: flex-end; }
+
 .gestion-mesas { display: grid; gap: 0.5rem; }
 .gestion-mesas .filtros { align-items: flex-end; }
 .lista-mesas { list-style: none; margin: 0; padding: 0; }

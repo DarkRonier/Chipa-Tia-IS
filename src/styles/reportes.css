@@ -12,6 +12,7 @@
 
 /* Enlaces de texto con el color de la marca */
 .rep-pagina a:not([class]) { color: var(--marca-texto); }
+.rep-pagina .acceso-clientes { margin-left: auto; }
 
 /* Secciones y tablas */
 .rep-seccion { margin-top: 1.5rem; }

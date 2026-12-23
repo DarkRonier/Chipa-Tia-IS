@@ -49,7 +49,10 @@ export default function Resumen() {
   return (
     <div className="rep-pagina">
       <IrAlEnlacePendiente />
-      <h1>Resumen</h1>
+      <div className="titulo no-imprimir">
+        <h1>Resumen</h1>
+        {puede('clientes.gestionar') && <Link className="btn-discreto acceso-clientes" to="/admin/clientes"><Icono nombre="usuarios" /> Clientes</Link>}
+      </div>
       <div className="fila-acciones">
         <p className="suave rep-rango">
           Hoy, {DIAS[diaDeSemana(hoy)].toLowerCase()} {diaLegible(hoy)} · todos los sectores
