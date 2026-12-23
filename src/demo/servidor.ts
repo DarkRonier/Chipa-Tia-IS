@@ -8,7 +8,10 @@ import { crearBaseDemo } from './base'
 import type { D1SqlJs } from './d1-sqljs'
 import { cargarHistorialDemo, completarMesasDemo } from './historial'
 
-const BASE_IDB = 'chipa-tia-demo'
+import { crearBaseCatalogo, validarArchivo } from './catalogo'
+
+const privado = import.meta.env.PROD && import.meta.env.VITE_MODO === 'demo'
+const BASE_IDB = 'chipa-tia-demo' + (privado ? '-catalogo-v1' : '')
 const ALMACEN = 'base'
 const CLAVE = 'sqlite'
 const CLAVE_VERSION = 'version-ejemplo'
@@ -43,9 +46,28 @@ async function leer(clave: string): Promise<unknown> {
 
 /** La base guardada en este navegador, solo si se armó con los datos de ejemplo actuales. */
 async function leerGuardada(): Promise<Uint8Array | undefined> {
-  if ((await leer(CLAVE_VERSION)) !== VERSION_EJEMPLO) return undefined
+  if (!privado && (await leer(CLAVE_VERSION)) !== VERSION_EJEMPLO) return undefined
   const base = await leer(CLAVE)
   return base instanceof Uint8Array ? base : undefined
+}
+
+export async function prepararCatalogo(archivo?: Blob): Promise<boolean> {
+  if (!privado) return false
+  if (!archivo) return !!(await leerGuardada())
+  const filas = await validarArchivo(archivo)
+  const sql = await initSqlJs({ locateFile: () => wasmUrl })
+  const base = await crearBaseCatalogo(sql, filas)
+  const bytes = base.exportar()
+  base.db.close()
+  const idb = await abrirIdb()
+  // add, no put: dos pestañas no pueden sobrescribir la primera instalación.
+  await new Promise<void>((ok, mal) => {
+    const tx = idb.transaction(ALMACEN, 'readwrite')
+    tx.oncomplete = () => ok()
+    tx.onabort = () => mal(tx.error)
+    tx.objectStore(ALMACEN).add(bytes, CLAVE)
+  })
+  return !!(await leerGuardada())
 }
 
 async function escribir(valor: Uint8Array | null) {
@@ -91,13 +113,15 @@ function guardar(d1: D1SqlJs) {
 async function iniciar() {
   const SQL = await initSqlJs({ locateFile: () => wasmUrl })
   const guardada = await leerGuardada()
+  if (privado && !guardada) throw new Error('Falta activar el catálogo de DEV')
   let d1: D1SqlJs | null = null
   if (guardada) {
     try {
       d1 = await crearBaseDemo(SQL, guardada)
       // Una base guardada por una versión vieja de la demo puede no tener tablas nuevas.
       await d1.prepare('SELECT 1 FROM configuracion LIMIT 1').all()
-    } catch {
+    } catch (error) {
+      if (privado) throw error
       d1 = null
     }
   }
@@ -105,7 +129,7 @@ async function iniciar() {
     d1 = await crearBaseDemo(SQL)
     await cargarHistorialDemo(d1)
     await escribir(d1.exportar())
-  } else if (await completarMesasDemo(d1)) {
+  } else if (!privado && await completarMesasDemo(d1)) {
     await escribir(d1.exportar())
   }
   activa = d1

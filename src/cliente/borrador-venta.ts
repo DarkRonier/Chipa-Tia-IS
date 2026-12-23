@@ -24,7 +24,7 @@ export interface BorradorVenta {
 export const limitarPorcentaje = (n: number) => Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0
 export const descuentoFrente = (subtotal: number, porcentaje: number) => Math.round(subtotal * limitarPorcentaje(porcentaje) / 100)
 
-export const claveBorradorVenta = (usuarioId: string, punto: PuntoCaja) => `chipa-tia-venta:${usuarioId}:${punto}`
+export const claveBorradorVenta = (usuarioId: string, punto: PuntoCaja) => `chipa-tia-venta:${import.meta.env.PROD && import.meta.env.VITE_MODO === 'demo' ? 'catalogo-v1:' : ''}${usuarioId}:${punto}`
 
 export function versionBorradorVenta(clave: string) {
   try {
